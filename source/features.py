@@ -152,8 +152,11 @@ FEATURES = [
      'already': r'Twilight Helm|Twilight Mail|Crepuscular'},
     {'key': 'weapons', 'title': 'Weapon lock (keep your TP)', 'group': 'Modes',
      'what': 'A key (or //gs c gsd weapons) locks your weapons so no set changes them - you don\'t lose TP when a set '
-             'has other weapons.',
-     'opts': [('slots', 'choice', 'Lock', 'main, sub, range', {'values': ['main, sub', 'main, sub, range', 'main, sub, range, ammo']}),
+             'has other weapons. Bard: only main and sub are locked, so your instruments still change for songs '
+             '(one instrument for another keeps TP; a set with range="empty" loses it).',
+     # (BRD: never range - a range lock stops Marsyas / Loughnashade / Gjallarhorn for songs; the engine drops range / ammo for BRD too)
+     'opts': [('slots', 'choice', 'Lock', 'main, sub, range', {'values': ['main, sub', 'main, sub, range', 'main, sub, range, ammo'],
+                                                                'job_default': {'BRD': 'main, sub'}}),
               ('start_locked', 'bool', 'Locked when the file loads', False, {}),
               ('key', 'key', 'Key', '(none)', {})],
      'jobs': MELEE, 'already': r"disable\(\s*['\"]main|WeaponLock|weapon_lock|lock_weapons"},
@@ -345,12 +348,17 @@ FEATURES = [
     #  can't be sung without Loughnashade (his own report 2026-11-24); Carnwenhan's song duration +50 % only counts while it's in your hand)
     {'key': 'songs', 'title': 'Bard: the right instrument for Honor March / Aria', 'group': 'Casting',
      'what': 'Honor March can only be sung with Marsyas and Aria of Passion with Loughnashade, from the moment the song starts: they go on '
-             'when you start the song and stay on to the end, whatever your sets say. You can also have Carnwenhan (song duration +50 %) '
-             'put in your hand for buff songs while you are not fighting (fighting, your weapons and TP stay).',
+             'when you start the song and stay on to the end, whatever your sets say. You can also have Carnwenhan (Lv.99+: song '
+             'duration +50 %) put in your hand for buff songs. It is left out while you fight, while a sword or melee dagger '
+             '(Naegling, Twashtar...) is in your hand, while you hold the TP below, while your weapons are locked, and for '
+             'dummy songs. This feature only adds that one weapon: your own song and fast cast sets can still change your '
+             'weapons, and that costs your TP. If you melee, also turn on the weapon lock (main, sub) or your file\'s own.',
      'catalog': {'honor': ['Marsyas'], 'aria': ['Loughnashade'], 'weapon': ['Carnwenhan']},
      'opts': [('honor', 'item', 'Honor March instrument', 'Marsyas', {'slot': 'range', 'pick': 'honor'}),
               ('aria', 'item', 'Aria of Passion instrument', 'Loughnashade', {'slot': 'range', 'pick': 'aria'}),
-              ('weapon', 'item', 'Weapon for buff songs when not fighting (empty = none)', '', {'slot': 'main', 'pick': 'weapon'})],
+              ('weapon', 'item', 'Weapon for buff songs when not fighting (empty = none)', '', {'slot': 'main', 'pick': 'weapon'}),
+              ('tp', 'int', 'Keep my weapon from this much TP', 1000, {'lo': 100, 'hi': 3000, 'step': 100}),
+              ('dummy', 'text', 'Dummy songs: keep my weapon (comma separated)', 'Paeon', {})],
      'jobs': {'BRD'}, 'already': r'Honor March.*Marsyas|Marsyas.*Honor March'},
     {'key': 'box', 'title': 'Small window with the modes', 'group': 'Modes',
      'what': 'A small window that shows DT / Treasure Hunter / weapon lock / reraise as they change. Drag it where you '
@@ -417,8 +425,17 @@ def _catalog(f, slot):
     return []
 
 
-def defaults(f, owned, set_paths):
-    """The options a feature starts with: his best catalog items, the file's set that looks right."""
+def defaults(f, owned, set_paths, job=None):
+    """The options a feature starts with: his best catalog items, the file's set that looks right. job: some options
+    start differently for one job (extra 'job_default', e.g. a Bard's weapon lock is main, sub only)."""
+    out = defaults_any(f, owned, set_paths)
+    for k, typ, label, default, extra in f['opts']:
+        if job and job in extra.get('job_default', {}):
+            out[k] = extra['job_default'][job]
+    return out
+
+
+def defaults_any(f, owned, set_paths):
     out = {}
     for k, typ, label, default, extra in f['opts']:
         if typ == 'gear':
@@ -489,8 +506,11 @@ def suggest(job, src, set_paths, owned):
     r = has(*[n for v in BY_KEY['reraise']['catalog'].values() for n in v])
     if r:
         out['reraise'] = 'you own ' + ', '.join(r[:2])
+    melee_brd = job == 'BRD' and melee_bard(src, set_paths)
     if job in MELEE and job not in ('BRD', 'RDM'):
         out['weapons'] = f'{job} builds TP - a lock keeps it'
+    elif melee_brd:
+        out['weapons'] = 'your file fights (Savage Blade / melee weapons): a lock on main, sub keeps your TP while you sing'
     th_set = best_set(set_paths, r'treasure|\bth\b|\.TH')
     t = has(*[n for v in BY_KEY['th']['catalog'].values() for n in v])
     if job == 'THF' or th_set or t:
@@ -514,10 +534,10 @@ def suggest(job, src, set_paths, owned):
         out['healsets'] = 'your file has healing sets, but no rule for them'
     if cures and job in ('RDM', 'PLD', 'RUN', 'BLU', 'DRK', 'NIN'):
         out['keep_tp'] = f'{job} fights and cures'
-    if job in MELEE and job != 'BRD':
+    if job in MELEE and (job != 'BRD' or melee_brd):
         named = [p for p in set_paths if re.search(r'haste', p, re.I)]
         out['haste'] = f'your file has {len(named)} Haste sets: this says when they apply' if named else f'{job} fights: know when delay is capped'
-    if job in MELEE and job != 'BRD':
+    if job in MELEE and (job != 'BRD' or melee_brd):
         out['fights'] = "see your real damage beside wsdist's numbers"
     ult = [it['en'] for it in owned if fits(it, 'main') and rema.family(it['en']) not in (None, 'Aeonic')]
     if am_sets(set_paths):
@@ -525,6 +545,19 @@ def suggest(job, src, set_paths, owned):
     elif ult and job in MELEE:
         out['aftermath'] = 'you own ' + ', '.join(sorted(set(ult))[:3])
     return out
+
+
+MELEE_BARD = r"Savage Blade|Naegling|Kaja Sword|Twashtar|Tauret|Rudra's Storm|Evisceration|Exenterator"
+
+
+def melee_bard(src, set_paths):
+    """A Bard file that fights: Savage Blade / dagger weapon skill sets, melee weapons, or dual wield engaged sets.
+    (A pure singer's file gets no melee helpers.)"""
+    if any(re.search(MELEE_BARD, p, re.I) for p in set_paths):
+        return True
+    if any(re.match(r'sets\.engaged\b', p, re.I) and re.search(r'\bDW\b|dual|DualWield', p, re.I) for p in set_paths):
+        return True
+    return bool(re.search(MELEE_BARD, src or ''))
 
 
 def am_sets(set_paths):

@@ -25,6 +25,20 @@ DW_MAIN, DW_SUB = ('NIN', 'DNC', 'THF', 'BLU'), ('NIN', 'DNC')
 SHIELD_JOBS = ('PLD', 'WAR', 'RDM', 'BLU', 'BST', 'DRK', 'THF', 'BRD', 'NIN', 'RUN', 'WHM', 'GEO', 'SCH')
 ONE_HANDED = ('Sword', 'Dagger', 'Axe', 'Club', 'Katana')
 RANGED_WS = ('Archery', 'Marksmanship')
+# a Bard who fights (BG Wiki, 2026-11-28): Savage Blade only with Naegling or Kaja Sword in the main hand; changing main or sub sets TP to 0,
+# changing one instrument for another keeps it. Fencer (TP Bonus) only single-wield: a shield is fine, a second weapon isn't.
+BRD_SB_MAINS = ('Naegling', 'Kaja Sword')
+BRD_MELEE_MAINS = BRD_SB_MAINS + ('Tauret', 'Twashtar')
+BRD_MELEE = BRD_MELEE_MAINS + ('Centovente', "Gleti's Knife", 'Blurred Knife +1', 'Kaja Knife')    # (one of these ticked: she fights)
+BRD_OFF = ('Centovente', "Gleti's Knife", 'Blurred Knife +1', 'Kali')       # off hand with /NIN or /DNC: TP Bonus +1000 first
+BRD_SHIELDS = ('Genmei Shield',)                                              # off hand with no Dual Wield
+BRD_INSTRUMENTS = ('Linos',)                                                  # what stays in the range slot while she fights
+
+
+def keeps_weapons(job):
+    """Sets built for this job leave main / sub alone: any job that fights, and a Bard (Carnwenhan's song duration, a melee Bard's TP),
+    as job_sets.judge and healing.hints do."""
+    return job not in MAGES or job == 'BRD'
 
 # bg-wiki.com/ffxi/All_Jobs_Gear_Sets/<job>, 2026-10-31
 WS = {
@@ -195,7 +209,9 @@ def owned_weapons(job, entries, index_entry):
     for e in entries:
         if e.get('Type') == 'Weapon' and e.get('Skill Type') and job.lower() in e['Jobs'] and e['Skill Type'] not in RANGED_WS:
             found.setdefault(e['Name'], e)
-    return sorted(found.values(), key=lambda e: (rema.family(e['Name']) is None, -e.get('DMG', 0), e['Name']))
+    # (a Bard: her fighting weapons right after the Ultimate ones, so Naegling is among the three ticked at first, not a staff)
+    rank = (lambda e: 0 if e['Name'] in BRD_MELEE_MAINS else 1 if e['Name'] in BRD_MELEE else 2) if job == 'BRD' else (lambda e: 0)
+    return sorted(found.values(), key=lambda e: (rema.family(e['Name']) is None, rank(e), -e.get('DMG', 0), e['Name']))
 
 
 def weapon_entries(owned_ids, items, index, W):
@@ -208,12 +224,17 @@ def weapon_entries(owned_ids, items, index, W):
     return out
 
 
-def sub_for(main, weapons, job, sub, grips):
-    """What goes with a weapon: a second one if the job can dual wield, a shield when it's a tank, a grip for a two-handed one."""
+def sub_for(main, weapons, job, sub, grips, shields=None):
+    """What goes with a weapon: a second one if the job can dual wield, a shield when it's a tank, a grip for a two-handed one.
+    shields: owned shield names; a Bard with no Dual Wield gets the first of BRD_SHIELDS among them."""
     if main.get('Skill Type') in ONE_HANDED:
         if job in DW_MAIN or sub in DW_SUB:
             others = [e for e in weapons if e['Name'] != main['Name'] and e.get('Skill Type') in ONE_HANDED]
+            if job == 'BRD':                        # (a Bard's off hand: Centovente or a TP knife before Carnwenhan)
+                others.sort(key=lambda e: BRD_OFF.index(e['Name']) if e['Name'] in BRD_OFF else len(BRD_OFF))
             return others[0]['Name'] if others else None
+        if job == 'BRD' and shields:
+            return next((s for s in BRD_SHIELDS if s in shields), None)
         return None
     if main.get('Skill Type') == 'Hand-to-Hand':
         return None
@@ -232,6 +253,12 @@ def recommended_ws(job, weapons, W):
             continue
         linked = rema.ws_weapon(ws)
         if linked and rema.needs_weapon(ws) and linked.lower() not in names:
+            continue
+        if job == 'BRD' and ws == 'Savage Blade':
+            # (only with Naegling or Kaja Sword in the main hand; it goes first: a fighting Bard's main weapon skill)
+            sb = next((n for n in BRD_SB_MAINS if n.lower() in names), None)
+            if sb:
+                out.insert(0, (ws, f'its own weapon: {sb}'))
             continue
         out.append((ws, f'its own weapon: {linked}' if linked else f'your {skill}'))
     return out
@@ -274,7 +301,7 @@ def plan(job, sub, weapons, W, ws_list=None):
     """The sets to make: [{'path', 'title', 'how', 'group', ...}], in the order they're built."""
     sub = sub or ''
     recs = []
-    melee = job not in MAGES
+    melee = job not in MAGES or (job == 'BRD' and any(e.get('Name') in BRD_MELEE for e in weapons))   # (a Bard with Naegling... ticked fights)
     add = lambda **k: recs.append(k)  # noqa: E731
     add(path='sets.idle', title='Standing around: damage taken first', how='idle', group='Idle and safety', on=True)
     add(path='sets.idle.Town', title='In town: fast', how='idle', group='Idle and safety', on=True)
@@ -380,17 +407,72 @@ def gs_slots(best, W, items):
     return out
 
 
+def _owned(name, ctx):
+    return any(it['id'] in ctx['owned_ids'] and it['en'].lower() == name.lower() for it in ctx['items'].find(name))
+
+
+def _first_owned(names, ctx, but=None):
+    return next((n for n in names if n != but and _owned(n, ctx)), None)
+
+
+def _brd_hands(main, ctx):
+    """A fighting Bard's main and off hand, as wsdist gear: with /NIN or /DNC a knife from BRD_OFF, with no Dual Wield a shield (Fencer)."""
+    gear = {'main': {'name': main, 'augments': [], 'bag': None}}
+    off = _first_owned(BRD_OFF, ctx, but=main) if ctx['sub'] in DW_SUB else _first_owned(BRD_SHIELDS, ctx)
+    if off:
+        gear['sub'] = {'name': off, 'augments': [], 'bag': None}
+    return gear
+
+
+def _brd_instrument(ctx):
+    """The instrument a fighting Bard keeps in the range slot (her Linos, the copy with the most melee stats), or None."""
+    got = [c for c in ctx['cands'] if c['name'] in BRD_INSTRUMENTS]
+    melee = lambda c: sum(c['stats'].get(k, 0) for k in ('acc', 'att', 'stp', 'STR', 'DEX', 'da', 'ta', 'qa', 'wsd'))  # noqa: E731
+    return max(got, key=melee) if got else None
+
+
+def _brd_ws_gear(ws, use, gear, ctx):
+    """(weapon skill, wsdist gear, why not) for a Bard: Savage Blade only with Naegling or Kaja Sword in the main hand (her plain WS set too,
+    when she has one); any other weapon skill with a weapon of its own kind, not whatever was ticked first."""
+    W = ctx['W']
+    sb = _first_owned(BRD_SB_MAINS, ctx)
+    if ws is None and sb:
+        use = 'Savage Blade'
+    if use == 'Savage Blade':
+        if not sb:
+            return use, gear, 'Savage Blade needs Naegling or Kaja Sword in the main hand'
+        return use, _brd_hands(sb, ctx), None
+    skill = W.ws_skill(use)
+    main = (gear.get('main') or {}).get('name')
+    ents = main and W.entries_for(main, ctx['items'], ctx['index'])
+    if ents and W.pick_variant(ents).get('Skill Type') == skill:
+        return use, gear, None
+    weapons = owned_weapons('BRD', weapon_entries(ctx['owned_ids'], ctx['items'], ctx['index'], W), ctx['index'])
+    pick = next((e['Name'] for e in weapons if e.get('Skill Type') == skill), None)
+    return use, (_brd_hands(pick, ctx) if pick else {}), None
+
+
+def _brd_tp_gear(gear, ctx):
+    """A Bard's fighting sets are judged with her fighting weapon (Naegling...), not Carnwenhan or a staff ticked first."""
+    main = (gear.get('main') or {}).get('name')
+    if main in BRD_MELEE_MAINS:
+        return gear if 'sub' in gear else _brd_hands(main, ctx)
+    pick = _first_owned(BRD_MELEE_MAINS, ctx)
+    return _brd_hands(pick, ctx) if pick else gear
+
+
 def build_one(rec, ctx):
     """One set's gear ({slot: name or {name, augments}}) and a line about it. ctx: job, sub, main (name), off, cands, counts, items, data, owned_ids, index, buffs, enemy, W."""
     how = rec['how']
     job, sub = ctx['job'], ctx['sub']
     items, data, cands, counts = ctx['items'], ctx['data'], ctx['cands'], ctx['counts']
-    keep_weapons = job not in MAGES
+    keep_weapons = keeps_weapons(job)
     wield = {}
     if ctx.get('main') and keep_weapons:
         found = items.find(ctx['main'])
         if found:
             wield['main'] = healing.candidate(found[0], data)
+    fixed = bool(wield) or job == 'BRD'     # (a Bard with no weapon ticked still keeps hers: no staff in fast cast / song sets)
     if how == 'idle':
         r = idle.judge(rec['path'], {}, job, sub, cands, counts, items, data, keep_weapons=keep_weapons)
         return _names({s: c for s, c in r['best'].items()}), idle.words(r['n_best'], r['base'])
@@ -408,8 +490,8 @@ def build_one(rec, ctx):
         kind = rec['kind']
         base = healing.defaults(job, sub)
         spell = healing.spell_for_set(kind, rec['path'], job, sub)
-        best, val, _ = healing.build(kind, cands, wield, base, job, sub, spell=spell, keep_weapons=bool(wield), counts=counts)
-        return _names({s: c for s, c in best.items() if s not in ('main', 'sub') or not wield}), f"{healing.KINDS[kind]['title']}: {healing.fmt_value(kind, val)}"
+        best, val, _ = healing.build(kind, cands, wield, base, job, sub, spell=spell, keep_weapons=fixed, counts=counts)
+        return _names({s: c for s, c in best.items() if s not in ('main', 'sub') or not fixed}), f"{healing.KINDS[kind]['title']}: {healing.fmt_value(kind, val)}"
     if how == 'pup':
         r = pup.judge(rec['path'], {}, job, sub, cands, counts, items, data)
         return _names(r['best']), pup.words(r['n_best'], r['focus'])
@@ -443,8 +525,8 @@ def build_one(rec, ctx):
         return out, f"{magic.words(spell, opts)}: {dmg:,.0f} a cast"
     if how in ('points', 'magic'):
         pool = [c for c in cands if any(c['stats'].get(k) for k in POINTS.get(rec['kind'], {}))]
-        best, val, _ = healing.build('points', pool, wield, {}, job, sub, spell=rec['kind'], keep_weapons=bool(wield), counts=counts)
-        return _names({s: c for s, c in best.items() if s not in ('main', 'sub') or not wield}), f'{val:.0f} points'
+        best, val, _ = healing.build('points', pool, wield, {}, job, sub, spell=rec['kind'], keep_weapons=fixed, counts=counts)
+        return _names({s: c for s, c in best.items() if s not in ('main', 'sub') or not fixed}), f'{val:.0f} points'
     W = ctx['W']
     index, own, buffs, enemy = ctx['index'], ctx['owned_ids'], ctx['buffs'], ctx['enemy']
     gear = {}
@@ -458,18 +540,36 @@ def build_one(rec, ctx):
         if skill in RANGED_WS:
             kind = 'magicws' if ws in ('Leaden Salute', 'Wildfire', 'Trueflight', 'Hot Shot') else 'rangedws'
             pool = [c for c in cands if any(c['stats'].get(k) for k in POINTS[kind])]
-            best, val, _ = healing.build('points', pool, wield, {}, job, sub, spell=kind, keep_weapons=bool(wield), counts=counts)
-            return _names({s: c for s, c in best.items() if s not in ('main', 'sub') or not wield}), f'{val:.0f} points: wsdist does not check ranged yet'
+            best, val, _ = healing.build('points', pool, wield, {}, job, sub, spell=kind, keep_weapons=fixed, counts=counts)
+            return _names({s: c for s, c in best.items() if s not in ('main', 'sub') or not fixed}), f'{val:.0f} points: wsdist does not check ranged yet'
         use = ws or next((w for w in WS.get(job, []) if W.ws_skill(w) == (ctx.get('main_skill') or skill)), None) or 'Savage Blade'
+        if job == 'BRD':
+            use, gear, why = _brd_ws_gear(ws, use, gear, ctx)
+            if why:
+                return {}, why
         linked = rema.ws_weapon(use)
         g = dict(gear)
         if linked and items.find(linked) and any(i['id'] in own for i in items.find(linked)):
             g = {'main': {'name': linked, 'augments': [], 'bag': None}}
+            if job == 'BRD':                            # (Mordant Rime: Carnwenhan, with her off hand)
+                g = _brd_hands(linked, ctx)
+        inst = _brd_instrument(ctx) if job == 'BRD' else None
+        if inst:                                        # (judged with the Linos she fights with; the set names it, so it stays on)
+            g['range'] = {'name': inst['name'], 'augments': list(inst['augments']), 'bag': None}
         owned, cur, _n, _s = W.plan_ws(job, sub, use, g, [], own, items, index)
         if 'main' not in cur:
             return {}, f'no weapon for {use} in your bags'
         best, dmg, _ = W.best_ws_set(job, sub, use, owned, cur, tp=ctx.get('tp', 1500), enemy_name=enemy, buffs=buffs)
-        return gs_slots(best, W, items), f"{use}: {dmg:,.0f} with {cur['main']['Name2']}"
+        out = gs_slots(best, W, items)
+        if inst:
+            out['range'] = healing.gs_name(inst)
+        return out, f"{use}: {dmg:,.0f} with {cur['main']['Name2']}"
+    inst = None
+    if job == 'BRD':
+        gear = _brd_tp_gear(gear, ctx)
+        inst = _brd_instrument(ctx)
+        if inst:
+            gear['range'] = {'name': inst['name'], 'augments': list(inst['augments']), 'bag': None}
     owned, cur, _n, _s = W.plan_ws(job, sub, None, gear, [], own, items, index)
     if 'main' not in cur:
         return {}, 'no weapon picked'
@@ -479,7 +579,7 @@ def build_one(rec, ctx):
         req = W.dt_requirement({'dt': 40})
     if how == 'tp_acc':
         spec['keep_accuracy'] = True
-        accgear = healing.build('points', [c for c in cands if c['stats'].get('acc')], wield, {}, job, sub, spell='accuracy', keep_weapons=bool(wield), counts=counts)[0]
+        accgear = healing.build('points', [c for c in cands if c['stats'].get('acc')], wield, {}, job, sub, spell='accuracy', keep_weapons=fixed, counts=counts)[0]
         for s, c in accgear.items():
             ents = W.entries_for(c['name'], items, index)
             wslot = W.SLOT_MAP.get(s)
@@ -488,7 +588,10 @@ def build_one(rec, ctx):
     info = {}
     best, val, _ = W.best_tp_set(job, sub, owned, cur, enemy_name=enemy, req=req, info=info, buffs=spec)
     word = {'time': f'{val:.1f} s to a weapon skill', 'dps': f'{val:,.0f} damage a second', 'damage': f'{val:,.0f} a round'}.get(info.get('metric', 'time'))
-    return gs_slots(best, W, items), f"{word} with {cur['main']['Name2']}"
+    out = gs_slots(best, W, items)
+    if inst:
+        out['range'] = healing.gs_name(inst)
+    return out, f"{word} with {cur['main']['Name2']}"
 
 
 def existing(character, job, folder=None):

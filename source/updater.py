@@ -57,7 +57,12 @@ FIXES = [('get_pdif.py',
          ('weapon_bonus.py',
           '        "Gokotai": {"Blade: Ku": 0.6},\n',
           '        "Gokotai": {"Blade: Ku": 0.6},\n'
-          '        "Kaja Katana": {"Blade: Ku": 0.6}, "Kaja Knife": {"Evisceration": 0.5}, "Kaja Lance": {"Impulse Drive": 0.4},  # (GearSwap Doctor)\n')]
+          '        "Kaja Katana": {"Blade: Ku": 0.6}, "Kaja Knife": {"Evisceration": 0.5}, "Kaja Lance": {"Impulse Drive": 0.4},  # (GearSwap Doctor)\n'),
+         # Naegling's weapon skill Attack +1 % per buff on you: wsdist always assumes 13 buffs. GearSwap Doctor counts them from the buffs
+         # he picked (wsdist_runner.buff_count, abilities["Naegling buffs"]); without that count wsdist's 13 stays (2026-11-28)
+         ('weaponskill_info.py',
+          '        ws_atk_modifier = 0.13\n',
+          '        ws_atk_modifier = getattr(player, "abilities", {}).get("Naegling buffs", 13) / 100 # (GearSwap Doctor: the buffs that are up)\n')]
 
 
 def apply_fixes(folder=None):

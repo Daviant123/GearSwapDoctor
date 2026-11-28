@@ -134,10 +134,28 @@ NAMED = [
 ]
 
 
-def named(text, name=''):
+# Song duration of pieces whose text only says "Increases song effect duration" (no number), by item id: the copies differ by level
+# (BG Wiki "Song effect duration" and the item pages, read 2026-11-28). Daurdabla Lv90 is 25 %, Lv95 / 99 are 30 %; Carnwenhan
+# Lv75 10 %, 80 20 %, 85 30 %, 90 / 95 40 % (the Lv99+ ones say "duration V": NAMED above). Legato Dagger also has the line, but
+# no page gives its number, so it isn't counted.
+SONG_DUR_BY_ID = {11618: 10,                        # Aoidos' Matinee (neck)
+                  11093: 10, 11193: 5,              # Aoidos' Hongreline +2 / +1
+                  28074: 10,                        # Marduk's Shalwar +1
+                  28232: 10,                        # Brioso Slippers (NQ)
+                  18575: 25, 18576: 30, 18571: 30, 18839: 30,          # Daurdabla 90 / 95 / 99 / 99 II
+                  19000: 10, 19069: 20, 19089: 30, 19621: 40, 19719: 40}  # Carnwenhan 75 / 80 / 85 / 90 / 95
+# Miracle Cheer: its text writes "All Songs +3" (capital S, which the usual reader misses) and it sets party songs to 15 minutes, so no
+# other duration gear counts while it is worn (BG Wiki Miracle_Cheer): song_fixed tells job_sets to drop the duration.
+BY_ID = {22249: {'songs': 3, 'song_fixed': 1}}
+
+
+def named(text, name='', item_id=None):
     out = {}
     low = (name or '').lower()
     for rx, who, st in NAMED:
         if (not who or low.startswith(who)) and rx.search(text or ''):
             out.update(st)
+    if item_id in SONG_DUR_BY_ID:                   # (the item's own copy: its level decides the number, not its name)
+        out['song_dur'] = SONG_DUR_BY_ID[item_id]
+    out.update(BY_ID.get(item_id, {}))
     return out

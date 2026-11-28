@@ -179,11 +179,17 @@ def pick_variant(entries, augments=None):
     doctor able to see the rank and effects of augmented gear"). Herculean Boots with 'Weapon skill damage +3%', 'STR+7' gets them."""
     e = _pick_variant(entries, augments)
     own = [a for a in (augments or ()) if not str(a).lower().startswith(('rank:', 'path:'))]
-    if own and e.get('Name2') != e.get('Name') and 'Rank' not in e and not any(x['Name2'] == x['Name'] for x in entries):
+    made_up = e.get('Name2') != e.get('Name') and 'Rank' not in e and not any(x['Name2'] == x['Name'] for x in entries)
+    guessed = made_up and e.get('Type') == 'Instrument' and not _matches(e, augments)
+    if own and made_up:
         # wsdist lists only made-up augment versions of it (Merlinic Jubbah "(Occult Acumen)"): his real augments on the game's item instead
-        base = game_armor(e['Name']) or game_weapon(e['Name'])
+        base = game_armor(e['Name']) or game_weapon(e['Name']) or (_bare(e) if guessed else None)
         if base:
             e = base
+    elif guessed:
+        # an instrument wsdist only has made-up rolls of (Linos: 23 of them), and his copy matches none: the plain item, no stats guessed
+        # (the alphabetical last one was 'Linos VIT Weapon Skill Damage' for every Linos, found 2026-11-28)
+        e = _bare(e)
     if augments and e.get('Name2') == e.get('Name'):
         extra = augment_stats(augments)
         if extra:
@@ -198,6 +204,24 @@ def pick_variant(entries, augments=None):
 
 # {Name2 of an augmented copy: its augment lines} - doctor.gs_item writes that copy by them
 AUGMENTED = {}
+
+# what an item is, without the stats of one made-up augment roll
+_IDENTITY = ('Name', 'Type', 'Skill Type', 'Jobs', 'DMG', 'Delay')
+
+
+def _bare(e):
+    """The plain item behind one of wsdist's made-up rolls (Linos STP QA -> Linos): what it is, none of the roll's stats. pick_variant then
+    adds the copy's own augments (Linos 'Accuracy+15', '"Store TP"+4' -> Accuracy 15, Store TP 4: no WSD, VIT or QA it doesn't have)."""
+    out = {k: e[k] for k in _IDENTITY if k in e}
+    out['Name2'] = out['Name']
+    return out
+
+
+def _matches(e, augments):
+    """The made-up roll's tail words are all in his augments (the same test as _pick_variant's)."""
+    text = ' '.join(augments or ()).lower()
+    tail = e['Name2'][len(e['Name']):].strip().lower()
+    return bool(text and tail and all(part in text for part in tail.replace('path', '').split()))
 
 
 _AUG_WORDS = [('Rng.Acc.', 'Ranged Accuracy'), ('Rng. Acc.', 'Ranged Accuracy'), ('Rng.Atk.', 'Ranged Attack'), ('Rng. Atk.', 'Ranged Attack'),
@@ -446,7 +470,31 @@ def _rema_setup(stats, aftermath, start, info=None, job=None, sub=None, spec=Non
     if info is not None:
         info['abilities'] = abilities_note(job, sub, on)
         info['level'] = level
-    return _abilities(level, on), level
+    out = _abilities(level, on)
+    out[NAEGLING_BUFFS] = buff_count(spec, on)
+    return out, level
+
+
+# Naegling: weapon skill Attack +1 % per buff on you (BG Wiki; songs on the Bard count too). wsdist assumes 13; GearSwap Doctor's
+# fix (updater.FIXES, weaponskill_info.py) reads this count instead, worked out from the buffs he picked.
+NAEGLING_BUFFS = 'Naegling buffs'
+
+
+def buff_count(spec, abilities=()):
+    """How many buff icons are on you with these buffs up: each song (up to 5) and roll (up to 4), Haste, Boost / Gain, food, each
+    Indi- / Geo- / Entrust- bubble that helps you (not one that weakens the monster), the job's own abilities (Berserk, Hasso ...), and
+    Protect + Shell when someone casts Haste on you (a healer is there). 'none' is 0 plus the abilities."""
+    spec = spec or {}
+    try:
+        b = _wsdist()['buffs']
+        good = set(b.geo)
+    except Exception:
+        good = set()
+    n = len((spec.get('songs') or [])[:BUFF_LIMITS['songs']]) + len(list((spec.get('rolls') or {}))[:BUFF_LIMITS['rolls']])
+    n += sum(1 for k in ('haste', 'boost', 'food') if spec.get(k))
+    n += sum(1 for x in (spec.get('bubbles') or [])[:BUFF_LIMITS['bubbles']] if x in good)
+    n += 2 if spec.get('haste') else 0
+    return n + len(list(abilities or ()))
 
 
 def _tp_metric(metric, start, level, info=None):
@@ -759,7 +807,7 @@ _TEXT_STATS = [
     (r'Ranged Accuracy([+-]\d+)', 'Ranged Accuracy'), (r'Ranged Attack([+-]\d+)', 'Ranged Attack'),
     (r'Magic Accuracy([+-]\d+)', 'Magic Accuracy'), (r'"Magic Atk\. Bonus"([+-]\d+)', 'Magic Attack'), (r'Magic Damage([+-]\d+)', 'Magic Damage'),
     (r'"Store TP"([+-]\d+)', 'Store TP'), (r'"TP Bonus"([+-]\d+)', 'TP Bonus'), (r'"Double Attack"([+-]\d+)', 'DA'),
-    (r'"Triple Attack"([+-]\d+)', 'TA'), (r'"Dual Wield"([+-]\d+)', 'Dual Wield'), (r'"Subtle Blow"([+-]\d+)', 'Subtle Blow'),
+    (r'"Triple Attack"([+-]\d+)', 'TA'), (r'"?Quad(?:ruple|\.)? ?(?:Attack|Atk\.)"? ?([+-]\d+)', 'QA'),(r'"Dual Wield"([+-]\d+)', 'Dual Wield'), (r'"Subtle Blow"([+-]\d+)', 'Subtle Blow'),
     (r'Critical hit rate ?([+-]\d+)', 'Crit Rate'), (r'Critical hit damage ?([+-]\d+)', 'Crit Damage'),
     (r'Weapon skill damage ?([+-]\d+)', 'Weapon Skill Damage'), (r'Haste([+-]\d+)', 'Gear Haste'), (r'"Regain"([+-]\d+)', 'Regain'),
     (r'(?<![A-Za-z] )(?i:damage taken) ?([+-]\d+)', 'DT'), (r'(?i:physical damage taken) ?([+-]\d+)', 'PDT'),
@@ -924,9 +972,30 @@ def _bag_augs(name, items):
     return _copies(same[0]['id'])[0] if same else None
 
 
-def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_where=None, file_range=False):
+def _can_use(job, e):
+    """This job can hold the weapon (wsdist's own job list: Sakpata's Sword is RDM / PLD / BLU only, never a Bard's off hand)."""
+    return not e or e.get('Type') != 'Weapon' or not e.get('Jobs') or (job or '').lower() in e['Jobs']
+
+
+# Weapon skills only some main jobs learn, and the weapons that give it to any job holding them in the main hand (BG Wiki, read
+# 2026-11-21 / 2026-11-28). ws_all.JOB_ONLY is this table. Savage Blade: a Bard (THF, BST, RNG, NIN, DRG too) only with Naegling or Kaja Sword.
+WS_LEARNED = {'Swift Blade': (('PLD', 'RUN'), ('Hepatizon Sapara', 'Hepatizon Sapara +1')),
+              'Black Halo': (('PLD', 'WHM', 'GEO', 'WAR', 'BLU', 'MNK', 'BLM', 'SMN'), ('Kaja Rod', 'Maxentius')),
+              'Savage Blade': (('WAR', 'RDM', 'PLD', 'DRK', 'SAM', 'BLU', 'COR', 'RUN'), ('Naegling', 'Kaja Sword'))}
+
+
+def ws_weapons_only(job, ws):
+    """The weapons that let this job use the weapon skill, when the job can't learn it (BRD + Savage Blade: Naegling, Kaja Sword); None
+    when any weapon of the kind will do."""
+    lim = WS_LEARNED.get(ws)
+    return lim[1] if lim and (job or '').upper() not in lim[0] else None
+
+
+def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_where=None, file_range=False, keep_range=None, off=None):
     """Everything for one weapon skill set: the options per slot (owned, this job, known to wsdist), the current set
-    as wsdist sees it, locked slots (the weapon, items wsdist doesn't know). Returns (owned, current, notes)."""
+    as wsdist sees it, locked slots (the weapon, items wsdist doesn't know). Returns (owned, current, notes).
+    keep_range: (where, gear) of the instrument GearSwap leaves on when the set names no range (a Bard's engaged Linos).
+    off: [(where, gear)] off hand weapons for a set that names no sub (a /NIN Bard's dual wield off hand): the first that fits."""
     import checks
     from gs_loader import SLOTS
     notes = []
@@ -939,19 +1008,27 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
         ents = entries_for(g['name'], items, index)
         if ents:
             current[slot] = pick_variant(ents, g.get('augments') or _bag_augs(g['name'], items))
+            if slot in ('main', 'sub') and not _can_use(job, current[slot]):
+                current.pop(slot)
+                notes.append(f"{g['name']} ({gs}): {job} can't use it, so it's left out")
         else:
             locked.add(slot)
             notes.append(f"{g['name']} ({gs}) isn't in wsdist: kept as it is")
     # the weapon: the set's own, else the first weapon set with the right kind of weapon for this weapon skill
     skill = ws_skill(ws) if ws else None                 # (a TP set: any weapon from the weapon sets)
+    only = ws_weapons_only(job, ws) if ws else None      # (Savage Blade on a Bard: Naegling or Kaja Sword only)
     if 'main' not in current:
         for wname, wg in weapon_sets:
             main = wg.get('main')
             ents = main and entries_for(main['name'], items, index)
-            if ents and (ws is None or pick_variant(ents).get('Skill Type') == skill):
+            if ents and (ws is None or pick_variant(ents).get('Skill Type') == skill) and _can_use(job, pick_variant(ents)) \
+                    and (not only or pick_variant(ents)['Name'] in only):
                 current['main'] = pick_variant(ents, main.get('augments') or _bag_augs(main['name'], items))
                 subg = wg.get('sub')
                 se = subg and entries_for(subg['name'], items, index)
+                if se and not _can_use(job, pick_variant(se)):
+                    notes.append(f"{subg['name']} (sub): {job} can't use it, so it's left out")
+                    se = None
                 if se:
                     current['sub'] = pick_variant(se, subg.get('augments') or _bag_augs(subg['name'], items))
                 notes.append(f"weapon from {wname}: {main['name']}" + (f" / {subg['name']}" if se else ''))
@@ -965,6 +1042,8 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
             if not ents:
                 continue
             e = pick_variant(ents, _copies(iid)[0])
+            if only and e['Name'] not in only:
+                continue
             if e.get('Skill Type') == skill and job.lower() in e['Jobs'] and e.get('Type') == 'Weapon':
                 if best is None or (e.get('DMG', 0), e['Name']) > (best.get('DMG', 0), best['Name']):
                     best = e
@@ -982,6 +1061,24 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
                     current['main'] = e
             if stage < 4:
                 notes.append(f"{main['Name']}: your stage {stage} is judged as stage IV, the lowest wsdist has")
+    if off and 'sub' not in current and 'sub' not in locked and current.get('main') \
+            and current['main'].get('Skill Type') not in TWO_HANDED + ('Hand-to-Hand',):
+        # the set names no off hand: the one the file dual wields with, so a /NIN Bard's Savage Blade isn't judged single wield (with
+        # Fencer's TP Bonus she doesn't have while holding a knife). off: [(where, gear)], the first weapon that fits is used
+        for where, g in off:
+            se = entries_for(g['name'], items, index)
+            e = se and pick_variant(se)
+            if e and e.get('Type') == 'Weapon' and e['Name'] != current['main']['Name'] and _can_use(job, e):
+                current['sub'] = pick_variant(se, g.get('augments') or _bag_augs(g['name'], items))
+                notes.append(f"off hand: {g['name']} ({where})")
+                break
+    if keep_range and 'ranged' not in current and 'ranged' not in locked:
+        # the set names no range: GearSwap leaves the engaged instrument on, so it's judged with it (never range="empty": that costs TP)
+        where, g = keep_range
+        re_ = entries_for(g['name'], items, index)
+        if re_:
+            current['ranged'] = pick_variant(re_, g.get('augments') or _bag_augs(g['name'], items))
+            notes.append(f"range: {g['name']} from {where} (GearSwap leaves it on)")
     if 'sub' in current:
         current['sub'] = off_hand(current['sub'], items)
     locked |= {'main', 'sub', 'ranged'}                     # weapons are GearSwap's weapon sets' business

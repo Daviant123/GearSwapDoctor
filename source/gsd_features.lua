@@ -1,4 +1,4 @@
---[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 11.
+--[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 12.
 
   GearSwap Doctor copies this file to Windower\addons\GearSwap\data. Your choices are not in here: they're in your
   job file, in the "GearSwap Doctor features" block at the end of it (gsd_features = {...}). Change them in
@@ -13,7 +13,7 @@
 ]]
 
 local cfg = gsd_features or {}
-local G = { version = 11, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
+local G = { version = 12, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
             low_hp = false, low_mp = false, locked = {}, skip = {}, binds = {}, pending = false, t = 0,
             dt = false, rr = false, wlock = false, th_mode = 'Off', th_on = false, ammo_warned = nil }
 gsd = G
@@ -298,6 +298,13 @@ end
 
 local function weapons_lock(v)
     local slots = (cfg.weapons and cfg.weapons.slots) or { 'main', 'sub', 'range' }
+    -- a Bard's instrument must still swap for songs (Marsyas, Loughnashade, Gjallarhorn): one instrument for another
+    -- keeps TP, so for BRD only main and sub are ever locked, whatever the saved choice says
+    if player and player.main_job == 'BRD' then
+        local keep = {}
+        for _, s in ipairs(slots) do if s ~= 'range' and s ~= 'ammo' then keep[#keep + 1] = s end end
+        slots = keep
+    end
     G.wlock = v
     if v then disable(unpack(slots)) else enable(unpack(slots)) end
 end
@@ -570,8 +577,60 @@ function G.song_gear(spell)
     if c.weapon and c.weapon ~= '' and player and player.status ~= 'Engaged' and spell.target and spell.target.type ~= 'MONSTER' then
         local l = low(n)
         for _, d in ipairs(SONG_DEBUFF) do if l:find(d, 1, true) then return end end
+        if G.song_dummy(l) or G.keep_weapons(c) then return end
         equip({ main = c.weapon })
     end
+end
+-- the job file's state table (Mote / Selindrile), or nil
+local function file_state()
+    return (type(state) == 'table' and getmetatable(state) == nil) and state or nil
+end
+-- a Mote mode (M{...}) is on: true, or a value that isn't Off / None
+local function mode_value(m)
+    if type(m) ~= 'table' then return nil end
+    local ok, v = pcall(function() return m.value end)
+    return ok and v or nil
+end
+local function mode_on(m)
+    local v = mode_value(m)
+    return v == true or (type(v) == 'string' and not ({ off = 1, none = 1, ['false'] = 1, [''] = 1 })[v:lower()])
+end
+-- dummy songs (Paeon by default, the file's SongMode 'Placeholder' or Mote's ExtraSongsMode 'Dummy') are meant to be short, so the file's own weapon
+-- stays for them (no Carnwenhan +50 %)
+function G.song_dummy(l)
+    local st = file_state()
+    if st and low(mode_value(rawget(st, 'SongMode'))) == 'placeholder' then return true end
+    -- Mote's own BRD.lua: ExtraSongsMode 'Dummy' / 'DummyLock'
+    if st and low(mode_value(rawget(st, 'ExtraSongsMode'))):find('^dummy') then return true end
+    local list = cfg.songs.dummy
+    if list == nil then list = 'Paeon' end
+    for d in tostring(list):gmatch('[^,]+') do
+        d = low(d):gsub('^%s+', ''):gsub('%s+$', '')
+        if d ~= '' and l:find(d, 1, true) then return true end
+    end
+    return false
+end
+-- changing main or sub loses all TP: the song weapon is left out while a melee weapon is in hand, while TP is held,
+-- or while weapons are locked (the Doctor's weapon lock, or the file's own WeaponLock / MeleeMode)
+local MELEE_DAGGERS = { ['twashtar'] = true, ['tauret'] = true, ['kaja knife'] = true, ["gleti's knife"] = true,
+                        ['aeneas'] = true, ['ternion dagger +1'] = true, ['mpu gandring'] = true, ['crepuscular knife'] = true }
+local function main_skill()
+    local eq = windower and windower.ffxi and windower.ffxi.get_items and windower.ffxi.get_items('equipment')
+    if type(eq) ~= 'table' or not eq.main or eq.main == 0 then return nil end
+    local it = windower.ffxi.get_items(eq.main_bag, eq.main)
+    local info = type(it) == 'table' and gearswap and gearswap.res and gearswap.res.items and gearswap.res.items[it.id]
+    return type(info) == 'table' and info.skill or nil
+end
+function G.keep_weapons(c)
+    if G.wlock then return true end
+    local st = file_state()
+    if st and (mode_on(rawget(st, 'WeaponLock')) or mode_on(rawget(st, 'MeleeMode'))) then return true end
+    local cur = player.equipment and player.equipment.main
+    local holding = type(cur) == 'string' and cur ~= '' and low(cur) ~= 'empty' and low(cur) ~= low(c.weapon)
+    if not holding then return false end
+    local lc = low(cur)
+    if lc == 'naegling' or lc:find('kaja sword', 1, true) or MELEE_DAGGERS[lc] or main_skill() == 3 then return true end   -- 3 = Sword
+    return (player.tp or 0) >= (c.tp or 1000)
 end
 
 local COPY_IMAGE = 'cancel 66; cancel 444; cancel 445; cancel 446'

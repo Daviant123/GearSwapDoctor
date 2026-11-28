@@ -167,7 +167,8 @@ def add(a, b):
 
 # "All magic skills +8" (Stikini Ring), "Magic skills +10" (Incanter's Torque): every magic skill at once, so no single skill's words match it
 ALL_SKILLS_RX = re.compile(r'(?:All magic|(?<![a-z] )Magic) skills ?\+(\d+)')
-MAGIC_SKILLS = ('skill', 'enh_skill', 'enf_skill', 'dark_skill', 'div_skill', 'ele_skill', 'nin_skill', 'blue_skill', 'sing', 'instr', 'geo_skill', 'bell', 'smn_skill')
+MAGIC_SKILLS = ('skill', 'enh_skill', 'enf_skill', 'dark_skill', 'div_skill', 'ele_skill', 'nin_skill', 'blue_skill', 'sing', 'instr', 'string', 'wind',
+                'geo_skill', 'bell', 'smn_skill')
 
 
 def all_skills(text):
@@ -230,7 +231,7 @@ def candidate(it, data, augments=None):
     info = data.info.get(it['id'], {})
     text = data.text.get(it['id'], '')
     import hidden
-    for k, v in hidden.named(text, it['en']).items():       # (a number the text hides: Carnwenhan's song duration ...)
+    for k, v in hidden.named(text, it['en'], it['id']).items():       # (a number the text hides: Carnwenhan's song duration ...)
         st.setdefault(k, v)
     # (a JSE earring whose stats are all "Right ear:": nothing in the left ear, so it only goes in the right)
     side = 'ear2' if text.startswith('Right ear:') else 'ear1' if text.startswith('Left ear:') else None
@@ -584,6 +585,8 @@ def build(kind, cands, current, base, job, sub, spell=None, need=None, keep_weap
         fixed.update({s: current.get(s) for s in SLOTS if s not in slots and current.get(s)})
     if no_ammo:
         fixed['ammo'] = current.get('ammo')
+    if current.get('range'):                                # (an instrument the set names: it counts, but is never swapped or taken off)
+        fixed['range'] = current['range']
     # (a set that has a cloak and a helm: in game the cloak wins and the helm stays off, so the search starts without the covered piece)
     current = uncovered(current)
     fixed = uncovered(fixed)
@@ -753,14 +756,16 @@ def real_copy(item_id, augments, cands):
     return max(mine, key=lambda c: len(set(want) & {str(a) for a in c['augments']}))
 
 
-def set_to_gear(gear_of_set, items, data, by_name=None, cands=None):
+def set_to_gear(gear_of_set, items, data, by_name=None, cands=None, keep_range=False, newest=False):
     """A set of a file ({key: {'name', 'augments'}}) as {slot: candidate}. Names that aren't items are left out. cands: his gear (candidates): a piece
-    whose augments were read from his bags is taken as it really is, whatever the file says about its augments."""
+    whose augments were read from his bags is taken as it really is, whatever the file says about its augments.
+    keep_range: the range slot comes too (a Bard's instrument: its All songs + and duration count; build() never changes it).
+    newest: with no copy read from his bags, the highest-level copy of the name (Gjallarhorn 99, not the Lv75 one the list has first)."""
     from gs_loader import SLOTS as GS_SLOTS
     out = {}
     for key, g in gear_of_set.items():
         slot = GS_SLOTS.get(str(key).lower())
-        if slot not in SLOTS or str(g['name']).lower() in ('empty', 'none', ''):
+        if (slot not in SLOTS and not (keep_range and slot == 'range')) or str(g['name']).lower() in ('empty', 'none', ''):
             continue
         found = items.find(g['name'])
         if found:
@@ -769,7 +774,8 @@ def set_to_gear(gear_of_set, items, data, by_name=None, cands=None):
                 mine = real_copy(f['id'], g.get('augments'), cands)
                 if mine:
                     break
-            out[slot] = mine or candidate(found[0], data, g.get('augments') or None)
+            pick = max(found, key=lambda f: (f.get('level', 0), f['id'])) if newest else found[0]
+            out[slot] = mine or candidate(pick, data, g.get('augments') or None)
     return out
 
 

@@ -153,16 +153,91 @@ def _best_owned(skills, job, owned_ids, items, index, names):
     return sorted(found.values(), key=rank)
 
 
-def _tp_weapon(r, gear, job, sub, owned_ids, items, index, names):
-    """The weapon a TP set's name asks for: (gear with it in the main hand, why it's that one, why it can't be checked)."""
+# ---- a Bard's idle, song and fast cast sets hold song weapons (Carnwenhan, Daybreak, a staff); a melee Bard fights with Naegling (2026-11-28)
+SONG_WEAPON_JOBS = ('BRD',)
+DEFAULT_SUB = {'BRD': 'NIN'}           # (no sub saved for the job: a melee Bard dual wields on /NIN - BG Wiki Community Bard Guide)
+# sets that are not where a Bard's melee weapon comes from
+NOT_MELEE = re.compile(r'sets\.(?:idle|precast(?!\.WS\b)|midcast|defense|Kiting|latent|buff|resting|JA)\b', re.I)
+_STATE_M = re.compile(r'state\.(?:WeaponSet|Weapons|CombatWeapon|MainWeapon)\s*=\s*M\s*\{([^}]*)\}')
+_STATE_OPT = re.compile(r'state\.(?:WeaponSet|Weapons|CombatWeapon|MainWeapon)\s*:\s*options\s*\(([^)]*)\)')
+
+
+def _source(loaded):
+    try:
+        return open(loaded.path, encoding='utf-8', errors='replace').read()
+    except (OSError, AttributeError, TypeError):
+        return ''
+
+
+def state_weapons(loaded):
+    """The weapons the file's own weapon state picks from, in its order: state.WeaponSet = M{['description']='Weapon Set', 'Carnwenhan',
+    'Naegling', ...} (Mote), state.Weapons:options('Naegling', ...) (Selindrile)."""
+    out = []
+    text = _source(loaded)
+    for m in list(_STATE_M.finditer(text)) + list(_STATE_OPT.finditer(text)):
+        body = re.sub(r"\[\s*['\"]description['\"]\s*\]\s*=\s*(['\"]).*?\1", '', m.group(1))
+        for a, b in re.findall(r"'([^']*)'|\"([^\"]*)\"", body):
+            if (a or b) and (a or b) not in out:
+                out.append(a or b)
+    return out
+
+
+def melee_bard(loaded, job):
+    """A Bard file with a Savage Blade set: it fights with Naegling (or Kaja Sword), the only way a Bard can use Savage Blade."""
+    return (job or '').upper() in SONG_WEAPON_JOBS and any(ws_in(s['path'], {'Savage Blade'}) for s in loaded.sets)
+
+
+def _gear_slot(gear, keys):
+    """The item in one of these slots of a set (None when empty)."""
+    for k, g in (gear or {}).items():
+        if k.lower() in keys and g.get('name', '').lower() not in ('empty', 'none', ''):
+            return g
+    return None
+
+
+def melee_context(loaded, job, sub, weapons=()):
+    """A Bard file's melee side, so its weapon skill and TP sets are judged the way GearSwap wears them (None for other jobs):
+    'range' (where, gear): the instrument the engaged set wears - a weapon skill set that names no range keeps it on in game;
+    'off' [(where, gear)]: on /NIN or /DNC, the off hands the file's weapon sets and dual wield sets hold; 'dw': the sub dual wields."""
+    if (job or '').upper() not in SONG_WEAPON_JOBS:
+        return None
+    dw = (sub or '').upper() in DW_SUB
+    by = {s['path']: s['gear'] for s in loaded.sets}
+    rng = None
+    for p in (('sets.engaged.DW', 'sets.engaged') if dw else ('sets.engaged',)):
+        g = _gear_slot(by.get(p), ('range', 'ranged'))
+        if g:
+            rng = (p, g)
+            break
+    off = []
+    if dw:
+        off = [(w, _gear_slot(g, ('sub',))) for w, g in weapons if _gear_slot(g, ('sub',))]
+        off += [(s['path'], _gear_slot(s['gear'], ('sub',))) for s in loaded.sets
+                if is_tp_set(s['path']) and re.search(r'\bDW\b|Dual', s['path']) and _gear_slot(s['gear'], ('sub',))]
+    return {'range': rng, 'off': off, 'dw': dw}
+
+
+def _off_rank(e, in_file=2):
+    """How good a weapon is as a melee off hand, best first: one the file holds in a melee weapon set's sub (in_file 0), then in any
+    sub slot (1); a dagger or sword before a club; a magic weapon (Daybreak: Magic Damage, no melee stats) last; then the strongest."""
+    kind = {'Dagger': 0, 'Sword': 1}.get(e.get('Skill Type'), 2)
+    magic = bool(e.get('Magic Damage')) and not any(e.get(k) for k in ('TA', 'DA', 'QA', 'Store TP', 'Crit Rate'))
+    return (in_file, kind, magic, -e.get('DMG', 0), e['Name'])
+
+
+def _tp_weapon(r, gear, job, sub, owned_ids, items, index, names, weapons=()):
+    """The weapon a TP set's name asks for: (gear with it in the main hand, why it's that one, why it can't be checked). weapons: the
+    file's weapon sources (tp_weapons) - a Bard's dual wield pair is taken from them first."""
     import set_name
     import wsdist_runner as W
     pick = {}
     why = None
+    bard = job.upper() in SONG_WEAPON_JOBS
     if any(k.lower() == 'main' for k in gear):
         return gear, 'the set itself has it', None
     if r['form'] == 'DW' and job.upper() not in DW_MAIN and (sub or '').upper() not in DW_SUB:
-        return gear, None, f"{job}/{sub} can't dual wield (the sub job is set per job in Settings)"
+        more = '; a melee Bard dual wields on /NIN' if bard else ''
+        return gear, None, f"{job}/{sub} can't dual wield (the sub job is set per job in Settings{more})"
     if r['weapon']:
         w = r['weapon']
         if not _owns(w, owned_ids, items):
@@ -184,10 +259,18 @@ def _tp_weapon(r, gear, job, sub, owned_ids, items, index, names):
         if not best:
             return gear, None, f"no one-handed weapon {job} can use in your bags"
         pick['main'], why = best[0]['Name'], f"a {r['form']} set is for a one-handed weapon: your best one"
+        mains = [g['main']['name'] for _w, g in weapons if _gear_slot(g, ('main',))]
+        first = next((e['Name'] for m in mains for e in best if set_name.norm(e['Name']) == set_name.norm(m)), None)
+        if bard and first:                     # (a Bard: her melee weapon, not the strongest club or song dagger)
+            pick['main'], why = first, f"a {r['form']} set: your melee weapon"
     if r['form'] == 'DW':
         others = [e for e in _best_owned(set_name.ONE_HANDED, job, owned_ids, items, index, names) if e['Name'] != pick.get('main')]
         if not others:
             return gear, None, 'no second one-handed weapon in your bags for a dual wield set'
+        if bard:                               # (by what it does as an off hand, not by DMG: Daybreak, a magic club, was picked)
+            held = [set_name.norm(g['sub']['name']) for _w, g in weapons if _gear_slot(g, ('sub',))]
+            named = getattr(names, 'gsd_subs', ())                 # (every sub in the file: tp_upgrades fills it in)
+            others.sort(key=lambda e: _off_rank(e, 0 if set_name.norm(e['Name']) in held else 1 if set_name.norm(e['Name']) in named else 2))
         pick['sub'] = others[0]['Name']
     elif r['form'] == 'SW':
         pick['sub'] = NO_SUB
@@ -226,9 +309,10 @@ def _ws_weapon(ws, skill, gear, weapons, job, owned_ids, items, index):
     return gear, None, None, [f"{linked} isn't in your bags: {ws} tested with another {skill}"]
 
 
-def plan_set(names, path, gear, job, sub, owned_ids, items, index, buffs=None, ws=None, weapons=(), main_ws=None):
+def plan_set(names, path, gear, job, sub, owned_ids, items, index, buffs=None, ws=None, weapons=(), main_ws=None, melee=None):
     """One set with what it's for: {'owned', 'cur', 'notes', 'skill', 'spec', 'error'}. spec: buffs plus what the name says
-    (wsdist_runner reads 'aftermath', 'aftermath_why', 'set_haste', 'keep_accuracy'). names: set_name.FileInfo."""
+    (wsdist_runner reads 'aftermath', 'aftermath_why', 'set_haste', 'keep_accuracy'). names: set_name.FileInfo. melee: a Bard file's
+    melee_context (the engaged instrument, the dual wield off hands)."""
     import rema
     import wsdist_runner as W
     r = names.read(path)
@@ -236,14 +320,31 @@ def plan_set(names, path, gear, job, sub, owned_ids, items, index, buffs=None, w
     more = []
     if ws:
         gear, why, out['error'], more = _ws_weapon(ws, W.ws_skill(ws), gear, weapons, job, owned_ids, items, index)
+        only = W.ws_weapons_only(job, ws)
+        named = _gear_slot(gear, ('main',))
+        if not out['error'] and only and named and named['name'] not in only:
+            out['error'] = f"{job} can't learn {ws}: only with {' / '.join(only)} in the main hand"
     else:
-        gear, why, out['error'] = _tp_weapon(r, gear, job, sub, owned_ids, items, index, names)
+        gear, why, out['error'] = _tp_weapon(r, gear, job, sub, owned_ids, items, index, names, weapons)
     if out['error']:
         return out
+    rng = (melee or {}).get('range')
     if ws:
-        owned, cur, notes, out['skill'] = W.plan_ws(job, sub, ws, gear, weapons, owned_ids, items, index, file_range=names.file_range)
+        off = None
+        if melee and melee.get('dw'):
+            import set_name
+            best = sorted(_best_owned(set_name.ONE_HANDED, job, owned_ids, items, index, names), key=_off_rank)
+            off = list(melee.get('off') or []) + [('your best off hand', {'name': e['Name'], 'augments': []}) for e in best]
+        owned, cur, notes, out['skill'] = W.plan_ws(job, sub, ws, gear, weapons, owned_ids, items, index, file_range=names.file_range,
+                                                    keep_range=rng, off=off)
     else:
-        owned, cur, notes = plan_tp(job, sub, gear, weapons, main_ws, owned_ids, items, index, names.file_range)
+        owned, cur, notes = plan_tp(job, sub, gear, weapons, main_ws, owned_ids, items, index, names.file_range, keep_range=rng)
+    if melee and not melee.get('dw') and (cur.get('sub') or {}).get('Type') == 'Weapon':
+        # (a Bard who can't dual wield on this sub job: a weapon set's knife can't go in her off hand)
+        notes = notes + [f"off hand {cur['sub']['Name']} left out: {job}/{sub} can't dual wield"]
+        cur = dict(cur)
+        cur.pop('sub')
+        owned = dict(owned, sub=[])
     main = cur.get('main')
     out.update(owned=owned, cur=cur)
     if main:
@@ -293,6 +394,10 @@ def ws_upgrades(loaded, job, sub, owned_ids, items, index, only=None, progress=N
     # weapons to test with: the weapon sets first, then any set that names one
     weapons = [(s['path'], s['gear']) for s in loaded.sets if s['path'].startswith('sets.weapons')]
     weapons += [(s['path'], s['gear']) for s in loaded.sets if not s['path'].startswith('sets.weapons') and 'main' in s['gear']]
+    melee = None
+    if job.upper() in SONG_WEAPON_JOBS:              # (a Bard: not her song / idle weapons; Naegling first with a Savage Blade set)
+        weapons = tp_weapons(loaded, job, owned_ids, items)[0]
+        melee = melee_context(loaded, job, sub, weapons)
     out = []
     import pld
     for s in loaded.sets:
@@ -306,13 +411,15 @@ def ws_upgrades(loaded, job, sub, owned_ids, items, index, only=None, progress=N
             continue
         try:
             plan = plan_set(names, s['path'], with_weapons(s['gear'], (targets or {}).get(s['path'])), job, sub, owned_ids, items, index,
-                            buffs, ws, weapons)
+                            buffs, ws, weapons, melee=melee)
             if plan['error']:
                 out.append({'set': s['path'], 'ws': ws, 'error': plan['error']})
                 continue
             owned, cur, notes, skill = plan['owned'], plan['cur'], plan['notes'], plan['skill']
             if 'main' not in cur:
-                out.append({'set': s['path'], 'ws': ws, 'error': f'no {skill or "matching"} weapon {job} can use in the bags to test it with'})
+                only = W.ws_weapons_only(job, ws)
+                out.append({'set': s['path'], 'ws': ws, 'error': f"{job} can only use {ws} with {' / '.join(only)} in the main hand: none in your bags"
+                            if only else f'no {skill or "matching"} weapon {job} can use in the bags to test it with'})
                 continue
             req = W.dt_requirement((targets or {}).get(s['path']))
             kept = False
@@ -761,7 +868,8 @@ def fight_check(character, path, sub='WAR', buffs=None, folder=None, progress=No
                     progress(f"wsdist: {w['name']} on {g['mob']}")
                 try:
                     gear = with_weapons(s['gear'], {'main': w['weapon']} if w['weapon'] else None)
-                    plan = plan_set(names, s['path'], gear, job, sub, owned_ids, items, index, buffs, w['name'], weapons)
+                    plan = plan_set(names, s['path'], gear, job, sub, owned_ids, items, index, buffs, w['name'], weapons,
+                                    melee=melee_context(loaded, job, sub, weapons))
                     if plan['error'] or 'main' not in plan['cur']:
                         continue
                     sim[(g['mob'], w['name'])] = W.set_damage(job, sub, w['name'], plan['cur'], tp=max(1000, int(w['tp']) or 1000), enemy_name=g['mob'], buffs=plan['spec'])
@@ -862,8 +970,11 @@ def tp_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, ws_tp=
     {why: n}, 'stopped' (out of time), 'judged'."""
     import set_name
     import wsdist_runner as W
-    weapons, main_ws = tp_weapons(loaded)
+    weapons, main_ws = tp_weapons(loaded, job, owned_ids, items)
     names = set_name.FileInfo(loaded, index)
+    melee = melee_context(loaded, job, sub, weapons)
+    if melee:                                   # (every off hand the file names: a Bard's dual wield sets prefer one of them)
+        names.gsd_subs = {set_name.norm(g['name']) for s in loaded.sets for g in [_gear_slot(s['gear'], ('sub',))] if g}
     import pup
     # (a PUP's sets for the automaton aren't about the master's speed: pet_upgrades)
     import pld
@@ -883,7 +994,7 @@ def tp_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, ws_tp=
         if r['reraise'] and not target:
             cant.setdefault('it\'s for Reraise, not for speed', []).append(s)
             continue
-        _g, _why, err = _tp_weapon(r, with_weapons(s['gear'], target), job, sub, owned_ids, items, index, names)
+        _g, _why, err = _tp_weapon(r, with_weapons(s['gear'], target), job, sub, owned_ids, items, index, names, weapons)
         if err:
             cant.setdefault(err, []).append(s)
         else:
@@ -906,7 +1017,7 @@ def tp_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, ws_tp=
             progress(f'wsdist: {label}')
         try:
             plan = plan_set(names, s['path'], with_weapons(s['gear'], (targets or {}).get(s['path'])), job, sub, owned_ids, items, index,
-                            buffs, None, weapons, main_ws)
+                            buffs, None, weapons, main_ws, melee=melee)
             if plan['error']:
                 out.append({'set': s['path'], 'ws': label, 'kind': 'tp', 'error': plan['error']})
                 continue
@@ -941,13 +1052,28 @@ def tp_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, ws_tp=
     return out
 
 
-def tp_weapons(loaded):
+def tp_weapons(loaded, job=None, owned_ids=None, items=None):
     """The weapons to test a file's TP sets with: its weapon sets (and sets that name a weapon), and the weapon skill
     the file uses most - for a TP set with no weapon at all (a COR's Savage Blade sets -> a sword, the strongest one
-    owned, the same rule the weapon skill sets use)."""
+    owned, the same rule the weapon skill sets use).
+    A Bard (2026-11-28): never the weapons of her idle, song, fast cast or ability sets (Daybreak, Carnwenhan + Genbu's Shield, a staff);
+    the owned weapons of the file's weapon state (state.WeaponSet) come after its melee sets; with a Savage Blade set, Naegling / Kaja
+    Sword first, and Savage Blade is the file's weapon skill."""
     import wsdist_runner as W
+    job = (job or checks.job_of(getattr(loaded, 'path', '') or '') or '').upper()
     weapons = [(s['path'], s['gear']) for s in loaded.sets if s['path'].startswith('sets.weapons')]
-    weapons += [(s['path'], s['gear']) for s in loaded.sets if not s['path'].startswith('sets.weapons') and 'main' in s['gear']]
+    if job in SONG_WEAPON_JOBS:
+        weapons += [(s['path'], s['gear']) for s in loaded.sets if not s['path'].startswith('sets.weapons') and _gear_slot(s['gear'], ('main',))
+                    and not NOT_MELEE.match(s['path'])]
+        if owned_ids is not None and items is not None:
+            weapons += [(f'state.WeaponSet ({n})', {'main': {'name': n, 'augments': [], 'bag': None}}) for n in state_weapons(loaded)
+                        if _owns(n, owned_ids, items)]
+        if melee_bard(loaded, job):
+            only = W.WS_LEARNED['Savage Blade'][1]
+            weapons.sort(key=lambda w: (_gear_slot(w[1], ('main',)) or {}).get('name') not in only)
+            return weapons, 'Savage Blade'
+    else:
+        weapons += [(s['path'], s['gear']) for s in loaded.sets if not s['path'].startswith('sets.weapons') and 'main' in s['gear']]
     known = W.ws_list()
     kinds = {}
     for s0 in loaded.sets:
@@ -1014,9 +1140,9 @@ def am_build(loaded, m, job, sub, owned_ids, items, index, buffs=None, ws_tp=100
     import wsdist_runner as W
     names = set_name.FileInfo(loaded, index)
     base = next(s['gear'] for s in loaded.sets if s['path'] == m['base'])
-    weapons, main_ws = tp_weapons(loaded)
+    weapons, main_ws = tp_weapons(loaded, job, owned_ids, items)
     plan = plan_set(names, m['path'], with_weapons(base, {'main': m['weapon']}), job, sub, owned_ids, items, index,
-                    dict(buffs or {}, aftermath='auto'), None, weapons, main_ws)
+                    dict(buffs or {}, aftermath='auto'), None, weapons, main_ws, melee=melee_context(loaded, job, sub, weapons))
     if plan['error']:
         raise ValueError(plan['error'])
     info = {}
@@ -1036,12 +1162,13 @@ def am_build(loaded, m, job, sub, owned_ids, items, index, buffs=None, ws_tp=100
     return dict(m, gear=gear, now=now, best=val, unit=info.get('metric', metric), notes=notes + _am_notes(info))
 
 
-def plan_tp(job, sub, gear, weapons, main_ws, owned_ids, items, index, file_range=False):
+def plan_tp(job, sub, gear, weapons, main_ws, owned_ids, items, index, file_range=False, keep_range=None):
     """wsdist_runner.plan_ws for a TP set: any weapon from the weapon sets, else the file's main weapon skill's."""
     import wsdist_runner as W
-    owned, cur, notes, _ = W.plan_ws(job, sub, None, gear, weapons, owned_ids, items, index, file_range=file_range)
+    owned, cur, notes, _ = W.plan_ws(job, sub, None, gear, weapons, owned_ids, items, index, file_range=file_range, keep_range=keep_range)
     if 'main' not in cur and main_ws:
-        owned, cur, notes, _ = W.plan_ws(job, sub, main_ws, gear, weapons, owned_ids, items, index, file_range=file_range)
+        owned, cur, notes, _ = W.plan_ws(job, sub, main_ws, gear, weapons, owned_ids, items, index, file_range=file_range,
+                                         keep_range=keep_range)
     return owned, cur, notes
 
 
@@ -1106,6 +1233,75 @@ def _tp_entry(W, s, label, cur, best, val, now, notes, items, metric, info, req)
     return out
 
 
+_EMPTY_SET = re.compile(r'^\s*(sets\.engaged[\w.\[\]\'"]*)\s*=\s*\{\s*\}', re.M)
+_EMPTY_COMBINE = re.compile(r'^\s*(sets\.engaged[\w.\[\]\'"]*)\s*=\s*set_combine\(\s*(sets\.engaged[\w.\[\]\'"]*)\s*,\s*\{\s*\}\s*\)', re.M)
+
+
+def empty_engaged(loaded):
+    """The engaged sets the file writes empty: sets.engaged.DW.MaxHaste = {}, and one made from it with nothing added (set_combine(that, {})).
+    GearSwap puts on nothing for them, so the melee gear is whatever was on last (gs_loader leaves empty tables out of its list)."""
+    text = re.sub(r'--\[\[.*?\]\]|--[^\n]*', '', _source(loaded), flags=re.S)
+    has_gear = {s['path'] for s in loaded.sets if s['gear']}
+    empty = [m.group(1) for m in _EMPTY_SET.finditer(text)]
+    for m in _EMPTY_COMBINE.finditer(text):
+        if m.group(2) in empty and m.group(1) not in empty:
+            empty.append(m.group(1))
+    return [p for p in empty if p not in has_gear]
+
+
+def melee_warnings(loaded, job, weapons=(), sub=None):
+    """A Bard file with melee sets (engaged sets or a Savage Blade set): what costs her TP while she fights, engaged sets left empty,
+    and dual wield sets the sub job can't use. [{'title', 'detail', 'sets'} (+ 'picked' for an empty set the file's code selects)].
+    Changing main or sub sets TP to 0 (BG Wiki, Tactical Points); one instrument for another keeps it, but range="empty" loses it."""
+    if (job or '').upper() not in SONG_WEAPON_JOBS:
+        return []
+    melee_sets = [s for s in loaded.sets if is_tp_set(s['path']) and s['gear']]
+    if not (melee_sets or melee_bard(loaded, job)):
+        return []
+    out = []
+    pair = next(((_gear_slot(g, ('main',)), _gear_slot(g, ('sub',))) for _w, g in weapons if _gear_slot(g, ('main',))), (None, None))
+    held = tuple((x or {}).get('name', '').lower() for x in pair)
+    swaps = []
+    for s in loaded.sets:
+        if not NOT_MELEE.match(s['path']):
+            continue
+        m, sb = _gear_slot(s['gear'], ('main',)), _gear_slot(s['gear'], ('sub',))
+        if (m and m['name'].lower() != held[0]) or (sb and sb['name'].lower() != held[1]):
+            swaps.append(s['path'])
+    if swaps:
+        lock = re.search(r'disable\s*\(\s*[\'"]main', _source(loaded))
+        how = ("turn on the file's own weapon lock (or melee mode) before you fight - it starts off; it locks main and sub only, so "
+               "instruments still swap" if lock else
+               "lock main and sub while you fight (Add features: Weapon lock, main and sub only), or take main / sub out of these sets")
+        out.append({'title': f'{len(swaps)} song / fast cast / idle sets change your weapons',
+                    'detail': f"Changing main or sub sets your TP to 0, so as a melee Bard each of these costs all your TP: "
+                              f"{', '.join(swaps[:5])}{' ...' if len(swaps) > 5 else ''}. To keep it, {how}. Swapping one instrument for "
+                              f"another keeps TP; never range=\"empty\".", 'sets': swaps})
+    empties = [s['path'] for s in loaded.sets
+               if any(k.lower() in ('range', 'ranged') and g.get('name', '').lower() == 'empty' for k, g in s['gear'].items())]
+    if empties:
+        out.append({'title': f'{len(empties)} set(s) take your instrument off (range="empty")',
+                    'detail': f"Taking the instrument off costs all your TP: {', '.join(empties[:5])}. Leave the range slot out of the set instead.",
+                    'sets': empties})
+    text = _source(loaded)
+    for p in empty_engaged(loaded):
+        key = re.split(r'[.\[\]\'"]+', p.rstrip('.]\'"'))[-1]
+        # (picked: the file's own code names that key - classes.CustomMeleeGroups:append('MaxHaste') at capped magic haste on /NIN)
+        picked = bool(key) and re.search(r'[\'"]' + re.escape(key) + r'[\'"]', text) is not None
+        out.append({'title': f'{p[len("sets."):]} is empty', 'picked': picked,
+                    'detail': (f"{p} = {{}} and your file picks it ('{key}'): then GearSwap puts on no TP gear, so you fight in whatever "
+                               f"was on last (song gear). Fill it, or make it the same as the set next to it." if picked else
+                               f"{p} = {{}}: it adds nothing when it goes on (a placeholder)."),
+                    'sets': [p]})
+    dw_sets = [s['path'] for s in melee_sets if re.search(r'\bDW\b', s['path'])]
+    if dw_sets and sub and (sub or '').upper() not in DW_SUB:
+        out.append({'title': f'{len(dw_sets)} dual wield set(s) not checked on /{sub.upper()}',
+                    'detail': f"{job}/{sub.upper()} can't dual wield, so the DW sets and the off hand weren't judged, and weapon skills are "
+                              f"judged with no off hand weapon. A melee Bard dual wields on /NIN: set {job}'s sub job to NIN in Settings.",
+                    'sets': dw_sets})
+    return out
+
+
 def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=1500, enemy='Apex Toad', tp_sets=True,
             ws_tp=1000, tp_metric='time', targets=None, buffs='none', buffs_custom=None, aftermath='auto'):
     """(sub: one sub job for every file, or {job: sub}; tp / enemy: what wsdist simulates against; targets: {file name:
@@ -1164,8 +1360,21 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
             entry['problems'].append({'kind': 'ammo', 'item': p['item'], 'slot': 'ammo', 'sets': p['sets'], 'fix': p['fix'], 'what': p.get('what', 'gun'),
                                       'detail': "Ammo takes your instrument off, so songs can't use it. Fix: no ammo in this set" if inst else
                                       f"Not a bullet: it takes your gun off. Put back: {p['fix'] or 'a bullet'}"})
+        # (no sub saved for the job: a Bard is judged on /NIN, the melee Bard's sub job - her DW sets are checked)
+        js = (sub.get(job, DEFAULT_SUB.get(job, 'WAR')) if isinstance(sub, dict) else sub) if job else sub
+        if job in SONG_WEAPON_JOBS and not loaded.error:
+            # a melee Bard: sets that cost her TP, engaged sets left empty, DW sets her sub job can't use (shown in 'melee'; an empty
+            # engaged set the file's own code picks is a problem: she fights in whatever was on last)
+            try:
+                held = tp_weapons(loaded, job, owned_ids, items)[0]
+            except Exception:                     # (wsdist missing: the warnings don't need its weapon skill list)
+                held = []
+            entry['melee'] = melee_warnings(loaded, job, held, js)
+            for w in entry['melee']:
+                if w.get('picked'):
+                    entry['problems'].append({'kind': 'broken', 'item': w['sets'][0], 'slot': '', 'sets': w['sets'], 'fix': None,
+                                              'detail': w['detail']})
         if index is not None and job and not loaded.error:
-            js = sub.get(job, 'WAR') if isinstance(sub, dict) else sub
             tg = (targets or {}).get(os.path.basename(path)) or {}
             ws_stats, tp_stats = {}, {}
             entry['upgrades'] = ws_upgrades(loaded, job, js, owned_ids, items, index, progress=progress, tp=tp, enemy=enemy,
@@ -1232,6 +1441,8 @@ if __name__ == '__main__':
         print(f"  {f['file']}: {f['sets']} sets, problems {kinds}, upgrades {len(f['upgrades'])}")
         if tp_checked_text(f):
             print('     ', tp_checked_text(f))
+        for w in f.get('melee') or ():
+            print('      melee:', w['title'])
         for u in f['upgrades']:
             if 'error' in u:
                 print('     ', u['ws'], '-', u['error'])

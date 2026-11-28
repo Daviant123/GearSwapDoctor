@@ -40,6 +40,8 @@ RX = [(k, re.compile(rx)) for k, rx in [
     ('ds_pot', r'"Dread Spikes" (?:potency|absorption|effect) ?\+(\d+)%'), ('absorbtp', r'"Absorb-TP" (?:effect|absorbed) ?\+(\d+)'),
     ('absorb_pot', r'"Absorb" effect ?\+(\d+)%'),
     ('absorb_dur', r'"Absorb" effect duration ?\+(\d+)'), ('crit', r'Critical hit rate ?\+(\d+)'), ('charm', r'"Charm" ?\+(\d+)'), ('blue_cast_fast', r'Blue magic spellcasting time ?-(\d+)'),
+    # (gs_create reads both into 'instr'; a song uses only the skill of the instrument held, and Horde Lullaby's reach only String skill)
+    ('string', r'String instrument skill ?\+(\d+)'), ('wind', r'Wind instrument skill ?\+(\d+)'),
 ]]
 # a word in quotes that is a stat, not an ability (so it doesn't count as "boosts the ability")
 NOT_ABILITY = {'fast cast', 'refresh', 'regen', 'store tp', 'double attack', 'triple attack', 'dual wield', 'magic atk. bonus', 'magic def. bonus',
@@ -241,9 +243,17 @@ FOCUS = {
     'Songs: buff': {'pts': {'songs': 95, 'song_one': 95, 'song_dur': 6, 'song_skill_use': 0.3, 'phys': 0.2, 'magic': 0.2},
                     'show': ['songs', 'song_one', 'song_dur', 'song_skill'],
                     'how': 'All songs +n and the song\'s own +n first (each step makes it stronger), then song duration; Singing + instrument skill only '
-                           'up to the song\'s cap (about 900 together). The instrument and the ammo slot are never changed.'},
-    'Songs: enfeeble': {'pts': {'macc': 2, 'CHR': 1.2, 'sing': 1, 'instr': 0.8, 'songs': 8, 'song_one': 8, 'song_dur': 3}, 'show': ['macc', 'CHR', 'sing'],
-                        'how': 'Lullaby, Elegy, Threnody, Finale: magic accuracy, CHR and Singing / instrument skill; All songs +n makes Lullaby last longer.'},
+                           'up to the song\'s cap (about 900 together). The instrument the set names counts (Gjallarhorn All songs +4, Marsyas +50 %, '
+                           'Daurdabla +30 %) and so does Carnwenhan (+50 %), but the Doctor never changes the instrument or the ammo slot.'},
+    'Songs: enfeeble': {'pts': {'macc': 2, 'CHR': 1.2, 'sing': 1, 'instr': 0.8, 'songs': 8, 'song_one': 8, 'song_dur': 3}, 'show': ['macc', 'CHR', 'sing', 'song_one'],
+                        'how': 'Lullaby, Elegy, Threnody, Finale: magic accuracy, CHR and Singing / instrument skill; the song\'s own +n (Lullaby +, '
+                               'Threnody +) and All songs +n make it last longer or land better.'},
+    # (BG Wiki Horde Lullaby II / Lullaby: only String skill sets the reach - 5 yalms at 405, 6 at 486, 7 at 567, 8 at 648 - and a wind instrument
+    #  fixes it at 4; wind skill does nothing here)
+    'Songs: Horde Lullaby': {'pts': {'string': 3, 'macc': 1.5, 'CHR': 1, 'sing': 0.5, 'songs': 6, 'song_one': 6, 'song_dur': 1},
+                             'show': ['string', 'macc', 'CHR', 'song_one'],
+                             'how': 'Horde Lullaby\'s reach grows only with String instrument skill (5 / 6 / 7 / 8 yalms at 405 / 486 / 567 / 648), so String '
+                                    'skill first, then magic accuracy and CHR. Sing it with a harp: a horn fixes the reach at 4 yalms.'},
     'Songs: dummy': {'pts': {'fast': 2, 'song_fast': 2, 'phys': 1, 'magic': 1, 'song_dur': -10, 'songs': -2}, 'show': ['song_dur', 'phys'],
                      'how': 'A dummy song is overwritten first: it must be SHORT (no song duration gear), so damage taken and fast cast instead.'},
     # ranged
@@ -344,7 +354,7 @@ LABEL = {'fast': 'Fast Cast', 'quick': 'Quick Magic', 'haste': 'gear haste', 'si
          'macc': 'magic accuracy', 'enf_skill': 'Enfeebling skill', 'ele_skill': 'Elemental skill', 'drain': 'Drain / Aspir potency', 'dark_skill': 'Dark skill',
          'absorb_dur': 'Absorb duration', 'ds_absorb': 'Dread Spikes absorbs (HP)', 'ds_pot': 'Dread Spikes potency', 'absorbtp': '"Absorb-TP" effect',
          'absorb_pot': '"Absorb" effect', 'hp': 'HP', 'HP': 'HP', 'div_skill': 'Divine skill', 'songs': 'All songs', 'song_one': "the song's own", 'song_dur': 'song duration',
-         'sing': 'Singing skill', 'snap': 'Snapshot', 'rapid': 'Rapid Shot', 'racc': 'ranged accuracy', 'ratt': 'ranged attack', 'stp': 'Store TP',
+         'sing': 'Singing skill', 'string': 'String instrument skill', 'wind': 'Wind instrument skill', 'snap': 'Snapshot', 'rapid': 'Rapid Shot', 'racc': 'ranged accuracy', 'ratt': 'ranged attack', 'stp': 'Store TP',
          'pr': 'Phantom Roll', 'pr_dur': 'roll duration', 'ja': 'pieces for it', 'qd': 'Quick Draw damage', 'matk': 'Magic Atk. Bonus', 'th': 'Treasure Hunter',
          'bp1': 'Blood Pact delay', 'bp2': 'Blood Pact delay II', 'ava_att': 'avatar attack', 'ava_acc': 'avatar accuracy', 'bp_dmg': 'Blood Pact damage',
          'ava_matk': 'avatar Magic Atk. Bonus', 'ava_macc': 'avatar magic accuracy', 'smn_skill': 'Summoning skill', 'pet_att': 'pet attack', 'pet_acc': 'pet accuracy',
@@ -370,7 +380,13 @@ TANK_JOBS = ('RUN', 'PLD')
 ROLLS_OTHER = ('random deal', 'snake eye', 'wild card', 'fold', 'double-up', 'cutting cards', 'crooked cards')
 SONG_BUFF = ('minuet', 'madrigal', 'march', 'minne', 'paeon', 'ballad', 'etude', 'carol', 'mambo', 'mazurka', 'prelude', 'scherzo', 'aria', 'hymnus',
              'sirvente', 'dirge', 'operetta', 'capriccio', 'gavotte', 'round', 'fantasia', 'songenhancing', 'bardsong', 'honormarch')
-SONG_ENF = ('lullaby', 'elegy', 'threnody', 'requiem', 'finale', 'nocturne', 'virelai', 'songenfeeble', 'songdebuff', 'songstringskill', 'horde', 'foe')
+# ('foe lullaby', not a bare 'foe': Foe Sirvente is a buff song)
+SONG_ENF = ('lullaby', 'elegy', 'threnody', 'requiem', 'finale', 'nocturne', 'virelai', 'songenfeeble', 'songdebuff', 'songstringskill', 'horde',
+            'foe lullaby', 'foelullaby')
+SONG_HORDE = ('horde', 'songstringskill')          # (sets judged by String skill: Horde Lullaby's reach)
+# the debuff song a set is for, so its own "Lullaby"+n / "Threnody"+n pieces count (Horde / Foe Lullaby are Lullaby gear)
+ENF_SONG = (('lullaby', 'Lullaby'), ('horde', 'Lullaby'), ('threnody', 'Threnody'), ('elegy', 'Elegy'), ('requiem', 'Requiem'), ('finale', 'Finale'),
+            ('nocturne', 'Nocturne'), ('virelai', 'Virelai'))
 BLU_SKILL = ('diamondhide', 'metallic body', 'metallicbody', 'occultation', 'magic barrier', 'magicbarrier', 'barrier tusk', 'barriertusk', 'atra. libations',
              'skill', 'skillrecast', 'harden shell', 'pyric bulwark', 'reactor cool')
 BLU_CURE = ('cures', 'selfcures', 'magic fruit', 'wild carrot', 'healing breeze', 'white wind', 'plenilune embrace', 'restoral', 'pollen', 'cure')
@@ -399,6 +415,42 @@ ENH_SKILL = ('temper', 'temper ii', 'enfire', 'enblizzard', 'enaero', 'enstone',
 def _named(path):
     """The names in brackets of a path ('sets.midcast["Sheep Song"]' -> ['Sheep Song'])."""
     return [a or b for a, b in re.findall(r'\["([^"]+)"\]|\[\'([^\']+)\'\]', path or '')]
+
+
+def _songish(joined, named):
+    """A set name for one song (a Bard's FC.Lullaby, FC["Honor March"], FastRecast.Paeon): a song word, or a bracket name the game lists as a song."""
+    if any(x in joined for x in SONG_BUFF + SONG_ENF):
+        return True
+    return any((spells().get(norm(n)) or (None, None))[1] == 'singing' for n in named)
+
+
+# What the file being checked says about its Bard (checked_sets / coverage read it again for every file):
+#   dummy  songs its job_post_midcast sings with the dummy set (Brooke: every Paeon -> sets.midcast.SongPlaceholder + Daurdabla)
+#   melee  it fights: sets.engaged with gear, a Savage Blade / Rudra's / Mordant Rime set, or a weapon lock
+FILE = {'dummy': (), 'melee': False}
+_DUMMY_RX = re.compile(r'''(?:find\s*\(\s*spell\.(?:name|english)\s*,\s*|spell\.(?:name|english)\s*:\s*(?:find|contains|startswith)\s*\(\s*|'''
+                       r'''spell\.(?:name|english)\s*==\s*)['"]([^'"]+)['"]''')
+_DUMMY_SET_RX = re.compile(r'equip\s*\(\s*sets\.[\w.\[\]\'"]*(?:SongPlaceholder|[Dd]ummy)')
+MELEE_WS = ('savage blade', 'rudra', 'mordant rime', 'evisceration', 'aeolian edge', 'exenterator')
+
+
+def note_file(loaded):
+    """Read what FILE keeps from a loaded file (its source text and its sets)."""
+    FILE['dummy'], FILE['melee'] = (), False
+    try:
+        src = open(loaded.path, encoding='utf-8', errors='replace').read()
+    except (OSError, AttributeError, TypeError):
+        src = ''
+    dummy = set()
+    for m in _DUMMY_RX.finditer(src):
+        block = re.split(r'\n\s*(?:end|elseif|else)\b', src[m.end():m.end() + 600], maxsplit=1)[0]   # (the lines under that 'if')
+        if _DUMMY_SET_RX.search(block):
+            dummy.add(m.group(1).lower())
+    FILE['dummy'] = tuple(sorted(dummy))
+    paths = [(s['path'].lower(), s.get('gear')) for s in getattr(loaded, 'sets', ())]
+    FILE['melee'] = (any(p.startswith('sets.engaged') and g for p, g in paths) or any(w in p for p, _ in paths for w in MELEE_WS)
+                     or bool(re.search(r"WeaponLock|disable\s*\(\s*['\"]main", src)))
+    return FILE
 
 
 def handled_elsewhere(path, job):
@@ -485,6 +537,8 @@ def _spell_focus(name, job):
             return 'Ninjutsu skill'
         return None
     if skill == 'singing':
+        if 'horde' in low:
+            return 'Songs: Horde Lullaby'
         return 'Songs: enfeeble' if any(x in low for x in SONG_ENF) else 'Songs: buff'
     if skill == 'geomancy':
         return 'Indicolure' if low.startswith('indi-') else 'Geocolure'
@@ -588,8 +642,8 @@ def focus_for(path, job=None):
         if 'violent flourish' in named or (ab or '') == 'Violent Flourish':
             return 'Violent Flourish'
         if 'fc' in rest or 'fastcast' in rest:
-            if any(x in joined for x in ('song', 'bardsong')):
-                return 'Fast cast: songs'
+            if any(x in joined for x in ('song', 'bardsong')) or (job == 'BRD' and _songish(joined, named)):
+                return 'Fast cast: songs'      # (FC.Lullaby, FC["Honor March"]: Fast Cast + song casting time, one 80 % cap)
             if 'utsusemi' in joined:
                 return 'Fast cast: Utsusemi'
             if any(x in joined for x in ('enhancing', 'stoneskin')):
@@ -644,8 +698,16 @@ def focus_for(path, job=None):
             return 'Ranged shots: critical' if 'crit' in wj else 'Ranged shots: accuracy' if 'acc' in what else 'Ranged shots'
         if 'corsairshot' in what:
             return 'Quick Draw: accuracy' if any(x in ('light shot', 'dark shot') for x in named) or 'acc' in wj else 'Quick Draw: damage'
+        if job == 'BRD' and 'fastrecast' in wj:
+            # (sets.midcast.FastRecast = sets.precast.FC: the loader lists FC.BardSong as midcast.FastRecast.BardSong - it is the fast cast set
+            #  for songs, never a song's midcast set, so it's judged on Fast Cast + song casting time, not duration)
+            return 'Fast cast: songs' if 'song' in wj or _songish(wj, named) else 'Spell recast'
         if 'songplaceholder' in wj or 'dummy' in wj:
             return 'Songs: dummy'
+        if job == 'BRD' and any(x in wj for x in FILE['dummy']):     # (a song the file's job_post_midcast sings as a dummy: Paeon)
+            return 'Songs: dummy'
+        if any(x in wj for x in SONG_HORDE):
+            return 'Songs: Horde Lullaby'
         if any(x in wj for x in SONG_ENF):
             return 'Songs: enfeeble'
         if job == 'BRD' and any(x in wj for x in SONG_BUFF):
@@ -784,6 +846,32 @@ def song_of(path, focus=None):
     return None
 
 
+def enf_song_of(path):
+    """'Lullaby' for sets.midcast.Lullaby / ["Horde Lullaby II"], 'Threnody' for ["Fire Threnody II"] ...: the debuff song a set is for, else None."""
+    low = (path or '').lower()
+    for word, song in ENF_SONG:
+        if word in low:
+            return song
+    return None
+
+
+STRING, WIND = 41, 42                   # (an instrument's skill in the game's item list: a harp or a horn)
+HORDE_REACH = ((648, 8), (567, 7), (486, 6), (405, 5))     # (String skill -> Horde Lullaby's reach in yalms; BG Wiki Horde_Lullaby_II)
+STRING_BASE = 373                       # (a Bard's String skill at 99 with no gear, as SONG_SKILL_BASE: job points and merits add more)
+
+
+def instrument_skill(gear, t):
+    """The instrument skill a song in this set uses: a harp's String skill or a horn's Wind skill (pieces with both count once).
+    No instrument named: the larger of the two (whatever is held stays)."""
+    rng = gear.get('range') or {}
+    kind = {STRING: 'string', WIND: 'wind'}.get(rng.get('skill'))
+    if kind:
+        return t.get(kind, 0)
+    if 'string' in t or 'wind' in t:
+        return max(t.get('string', 0), t.get('wind', 0))
+    return t.get('instr', 0)
+
+
 def song_skill_cap(song):
     """The combined skill a song stops growing at; None when skill doesn't change it."""
     return SONG_SKILL_CAPS.get(song, SONG_SKILL_CAP) if song else SONG_SKILL_CAP
@@ -822,9 +910,16 @@ def numbers(gear, focus, ctx=None):
         n['ja'] = n['jan'] = 0
     song = ctx.get('song')
     n['song_one'] = sum(boosts(c, song) for c in gear.values() if c) if song else 0
+    if (focus or '').startswith('Songs') and t.get('song_fixed'):          # (Miracle Cheer: party songs last 15 minutes, no duration gear counts)
+        n['song_dur_lost'], n['song_dur'] = t.get('song_dur', 0), 0
+    if focus == 'Songs: Horde Lullaby':
+        n['string_total'] = STRING_BASE + t.get('string', 0)
+        rng = gear.get('range') or {}
+        n['horde_wind'] = rng.get('skill') == WIND
+        n['horde_reach'] = 4 if n['horde_wind'] else next((y for s, y in HORDE_REACH if n['string_total'] >= s), 4)
     if focus == 'Songs: buff':
         cap = song_skill_cap(song)
-        n['song_skill'] = SONG_SKILL_BASE + t.get('sing', 0) + t.get('instr', 0)
+        n['song_skill'] = SONG_SKILL_BASE + t.get('sing', 0) + instrument_skill(gear, t)
         n['song_skill_cap'] = cap
         n['song_skill_use'] = 0 if cap is None else max(0, min(n['song_skill'], cap) - SONG_SKILL_BASE)
     n['ability'] = a
@@ -927,6 +1022,13 @@ def words(n, focus=None):
             if v:
                 out.append(f"the song's own +{v}")
             continue
+        if k == 'string' and 'string_total' in n:
+            out.append(f"String instrument skill +{v} (about {n['string_total']} in all: Horde Lullaby reaches {n['horde_reach']} yalms"
+                       + (', fixed by the horn' if n.get('horde_wind') else '') + ')')
+            continue
+        if k == 'song_dur' and n.get('song_fixed'):
+            out.append('song duration fixed at 15 minutes (Miracle Cheer)')
+            continue
         if k == 'song_skill':
             cap = n.get('song_skill_cap')
             out.append(f"Singing + instrument skill {v} (skill doesn't change this song)" if cap is None else
@@ -989,6 +1091,10 @@ def advice(n, focus):
                     f"{n['song_skill_cap']} does nothing - those slots could carry All songs + or song duration")
     if f == 'Songs: dummy' and n.get('song_dur', 0):
         tips.append(f"song duration +{n['song_dur']} %: a dummy song should be short, so a new song overwrites it and not a real one")
+    if f == 'Songs: Horde Lullaby' and n.get('horde_wind'):
+        tips.append("a horn fixes Horde Lullaby's reach at 4 yalms: a harp (Daurdabla, Blurred Harp +1) reaches further with String skill")
+    if f.startswith('Songs') and n.get('song_fixed') and n.get('song_dur_lost') and f != 'Songs: dummy':
+        tips.append(f"Miracle Cheer sets the song to 15 minutes: the +{n['song_dur_lost']} % song duration gear does nothing with it, so those slots could carry All songs + or the song's own +")
     if fz.get('pts', {}).get('ja') and n.get('ability') and not n.get('ja'):
         tips.append(f"none of your gear boosts {n['ability']}")
     if f == 'Phantom Roll' and n.get('pr', 0) == 0:
@@ -1025,6 +1131,64 @@ def _locked(cur, data):
 ONTOP = ('Ability', 'Treasure Hunter', 'Sneak Attack', 'Trick Attack', 'Doom')
 
 
+SONG_FOCI = ('Songs: buff', 'Songs: enfeeble', 'Songs: Horde Lullaby', 'Songs: dummy', 'Fast cast: songs', 'Fast cast')
+NEEDS_INSTRUMENT = (('honor march', 'Marsyas'), ('honormarch', 'Marsyas'), ('aria', 'Loughnashade'))     # (songs only that instrument can sing)
+
+
+def _instruments(cands):
+    """His instruments (a harp or a horn in the range slot), one per name and augments."""
+    seen, out = set(), []
+    for c in cands or ():
+        key = (c['name'], tuple(c.get('augments') or ()))
+        if c.get('skill') in (STRING, WIND) and healing.fits(c, 'range') and key not in seen:
+            seen.add(key)
+            out.append(c)
+    return out
+
+
+def bard_notes(path, set_gear, cur, focus, ctx, cands, data):
+    """A Bard's song and fast cast sets: what the weapons and the instrument in them cost or miss (check-up lines; nothing is changed).
+    Game facts (BG Wiki Tactical_Points, Carnwenhan, Singing; FFXIAH Military Parade 2024): changing main / sub sets TP to 0; swapping one
+    instrument for another keeps TP, but range="empty" takes it off and loses TP; with no instrument only one song stays up."""
+    if focus not in SONG_FOCI:
+        return []
+    out = []
+    keys = {str(k).lower(): g for k, g in set_gear.items()}
+    named_w = [g['name'] for k, g in keys.items() if k in ('main', 'sub') and str(g['name']).lower() not in ('empty', 'none', '')]
+    if named_w and FILE['melee']:
+        out.append(f"this set puts {' / '.join(named_w)} in your hands: changing main / sub sets TP to 0, so fighting with Naegling you lose your TP "
+                   "every time it is worn. Lock the weapons (disable main and sub, never range) or take main / sub out of it; songs then run about "
+                   "60 s shorter without Carnwenhan's +50 %")
+    m, s_ = cur.get('main'), cur.get('sub')
+    staff = (m and m.get('two_handed')) or (s_ and not s_.get('shield') and s_.get('skill') == 0)
+    if staff:
+        out.append(f"{(m or s_)['name']} (a staff / grip) takes Carnwenhan out of your hand: its +50 % song duration is lost while it is held, "
+                   "and every weapon change costs TP")
+    if any(k in ('range', 'ranged') and str(g['name']).lower() == 'empty' for k, g in keys.items()):
+        out.append('range="empty" takes the instrument off: TP is lost and only one song can be kept up. Leave the range slot out of the set instead')
+    rng = cur.get('range')
+    low = (path or '').lower()
+    if focus == 'Songs: dummy':
+        if not rng:
+            out.append('no instrument named: sing dummy songs with the extra-song harp (Daurdabla, Blurred Harp, Terpander, Loughnashade)')
+        elif 'additional song effect' not in (data.text.get(rng['id'], '') if data else '').lower():
+            out.append(f"{rng['name']} gives no extra song: a dummy song needs the extra-song harp (Daurdabla, Blurred Harp, Terpander, Loughnashade)")
+    if focus == 'Songs: buff' and rng and not any(w in low for w, _ in NEEDS_INSTRUMENT):
+        spec = (focus, ctx)
+        v0 = value(cur, spec)
+        best, best_v = None, v0
+        for c in _instruments(cands):
+            g = dict(cur)
+            g['range'] = c
+            v = value(g, spec)
+            if v > best_v + 1:
+                best, best_v = c, v
+        if best and best['name'] != rng['name']:
+            out.append(f"your {best['name']} would make this song stronger or longer than {rng['name']} (the Doctor never changes the instrument; "
+                       "swapping one instrument for another keeps TP). Keep the harp only if this is the extra song it makes room for")
+    return out
+
+
 def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus=None, build=True, base=None, ideas=None, keep=None):
     """One set, the same shape as pld.judge / pup.judge. base: healing.defaults(job, sub) for cures (worked out when None).
     ideas: (all candidates for the job) to say which gear he doesn't own would do better."""
@@ -1032,6 +1196,8 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
     focus = focus or focus_for(path, job) or 'Ability'
     ab = ability_of(path)
     song = song_of(path, focus)
+    if not song and focus in ('Songs: enfeeble', 'Songs: Horde Lullaby'):        # (so Lullaby + / Threnody + pieces count)
+        song = enf_song_of(path)
     ctx = ctx_for(job, sub, ab if (ab and focus in ('Ability', 'Phantom Roll', 'Steps', 'Violent Flourish', 'Jump', 'Charm', 'Sneak Attack', 'Trick Attack',
                                                       'Quick Draw: damage', 'Quick Draw: accuracy')) else None, song)
     if focus == 'Phantom Roll' and ab == 'Phantom Roll':
@@ -1057,7 +1223,9 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
     if focus.startswith('Enfeebling') and focus != 'Enfeebling (accuracy)':      # (a set for one spell whose strength has a formula: real.py)
         import real
         ctx['spell'] = real.spell_of(path)
-    cur = healing.set_to_gear(set_gear, items, data, cands=cands)
+    # (a Bard: the instrument counts - read only, never changed - and a name with no copy in the bags is its highest-level version)
+    brd = job == 'BRD'
+    cur = healing.set_to_gear(set_gear, items, data, cands=cands, keep_range=brd, newest=brd)
     notes = [f'judged for: {focus} ({FOCUS[focus]["how"]})']
     if ctx.get('hit') and locals().get('notes_hit'):
         notes.append(f"hit rate worked out with your {notes_hit[0]} (the set doesn't name a gun or bow)")
@@ -1065,6 +1233,8 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
     if away:
         cur = {s: c for s, c in cur.items() if c['name'] not in away}
         notes.append(f"not in your inventory or wardrobes, so GearSwap can't wear it: {', '.join(away)}")
+    if brd:
+        notes += bard_notes(path, set_gear, cur, focus, ctx, cands, data)
     hk = FOCUS[focus].get('healing')
     import gs_create
     # (a Bard keeps its weapons (his report 2026-11-27): Carnwenhan's song duration +50 % is lost when fast cast puts a staff on)
@@ -1206,6 +1376,7 @@ def ideas_text(ideas):
 # ------------------------------------------------------------------ which sets of a file
 def checked_sets(loaded, job, limit=None):
     """The sets judged here: one of each focus first, then the rest, plainest first."""
+    note_file(loaded)                                       # (what this file's Bard sings as a dummy, whether it fights)
     rows = [s for s in loaded.sets if focus_for(s['path'], job)]
     rows.sort(key=lambda s: (s['path'].count('.'), len(s['path'])))
     first, seen = [], set()
@@ -1220,6 +1391,7 @@ def checked_sets(loaded, job, limit=None):
 
 def coverage(loaded, job):
     """{focus: n sets} of a file, for the job page's line."""
+    note_file(loaded)
     out = {}
     for s in loaded.sets:
         f = focus_for(s['path'], job)

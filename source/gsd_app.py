@@ -61,9 +61,10 @@ import idle     # noqa: E402
 import job_rules  # noqa: E402
 import set_name  # noqa: E402
 import updater  # noqa: E402
+import app_update  # noqa: E402
 import wsdist_runner as W  # noqa: E402
 
-VERSION = '2.44.0'
+VERSION = '2.45.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -78,6 +79,11 @@ SLOT_TEXT = {'main': 'Main', 'sub': 'Sub', 'range': 'Range', 'ammo': 'Ammo', 'he
              'waist': 'Waist', 'legs': 'Legs', 'feet': 'Feet'}
 JOBS = ['WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU',
         'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN']
+# The sub job used when none is saved for a job (WAR for the others). A melee Bard dual wields on /NIN (BG Wiki Community Bard Guide:
+# /WAR "Don't bother"), so her DW TP sets are checked and Savage Blade isn't judged single-wield.
+DEFAULT_SUB = {'BRD': 'NIN'}
+BRD_SUB_HINT = ("Bard: /NIN is the melee (Savage Blade) sub job - it dual wields, so the DW TP sets are checked. "
+                "With /WAR the DW sets are skipped and Savage Blade is judged with no off hand weapon.")
 OFF, ON = '☐', '☑'
 PICK_ONE = '(pick one)'
 TP_METRIC_TEXT = {'time': 'time to a weapon skill', 'damage': 'damage per attack round', 'dps': 'damage a second, with weapon skills'}
@@ -593,6 +599,55 @@ class App(tk.Tk):
         self.show_ws()
         self.after(300, self._first_start)
         self.after(2000, lambda: self.daily(opening=True))
+        app_update.clean_old()
+        if self.cfg.get('app_updates', True):
+            self.after(3000, lambda: self.app_update_check(quiet=True))
+
+    # ------------------------------------------------------------------ updating the app itself (app_update.py)
+    def app_update_check(self, quiet=False):
+        """Ask GitHub for a newer GearSwap Doctor in the background; offer it if there is one."""
+        def work():
+            rel = app_update.check(VERSION)
+            self.after(0, lambda: self._app_update_found(rel, quiet))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _app_update_found(self, rel, quiet):
+        if not rel:
+            if not quiet:
+                messagebox.showinfo('GearSwap Doctor', f'You have the newest GearSwap Doctor ({VERSION}).\n'
+                                    "(Or GitHub couldn't be reached.)", parent=self)
+            return
+        notes = app_update.short_notes(rel['notes'])
+        auto = rel.get('url') and app_update.can_replace()
+        ask = (f"GearSwap Doctor {rel['version'].lstrip('v')} is out (you have {VERSION}).\n\n{notes}\n\n"
+               + ('Update now? It downloads the new version from GitHub, checks it, and restarts. Your settings, sets and '
+                  'backups stay as they are.' if auto else 'Open the download page?'))
+        if not messagebox.askyesno('Update GearSwap Doctor', ask, parent=self):
+            return
+        if not auto:
+            import webbrowser
+            webbrowser.open(rel['page'])
+            return
+        self.status.config(text='Downloading the new GearSwap Doctor...')
+
+        def work():
+            try:
+                res = app_update.apply(rel, log=lambda m: None)
+                self.after(0, lambda: self._app_update_done(res, rel, None))
+            except Exception as e:
+                self.after(0, lambda e=e: self._app_update_done('error', rel, e))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _app_update_done(self, res, rel, err):
+        if res == 'restart':
+            self.destroy()
+            return
+        import webbrowser
+        msg = f"The update didn't go through ({err}).\n\n" if err else ''
+        messagebox.showinfo('Update GearSwap Doctor', msg + 'Opening the download page instead: download '
+                            'GearSwap.Doctor.exe and put it in place of this one.', parent=self)
+        self.status.config(text='Update: see the download page.')
+        webbrowser.open(rel['page'])
 
     def _first_start(self):
         if not paths.WINDOWER and not ask_windower(self):
@@ -1065,7 +1120,7 @@ class App(tk.Tk):
         self.set_dt_target(path, set_path, t or None)
         target = self.dt_target(path, set_path) or {}
         job = checks.job_of(path)
-        sub = self.cfg['subs'].get(job, 'WAR')
+        sub = self.cfg['subs'].get(job, DEFAULT_SUB.get(job, 'WAR'))
         self.jp_status.config(text=f'Planning {set_path} again ...')
 
         def work():
@@ -1696,7 +1751,7 @@ class App(tk.Tk):
             messagebox.showinfo('GearSwap Doctor', 'wsdist is still loading - try again in a moment.')
             return
         path, job, who = self.feat_path, self.feat_job, self.who.get()
-        sub = (self.cfg.get('subs') or {}).get(job, 'WAR')
+        sub = (self.cfg.get('subs') or {}).get(job, DEFAULT_SUB.get(job, 'WAR'))
         buffs = W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto')
         prefer = self.feat_am_weapon.get()
         self.feat_am_btn.config(state='disabled')
@@ -2391,7 +2446,7 @@ class App(tk.Tk):
             return
         job = self._nx_job()
         if not keep_sub:
-            self.nx_sub.set(self.cfg['subs'].get(job, 'WAR'))
+            self.nx_sub.set(self.cfg['subs'].get(job, DEFAULT_SUB.get(job, 'WAR')))
         path = self.nx_paths.get(self.nx_file.get())
         self.nx_ld = None
         for t in (self.nx_cmp, self.nx_off, self.nx_up, self.nx_hl):
@@ -2400,7 +2455,8 @@ class App(tk.Tk):
         self.nx_write_btn.config(state='disabled')
         self.nx_basis.config(text=(f"Judged on: {self.cfg.get('enemy', 'Apex Toad')}, weapon skills at {self.cfg.get('ws_tp', 1000)} TP, "
                                    f"{W.buff_text(self.cfg.get('buffs', 'party')) if self.ws_ready else 'party buffs'} (Settings tab). wsdist's numbers: "
-                                   "the order is good, the exact damage isn't checked against the game yet."))
+                                   "the order is good, the exact damage isn't checked against the game yet."
+                                   + (' ' + BRD_SUB_HINT if job == 'BRD' and self.nx_sub.get() not in ('NIN', 'DNC') else '')))
         if not path:
             self.nx_status.config(text='No GearSwap files for this character.')
             return
@@ -2722,10 +2778,10 @@ class App(tk.Tk):
         path = self.opt_paths.get(self.opt_file.get())
         job = self._opt_job()
         if not keep_sub:
-            self.opt_sub.set(self.cfg['subs'].get(job, 'BLU' if job == 'PLD' else 'WAR'))
+            self.opt_sub.set(self.cfg['subs'].get(job, 'BLU' if job == 'PLD' else DEFAULT_SUB.get(job, 'WAR')))
         R = gear_opt.role(job)
         self.opt_role.config(text=R['title'])
-        self.opt_role_text.config(text=R['text'])
+        self.opt_role_text.config(text=R['text'] + ('\n' + BRD_SUB_HINT if job == 'BRD' and self.opt_sub.get() not in ('NIN', 'DNC') else ''))
         self.opt_role_src.config(text=('Sources: ' + R['sources']) if R['sources'] else '')
         self.opt_ticked = set()
         if not path:
@@ -5898,9 +5954,11 @@ class App(tk.Tk):
         for i, job in enumerate(JOBS):
             ttk.Label(subs, text=job).grid(row=i // 8, column=(i % 8) * 2, sticky='e', padx=(8, 2), pady=2)
             cb = SearchCombo(subs, values=JOBS, width=5, state='readonly')
-            cb.set(self.cfg['subs'].get(job, 'WAR'))
+            cb.set(self.cfg['subs'].get(job, DEFAULT_SUB.get(job, 'WAR')))
             cb.grid(row=i // 8, column=(i % 8) * 2 + 1, sticky='w')
             self.cfg_subs[job] = cb
+        ttk.Label(subs, text=BRD_SUB_HINT, foreground='#666', wraplength=900).grid(row=(len(JOBS) - 1) // 8 + 1, column=0, columnspan=16,
+                                                                                     sticky='w', pady=(4, 0))
         where = ttk.LabelFrame(tab, text='Folders', padding=8)
         where.pack(fill='x', pady=(0, 8))
         self.win_label = ttk.Label(where, text='Windower: ' + (paths.WINDOWER or '(not found)'))
@@ -5915,6 +5973,11 @@ class App(tk.Tk):
         other.pack(fill='x')
         self.cfg_daily = tk.BooleanVar(value=self.cfg.get('daily', True))
         ttk.Checkbutton(other, text='Check by itself once a day while open (and look for a newer wsdist)', variable=self.cfg_daily).pack(anchor='w')
+        self.cfg_app_updates = tk.BooleanVar(value=self.cfg.get('app_updates', True))
+        upd = ttk.Frame(other)
+        upd.pack(anchor='w', pady=(4, 0))
+        ttk.Checkbutton(upd, text='When it opens, look on GitHub for a newer GearSwap Doctor', variable=self.cfg_app_updates).pack(side='left')
+        ttk.Button(upd, text='Check for updates now', command=self.app_update_check).pack(side='left', padx=8)
         ttk.Label(other, text='Characters found: ' + ', '.join(self.chars)).pack(anchor='w', pady=(6, 0))
         ttk.Label(other, text=('Item icons: ' + ('shown (wsdist icons32 folder found)' if os.path.isdir(ICONS)
                                else 'not shown (no icons32 folder in gearcheck\\wsdist)'))).pack(anchor='w')
@@ -6115,6 +6178,7 @@ class App(tk.Tk):
         self.cfg['enemy'] = self.cfg_enemy.get() or 'Apex Toad'
         self.cfg['subs'] = {j: cb.get() for j, cb in self.cfg_subs.items()}
         self.cfg['daily'] = bool(self.cfg_daily.get())
+        self.cfg['app_updates'] = bool(self.cfg_app_updates.get())
         self.cfg['tp_sets'] = bool(self.cfg_tp_sets.get())
         self.cfg['tp_metric'] = next((k for k, v in TP_METRIC_TEXT.items() if v == self.cfg_tp_metric.get()), 'time')
         self.cfg['ws_tp'] = int(self.cfg_ws_tp.get())
@@ -6327,7 +6391,7 @@ class App(tk.Tk):
 
         def work():
             try:
-                rep = doctor.checkup(who, wsdist=updater.installed(), sub=cfg.get('subs') or 'WAR', tp=cfg.get('tp', 1500), enemy=cfg.get('enemy', 'Apex Toad'),
+                rep = doctor.checkup(who, wsdist=updater.installed(), sub=cfg.get('subs') or {}, tp=cfg.get('tp', 1500), enemy=cfg.get('enemy', 'Apex Toad'),
                                      tp_sets=cfg.get('tp_sets', True), ws_tp=cfg.get('ws_tp', 1000), tp_metric=cfg.get('tp_metric', 'time'),
                                      targets=cfg.get('dt_targets') or {}, buffs=cfg.get('buffs', 'party'), buffs_custom=cfg.get('buffs_custom'), aftermath=str(cfg.get('aftermath', 'auto')),
                                      progress=lambda m: self.after(0, lambda: self.status.config(text=m + ' ...')))

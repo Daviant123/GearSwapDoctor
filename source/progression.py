@@ -287,8 +287,9 @@ def _cape_goal(job, its, have, sets):
            'names': [name, _en_of(its, ids[0])], 'kinds': len(real), 'next': 0, 'next_name': _en_of(its, ids[0]),
            'where': 'Ambuscade - Gorpa-Masorpa, Mhaura',
            'how': ('Buy "Ambuscade Voucher: Back" with Hallmarks and trade it for the cape. Make it with Abdhaljs items: '
-                   'Thread x20 (the stat), Dust x20 (accuracy / attack or magic), Sap x10 (STR / DEX / INT ...), Dye x10 '
-                   '(one more stat) and Resin x5 (double attack, store TP, WS damage, fast cast ...). A Needle lets you '
+                   'Thread x20 (the stat, e.g. STR+20), Dust x20 (accuracy / attack or magic accuracy / damage), Sap x10 '
+                   '(WS damage, double attack, store TP, dual wield, fast cast ...), Dye x10 (+10 to a stat, or accuracy / '
+                   'attack +10) and Resin x5 (PDT -10 % or DT -5 % ...). A Needle lets you '
                    'change a stat without losing what was put in. Most jobs make several: TP, weapon skill, nuke, idle...'),
            'wiki': _wiki_page(_en_of(its, ids[0]))}
     if got:                                  # (owned: the how-to stays for making more kinds, but it isn't a next step)
@@ -342,6 +343,11 @@ WEAPON_HOW = {'Relic': 'Dynamis (Byne Bills, Bronze Pieces, Shells) and its long
               'Prime': 'Prime weapon quests (stages I to V)'}
 
 
+# Weapons whose low tiers don't do the job yet: only these ids count as done (the others are a lower version to upgrade).
+# Carnwenhan: song duration +50 % ("Increases song effect duration V") only from level 99 up; Lv75-95 give +10 to +40 %.
+WEAPON_DONE = {'Carnwenhan': (19828, 19957, 20561, 20562, 20586)}
+
+
 def _weapon_goal(job, its, have):
     rows = []
     seen = set()
@@ -351,11 +357,14 @@ def _weapon_goal(job, its, have):
             if not ids or w in seen:
                 continue
             seen.add(w)
-            got = any(i in have for i in ids)
+            done = WEAPON_DONE.get(w, ids)
+            got = any(i in have for i in done)
+            lower = not got and any(i in have for i in ids)
             row = {'slot': fam, 'have': 0 if got else None, 'have_name': w if got else None, 'max': 0, 'names': [w]}
             if not got:
                 row.update({'next': 0, 'next_name': w, 'where': fam + ' weapon',
-                            'how': f'{w} ({fam}): {WEAPON_HOW[fam]}. BG Wiki has every step.', 'wiki': _wiki_page(w)})
+                            'how': f'{w} ({fam}): {WEAPON_HOW[fam]}.' + (' You have a lower version: upgrade it.' if lower else '')
+                                   + ' BG Wiki has every step.', 'wiki': _wiki_page(w)})
             rows.append(row)
     if not rows:
         return None
@@ -371,9 +380,85 @@ BRD_PIECES = [
     ('Daurdabla', (18571, 18839), 'Daurdabla (level 99): two more songs at once (dummy songs) and Horde Lullaby II; Blurred Harp +1 / Terpander first'),
     ('Marsyas', (21398,), 'Marsyas: Honor March can only be sung with it; song duration +50 %'),
     ('Mnbw. Whistle +1', (26033,), 'Mnbw. Whistle +1 (neck): All songs +3 in every song set (Moonbow Whistle: +2)'),
-    ('Linos', (21404,), 'Linos: All songs +1 (+3 with its All songs +2 augment); also the melee / weapon skill instrument'),
-    ('Loughnashade', (22304, 22305, 22306, 22307), 'Loughnashade: Aria of Passion can only be sung with it'),
+    ('Linos', (21404,), 'Linos: All songs +1 (+3 with its All songs +2 augment); also the melee / weapon skill instrument '
+                        '(a melee Linos, Acc / Store TP / QA or STR / WS damage, is a different augment from the All songs one)'),
+    # only the last stage (22307: All songs +4, two more songs) is done; 22304 has no Aria of Passion at all, 22305 only in Sortie
+    ('Loughnashade', (22307,), 'Loughnashade: Aria of Passion can only be sung with it; the last stage has All songs +4 and two more songs'),
 ]
+
+# A melee (Savage Blade) Bard's pieces that no other goal tracks (BG Wiki Community Bard Guide BiS set, Centovente, Naegling).
+# Nyame, Bihu, Bard's Charm and Intarabus's Cape already have their own goals. Shown only when the file is a melee Bard.
+BRD_MELEE = [
+    ('Naegling', 'Naegling (main hand): Savage Blade with +15 % damage; the guides make it the first Pulse weapon. Keep it in hand '
+                 "while singing: a weapon change zeroes TP. Also make an Intarabus's Cape STR+20, Acc / Att+20, STR+10, WS damage+10 %, PDT-10 %, and "
+                 'rank the Nyame pieces (their own goal) on path B for weapon skills'),
+    ('Centovente', 'Centovente (off hand, needs /NIN or /DNC): TP Bonus +1000 for Savage Blade. Magian trial from Fusetto +2 (TP Bonus path)'),
+    ('Moonshade Earring', 'Moonshade Earring: TP Bonus +250 for Savage Blade'),
+    ('Rep. Plat. Medal', "Rep. Plat. Medal (neck): STR +10, Attack +30 for Savage Blade (Bard's Charm +2 once attack is capped)"),
+    ('Sailfi Belt +1', 'Sailfi Belt +1: Savage Blade and TP sets'),
+    ("Epaminondas's Ring", "Epaminondas's Ring: WS damage for Savage Blade"),
+    ("Cornelia's Ring", "Cornelia's Ring: WS damage for Savage Blade"),
+]
+
+
+def is_melee_brd(sets):
+    """A Bard file built for melee: a Savage Blade set, or Naegling in any set."""
+    for s in sets or []:
+        if 'savage blade' in s.get('path', '').lower():
+            return True
+        if any(str(g.get('name', '')).lower() == 'naegling' for g in s['gear'].values()):
+            return True
+    return False
+
+
+def _augs_in_sets(sets, test):
+    """The augment lists of every piece in his sets whose name passes test (lower-case name)."""
+    out = []
+    for s in sets or []:
+        for g in s['gear'].values():
+            if test(str(g.get('name', '')).lower()):
+                out.append([str(a) for a in (g.get('augments') or [])])
+    return out
+
+
+def _brd_melee_goal(its, have, sets=None):
+    rows = []
+    for name, why in BRD_MELEE:
+        ids = [it['id'] for it in its if it['en'].lower() == name.lower()]
+        if not ids:
+            continue
+        got = any(i in have for i in ids)
+        row = {'slot': 'Melee', 'have': 0 if got else None, 'have_name': name if got else None, 'max': 0, 'names': [name]}
+        if not got:
+            row.update({'next': 0, 'next_name': name, 'where': 'Melee Bard (Savage Blade)',
+                        'how': why + '. BG Wiki has every step.',
+                        'wiki': _wiki_page(name)})
+        rows.append(row)
+    # The Savage Blade cape and Nyame path B: owning the cape / Nyame isn't enough, the augment is what counts (seen in his sets).
+    capes = _augs_in_sets(sets, lambda n: n == "intarabus's cape")
+    got = any(any(a.startswith('STR+') for a in au) and any('weapon skill damage' in a.lower() for a in au) for au in capes)
+    row = {'slot': 'Melee', 'have': 0 if got else None, 'have_name': "Intarabus's Cape (STR / WSD)" if got else None, 'max': 0,
+           'names': ["Intarabus's Cape"]}
+    if not got:
+        row.update({'next': 0, 'next_name': "Intarabus's Cape (STR / WSD)", 'where': 'Ambuscade - Gorpa-Masorpa, Mhaura',
+                    'how': "Intarabus's Cape for Savage Blade: STR+20 (Thread), Acc / Att+20 (Dust), STR+10 (Dye), WS damage+10 % (Sap), "
+                           'PDT-10 % (Resin). None of your sets has a STR + WS damage one yet (a DEX cape is the wrong stat for Savage Blade).',
+                    'wiki': _wiki_page("Intarabus's Cape")})
+    rows.append(row)
+    nyame = _augs_in_sets(sets, lambda n: n.startswith('nyame '))
+    got = any('Path: B' in au for au in nyame)
+    row = {'slot': 'Melee', 'have': 0 if got else None, 'have_name': 'Nyame (path B)' if got else None, 'max': 0, 'names': ['Nyame Helm']}
+    if not got:
+        row.update({'next': 0, 'next_name': 'Nyame (path B)', 'where': 'Odyssey - Sheol Gaol, Pilgrim Moogle in Rabao',
+                    'how': "Rank the Nyame pieces on path B (WS damage / STR) for Savage Blade. Your sets don't name a 'Path: B' augment "
+                           '(if yours already are, write the augment in the file).',
+                    'wiki': _wiki_page('Nyame Helm')})
+    rows.append(row)
+    if not rows:
+        return None
+    n = sum(1 for r in rows if r['have'] is not None)
+    return {'key': 'BRD|Melee', 'title': 'Melee Bard (Savage Blade, /NIN)', 'rows': rows, 'done': n, 'total': len(rows),
+            'summary': f'{n}/{len(rows)} owned'}
 
 
 def _brd_goal(its, have):
@@ -414,6 +499,8 @@ def goals(job, bags, sets=None, its=None):
     out.append(_weapon_goal(job, its, have))
     if job == 'BRD':
         out.append(_brd_goal(its, have))
+        if is_melee_brd(sets):
+            out.append(_brd_melee_goal(its, have, sets))
     out = [g for g in out if g]
     used = used_counts(sets)
     for g in out:

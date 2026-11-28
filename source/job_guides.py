@@ -62,16 +62,24 @@ ROLE.update({
           'text': 'A White Mage keeps the party alive: Cure first. Cure potency to 50 % (then Cure potency II), Ebers Pantaloons in every cure set (MP back), Afflatus Solace gear for single cures and not for Curaga, Cursna by Healing skill and Cursna+ gear, Regen by Piety Bliaut (potency) and Ebers Mitts (duration), Barspells and Stoneskin by Enhancing skill to 500. Fast Cast to 80 % (20 % comes from merits for cures).',
           'order': ['Cures', 'Enhancing', 'Casting fast', 'Staying alive', 'Job abilities', 'Enfeebling', 'Dark magic', 'Nukes and blue magic damage', 'Weapon skills', 'Fighting (damage)', 'Holding hate', 'Spells', 'Pets', 'Standing (Refresh, town)', 'Healing tab', 'Weapons', 'Add-on sets'],
           'sources': 'BG Wiki Community White Mage Guide'},
-    'BRD': {'title': 'Bard: songs for the party',
+    'BRD': {'title': 'Bard: songs for the party, and melee (Savage Blade)',
           'text': "A Bard's songs are its job. Song sets: potency first - \"All Songs +\" (Gjallarhorn +4, Mnbw. Whistle +1 +3, Linos) and the song's own piece "
-                  "(Fili Calot Madrigal, Fili Hongreline Minuet, Fili Manchettes March, Mousai pieces) - then song duration in every other slot (Carnwenhan +50 %, "
-                  "Marsyas +50 %, Inyanga Shalwar +2 17 %, Brioso Slippers 15 %, Fili Hongreline 14 %); +1 potency is worth about 16 % duration. Singing / "
-                  "instrument skill only matters up to each song's cap (about 900 together) and not at all for Ballad. Keep Carnwenhan in hand for songs "
-                  "(a fast cast staff takes its +50 % away), never put ammo on (it takes the instrument off), Honor March needs Marsyas and Aria of Passion "
+                  "(Fili Calot Madrigal, Fili Hongreline Minuet, Fili Manchettes March, Mousai pieces) - then song duration in every other slot (Carnwenhan "
+                  "+50 % at level 99 and up, Marsyas +50 %, Inyanga Shalwar +2 17 %, Brioso Slippers 15 %, Fili Hongreline 14 %); each +1 of a song also adds "
+                  "10 % duration, so a +1 piece beats a piece with 10 % or less. Singing / "
+                  "instrument skill only matters up to each song's cap (about 900 together) and not at all for Ballad. A song-only Bard keeps Carnwenhan in "
+                  "hand for songs (a fast cast staff takes its +50 % away), never put ammo on (it takes the instrument off), Honor March needs Marsyas and Aria of Passion "
                   "Loughnashade from the start of the song. Fast Cast with song casting time to 80 %. A dummy song set is kept short on purpose; Lullaby and "
-                  "other debuffs need CHR, magic accuracy and skill (string skill sets Horde Lullaby's reach).",
-          'order': ['Songs', 'Casting fast', 'Staying alive', 'Job abilities', 'Cures', 'Enhancing', 'Enfeebling', 'Dark magic', 'Nukes and blue magic damage', 'Weapon skills', 'Fighting (damage)', 'Holding hate', 'Spells', 'Pets', 'Standing (Refresh, town)', 'Healing tab', 'Weapons', 'Add-on sets'],
-          'sources': 'BG Wiki "Obamiwannabuffya: A Bard Guide" (Funkworkz), FFXIAH "You Spoony Guide", FFXIAH "Military Parade" (DD Bard)'},
+                  "other debuffs need CHR, magic accuracy and skill (string skill sets Horde Lullaby's reach).\n"
+                  # the melee (DD) Bard: facts from BG Wiki Community Bard Guide, Tactical Points, Savage Blade, Fencer, and FFXIAH Military Parade p.41-46
+                  "A melee Bard (Savage Blade): Naegling in the main hand and the off hand weapon stay on while singing - changing main or sub sets TP to 0, "
+                  "so her song and fast cast sets must not name main / sub, and songs lose Carnwenhan's +50 % (about 60 s each). Instruments can still swap "
+                  "(Linos to Gjallarhorn and back keeps TP), but range=\"empty\" loses it. Sub job /NIN (Dual Wield; /WAR can't hold an off hand weapon, "
+                  "/DNC only if Haste Samba stays up). Savage Blade gear: Nyame (path B), Bihu Justaucorps, Rep. Plat. Medal (Bard's Charm +2 once attack is "
+                  "capped), Moonshade Earring, Intarabus's Cape STR / WS damage, Sailfi Belt +1, Epaminondas's and Cornelia's Rings. Off hand: Gleti's Knife "
+                  "now, Centovente (TP Bonus +1000) later; Fencer's TP Bonus +300 only counts with no off hand weapon. Sing at low TP, right after a weapon skill.",
+          'order': ['Songs', 'Weapon skills', 'Fighting (damage)', 'Casting fast', 'Staying alive', 'Job abilities', 'Cures', 'Enhancing', 'Enfeebling', 'Dark magic', 'Nukes and blue magic damage', 'Holding hate', 'Spells', 'Pets', 'Standing (Refresh, town)', 'Healing tab', 'Weapons', 'Add-on sets'],
+          'sources': 'BG Wiki "Obamiwannabuffya: A Bard Guide" (Funkworkz) and Community Bard Guide, FFXIAH "You Spoony Guide", FFXIAH "Military Parade" (DD Bard)'},
     'GEO': {'title': 'Geomancer: bubbles, and nukes',
           'text': "A Geomancer's bubbles are its job: Geomancy and Handbell skill (900 together is the usual goal), Indi duration, and gear that keeps the luopan alive (pet damage taken, pet Regen) while you stand idle. Then nukes and magic bursts (wsdist), Fast Cast to 80 %.",
           'order': ['Geomancy', 'Casting fast', 'Staying alive', 'Nukes and blue magic damage', 'Job abilities', 'Cures', 'Enhancing', 'Enfeebling', 'Dark magic', 'Weapon skills', 'Fighting (damage)', 'Holding hate', 'Spells', 'Pets', 'Standing (Refresh, town)', 'Healing tab', 'Weapons', 'Add-on sets'],
@@ -207,8 +215,8 @@ WHY.update({
     ('DNC', 'Violent Flourish'): 'Violent Flourish is a stun that lands on magic accuracy: Maculele pieces, Horos Casaque.',
     ('BLM', 'Drain and Aspir'): '"Drain" and "Aspir" potency (Spaekona\'s Tonban) and Dark magic skill.',
     ('RNG', 'Snapshot'): 'Snapshot first, to 70 % (60 % from gear with merits; Flurry II adds 30 %), then Rapid Shot.',
-    ('BRD', 'Songs: buff'): '"All Songs +" and the song\'s own piece first (one +1 is worth about 16 % duration), then song duration in every other slot; '
-                            'skill only up to the song\'s cap. The instrument, the weapons and the ammo slot stay.',
+    ('BRD', 'Songs: buff'): '"All Songs +" and the song\'s own piece first (each +1 also adds 10 % duration), then song duration in every other slot; '
+                            'skill only up to the song\'s cap. The instrument, the weapons and the ammo slot stay (a melee Bard keeps Naegling: a weapon change zeroes TP).',
     ('BRD', 'Songs: dummy'): 'A dummy song is sung to be replaced: kept weak and short on purpose.',
     ('BRD', 'Songs: enfeeble'): 'Lullaby and the other debuffs: magic accuracy, Singing and instrument skill, CHR.',
     ('SMN', 'Blood Pact delay'): 'Blood Pact delay: 15 from "delay" gear and 15 from "delay II" gear are the caps.',
