@@ -786,8 +786,8 @@ def _keep_tied(cp, act, job, sub, ml, stats, abilities, enemy, ws_tp, m, metric,
     val = _tp_value(after, metric)
     for slot in SLOT_MAP.values():
         old, new = start.get(slot), best.gearset.get(slot)
-        if not old or not new or old.get('Name2') == new.get('Name2'):
-            continue
+        if not old or not new or old.get('Name2') == new.get('Name2') or old.get('Name') == 'Empty':
+            continue                                   # (an empty slot is never put back: the set would lose what's in it - 2026-11-29)
         trial = dict(best.gearset)
         trial[slot] = old
         try:

@@ -828,6 +828,8 @@ def flurry_of(path):
 # instrument skill together until the song's cap, then only "All songs +" and the song's own +n raise it (+10 % of the base a step for
 # Minuet / Minne / March / Mambo / Madrigal / Prelude). Skill never changes duration. A Bard at 99 has 373 Singing and 373 Wind / String
 # (master levels and job point gifts add more: not counted, as pld.ENH_SKILL), so gear skill is worth something only up to the cap.
+GEO_SKILL_BASE = 373 + 373                  # (Geomancy + Handbell skill at 99, no gear or merits: BG Wiki Category:Geomancy)
+GEO_SKILL_CAP = 900                         # (full potency for every Indi- / Geo- spell)
 SONG_SKILL_BASE = 373 + 373
 SONG_SKILL_CAPS = {'Ballad': None,        # "Skill has no bearing on potency"
                    'Paeon': 778,          # "Skill cap is 434~778"
@@ -922,6 +924,17 @@ def numbers(gear, focus, ctx=None):
         n['song_skill'] = SONG_SKILL_BASE + t.get('sing', 0) + instrument_skill(gear, t)
         n['song_skill_cap'] = cap
         n['song_skill_use'] = 0 if cap is None else max(0, min(n['song_skill'], cap) - SONG_SKILL_BASE)
+    if focus in ('Geocolure', 'Indicolure'):
+        # (BG Wiki Category:Geomancy, 2026-11-29: Geomancy +n doesn't stack - the highest piece counts; Geomancy + Handbell skill reach full
+        # potency at 900 combined (746 at level 99 with no gear or merits): skill past it does nothing)
+        n['geomancy'] = max([c['stats'].get('geomancy', 0) for c in gear.values() if c] + [0])
+        n['geo_total'] = GEO_SKILL_BASE + t.get('geo_skill', 0) + t.get('bell', 0)
+        over = max(0, n['geo_total'] - GEO_SKILL_CAP)
+        n['geo_skill'], n['bell'] = t.get('geo_skill', 0), t.get('bell', 0)
+        if over:                                     # (the points past 900 are worth nothing: taken off the bell skill first, then geo)
+            cut = min(over, n['bell'])
+            n['bell'] -= cut
+            n['geo_skill'] -= over - cut
     n['ability'] = a
     n['hp'] = sum(pld.hp_of(c) for c in gear.values() if c)
     n['ds_absorb'] = round((pld.BASE_HP + n['hp']) * 0.5 * (1 + t.get('ds_pot', 0) / 100))
@@ -1029,6 +1042,11 @@ def words(n, focus=None):
         if k == 'song_dur' and n.get('song_fixed'):
             out.append('song duration fixed at 15 minutes (Miracle Cheer)')
             continue
+        if k == 'geo_skill' and n.get('geo_total'):
+            out.append(f"Geomancy + Handbell skill {n['geo_total']} of {GEO_SKILL_CAP} (no merits counted)")
+            continue
+        if k == 'bell' and n.get('geo_total'):
+            continue
         if k == 'song_skill':
             cap = n.get('song_skill_cap')
             out.append(f"Singing + instrument skill {v} (skill doesn't change this song)" if cap is None else
@@ -1089,6 +1107,12 @@ def advice(n, focus):
     if f == 'Songs: buff' and n.get('song_skill_cap') and n.get('song_skill', 0) > n['song_skill_cap']:
         tips.append(f"Singing + instrument skill {n['song_skill']}: {n['song_skill'] - n['song_skill_cap']} past the song's cap of "
                     f"{n['song_skill_cap']} does nothing - those slots could carry All songs + or song duration")
+    if f in ('Geocolure', 'Indicolure') and n.get('geo_total', 0) > GEO_SKILL_CAP:
+        tips.append(f"Geomancy + Handbell skill {n['geo_total']}: {n['geo_total'] - GEO_SKILL_CAP} past 900 does nothing (merits add up to 32 more) - "
+                    + ("those slots could carry Indicolure duration" if f == 'Indicolure' else "those slots could carry Conserve MP or damage taken"))
+    if f in ('Geocolure', 'Indicolure') and n.get('geo_total', 0) < GEO_SKILL_CAP - 40:
+        tips.append(f"Geomancy + Handbell skill {n['geo_total']} of 900: Indi- and Geo- spells are weaker under it (Azimuth Hood, Bagua Tunic, "
+                    "Geo. Mitaines, Lifestream Cape, Dunna, Incanter's / Melic / Deceiver's Torque, Stikini, Fulla / Gna Earring add skill)")
     if f == 'Songs: dummy' and n.get('song_dur', 0):
         tips.append(f"song duration +{n['song_dur']} %: a dummy song should be short, so a new song overwrites it and not a real one")
     if f == 'Songs: Horde Lullaby' and n.get('horde_wind'):
