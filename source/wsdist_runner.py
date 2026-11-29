@@ -81,7 +81,27 @@ def _load_wsdist():
         gsd_enemies.add_to(enemies.preset_enemies)        # (the Locus monsters: our list, on top of Kastra's)
         gsd_gear.add_to(gear)                             # (the Kaja weapons: our list, on top of Kastra's)
         _add_overall_dps(_mods)
+        _add_set_bonuses(_mods)                           # (set bonuses wsdist doesn't count: ours, gsd_gear.SET_BONUSES)
     return _mods
+
+
+def _add_set_bonuses(mods):
+    """Set bonuses wsdist doesn't count (2026-11-29, his request to grow past wsdist's base): after wsdist adds the gear's stats, ours
+    (gsd_gear.SET_BONUSES) go on top - before finalize_stats, so Accuracy, STR ... feed everything as gear stats would."""
+    cls = mods['create_player'].create_player
+    if getattr(cls, '_gsd_sets', False):
+        return
+    plain = cls.add_gear_stats
+
+    def add_gear_stats(self):
+        plain(self)
+        try:
+            for stat, v in gsd_gear.set_bonus_stats(self.gearset).items():
+                self.stats[stat] = self.stats.get(stat, 0) + v
+        except Exception:                                 # (a set bonus never stops a build)
+            pass
+    cls.add_gear_stats = add_gear_stats
+    cls._gsd_sets = True
 
 
 OVERALL_DPS = 'Overall DPS'
@@ -906,7 +926,7 @@ def entries_for(name, items, index):
         for n in (it['en'].lower(), it['enl'].lower()):
             if n in index:
                 return index[n]
-    e = game_weapon(name) or (_has_augs(name, items) and game_armor(name))
+    e = game_weapon(name) or ((_modern(name) or _has_augs(name, items)) and (game_armor(name) or game_shield(name)))
     if e:
         index[name.lower()] = [e]          # (kept: the same entry everywhere after this)
         return index[name.lower()]
@@ -921,11 +941,12 @@ JOB_BITS = ['war', 'mnk', 'whm', 'blm', 'rdm', 'thf', 'pld', 'drk', 'bst', 'brd'
 _TEXT_STATS = [
     (r'\bSTR([+-]\d+)', 'STR'), (r'\bDEX([+-]\d+)', 'DEX'), (r'\bVIT([+-]\d+)', 'VIT'), (r'\bAGI([+-]\d+)', 'AGI'),
     (r'\bINT([+-]\d+)', 'INT'), (r'\bMND([+-]\d+)', 'MND'), (r'\bCHR([+-]\d+)', 'CHR'),
-    (r'(?<!Ranged )(?<!Magic )\bAccuracy([+-]\d+)', 'Accuracy'), (r'(?<!Ranged )(?<!Magic )\bAttack([+-]\d+)', 'Attack'),
+    # (Accuracy: not Ranged / Magic, nor Weapon Skill Accuracy or "Barrage" Accuracy - 2026-11-29)
+    (r'(?<!Ranged )(?<!Magic )(?<!Skill )(?<!skill )(?<!" )\bAccuracy([+-]\d+)', 'Accuracy'), (r'(?<!Ranged )(?<!Magic )\bAttack([+-]\d+)', 'Attack'),
     (r'Ranged Accuracy([+-]\d+)', 'Ranged Accuracy'), (r'Ranged Attack([+-]\d+)', 'Ranged Attack'),
     (r'Magic Accuracy([+-]\d+)', 'Magic Accuracy'), (r'"Magic Atk\. Bonus"([+-]\d+)', 'Magic Attack'), (r'Magic Damage([+-]\d+)', 'Magic Damage'),
     (r'"Store TP"([+-]\d+)', 'Store TP'), (r'"TP Bonus"([+-]\d+)', 'TP Bonus'), (r'(?<!")\bTP Bonus ?([+-]\d+)', 'TP Bonus'),(r'"Double Attack"([+-]\d+)', 'DA'),
-    (r'"Triple Attack"([+-]\d+)', 'TA'), (r'"?Quad(?:ruple|\.)? ?(?:Attack|Atk\.)"? ?([+-]\d+)', 'QA'),(r'"Dual Wield"([+-]\d+)', 'Dual Wield'), (r'"Subtle Blow"([+-]\d+)', 'Subtle Blow'),
+    (r'"Triple Attack"([+-]\d+)', 'TA'), (r'"?Quad(?:ruple|\.)? ?(?:Attack|Atk\.)"? ?([+-]\d+)', 'QA'),(r'"Dual Wield"([+-]\d+)', 'Dual Wield'), (r'"Subtle Blow" ?([+-]\d+)', 'Subtle Blow'),
     (r'Critical hit rate ?([+-]\d+)', 'Crit Rate'), (r'Critical hit damage ?([+-]\d+)', 'Crit Damage'),
     (r'Weapon skill damage ?([+-]\d+)', 'Weapon Skill Damage'), (r'Haste([+-]\d+)', 'Gear Haste'), (r'"Regain"([+-]\d+)', 'Regain'),
     (r'(?<![A-Za-z] )(?i:damage taken) ?([+-]\d+)', 'DT'), (r'(?i:physical damage taken) ?([+-]\d+)', 'PDT'),
@@ -934,11 +955,33 @@ _TEXT_STATS = [
     (r'(?i:elemental magic skill) ?\+(\d+)', 'Elemental Magic Skill'), (r'(?<!Magic )Evasion([+-]\d+)', 'Evasion'),
     (r'Magic Evasion([+-]\d+)', 'Magic Evasion'),
     (r'Magic Accuracy skill ?\+(\d+)', 'Magic Accuracy Skill'),
+    # (2026-11-29, his request "add all the gear from the past 2 years": every stat wsdist uses that the game's text writes, so new gear
+    # wsdist doesn't list yet is judged in full)
+    (r'"Magic Def\. Bonus" ?([+-]\d+)', 'Magic Defense'), (r'"Skillchain Bonus" ?\+(\d+)', 'Skillchain Bonus'),
+    (r'(?i:physical damage limit) ?\+(\d+)', 'PDL'), (r'(?i:weapon skill accuracy) ?\+(\d+)', 'Weapon Skill Accuracy'),
+    (r'"Zanshin" ?\+(\d+)', 'Zanshin'), (r'"Martial Arts" ?\+(\d+)', 'Martial Arts'), (r'"Kick Attacks" ?\+(\d+)', 'Kick Attacks'),
+    (r'"Double Shot" ?\+(\d+)', 'Double Shot'), (r'"Double Shot" damage ?\+(\d+)', 'Double Shot Damage%'),
+    (r'"Triple Shot" ?\+(\d+)', 'Triple Shot'), (r'"True Shot" ?\+(\d+)', 'True Shot'), (r'"Barrage" Accuracy ?\+(\d+)', 'Barrage Ranged Accuracy'),
+    (r'"Daken" ?\+(\d+)', 'Daken'), (r'"Subtle Blow II" ?\+(\d+)', 'Subtle Blow II'),
+    (r'"Occult Acumen" ?\+(\d+)', 'Occult Acumen'), (r'"Recycle" ?\+(\d+)', 'Recycle'), (r'"Fencer" ?\+(\d+)', 'Fencer'),
+    (r'Magic burst accuracy ?\+(\d+)', 'Magic Burst Accuracy'), (r'"Blood Pact" damage ?\+(\d+)', 'Blood Pact Damage'),
+    (r'"Quick Draw" ?\+(\d+)', 'Quick Draw Damage'),
 ]
 _CUT = re.compile(r'\b(Pet:|Avatar:|Wyvern:|Automaton:|Latent effect|Aftermath|Unity Ranking|Set:|Dynamis|Daytime|Nighttime|In Assault|'
                   r'Reives|Campaign|Besieged|Odyssey|Sortie|Weather|Additional effect|vs\.|Enhances|Occasionally|Converts|Adds|Ignores)', re.I)
 _PET = re.compile(r'(Pet|Avatar|Wyvern|Automaton):', re.I)
 _GAME = None
+_LONG = {}        # (short name -> the game's long name: "Pumm. Mask +4" -> "pummeler's mask +4")
+
+
+def long_name(en):
+    """The item's full name, capitalised like wsdist writes its gear ("Pummeler's Mask +4", "Ayanmo Zucchetto +2"), so wsdist's own set
+    bonus checks ("Ayanmo" in the name, the job's artifact name with a Regal Ring) see gear read from the game (2026-11-29)."""
+    _game_items()
+    long = _LONG.get((en or '').lower())
+    if not long:
+        return en
+    return ' '.join(w[:1].upper() + w[1:] for w in long.split(' '))
 
 
 def _game_items():
@@ -966,6 +1009,7 @@ def _game_items():
                 _GAME.setdefault(m.group(2).lower(), rec)
                 if enl:
                     _GAME.setdefault(enl.group(1).lower(), rec)
+                    _LONG.setdefault(m.group(2).lower(), enl.group(1))
         except OSError:
             pass
     return _GAME
@@ -1002,7 +1046,7 @@ def game_weapon(name):
     skill = SKILL_NAMES.get(f.get('skill'))
     if not skill or f.get('skill', 99) > 12 or not f.get('damage'):          # (melee weapons: a bow / gun / throwing item has more wsdist needs)
         return None
-    e = {'Name': en, 'Name2': en, 'Type': 'Weapon', 'Skill Type': skill, 'DMG': f['damage'], 'Delay': f.get('delay', 0),
+    e = {'Name': long_name(en), 'Name2': long_name(en), 'Type': 'Weapon', 'Skill Type': skill, 'DMG': f['damage'], 'Delay': f.get('delay', 0),
          'Jobs': [j for i, j in enumerate(JOB_BITS) if f.get('jobs', 0) & (1 << (i + 1))], 'GSD from game data': True}
     for k, v in text_stats(text).items():
         e[k] = e.get(k, 0) + v
@@ -1025,6 +1069,14 @@ def _has_augs(name, items):
     return False
 
 
+def _modern(name):
+    """Item level 119 gear (2026-11-29, his request "add all the gear from the past 2 years": Perfection Plate and the like were "your
+    pick - wsdist doesn't know it"). Everything new is iL119, so the game's own text - updated by Windower with each patch - covers new
+    gear before wsdist lists it. Old lower-level armour stays out (it only slowed the builds down)."""
+    rec = _game_items().get((name or '').lower())
+    return bool(rec) and (rec[1].get('item_level') or 0) >= 119
+
+
 def game_armor(name):
     """A wsdist entry for armour wsdist doesn't list (Merlinic, Chironic, Telchine, older pieces), from the game's own data: the jobs and
     the stats in its text. Missing like game_weapon: what the text says only sometimes (latents, set bonuses, Pet:)."""
@@ -1034,7 +1086,7 @@ def game_armor(name):
     en, f, text = rec
     if f.get('damage') or f.get('skill') or not any(f.get('slots', 0) & (1 << b) for b in _ARMOR_BITS) or f.get('slots', 0) & 0b1111:
         return None
-    e = {'Name': en, 'Name2': en, 'Jobs': [j for i, j in enumerate(JOB_BITS) if f.get('jobs', 0) & (1 << (i + 1))], 'GSD from game data': True}
+    e = {'Name': long_name(en), 'Name2': long_name(en), 'Jobs': [j for i, j in enumerate(JOB_BITS) if f.get('jobs', 0) & (1 << (i + 1))], 'GSD from game data': True}
     for k, v in text_stats(text).items():
         e[k] = e.get(k, 0) + v
     return e
@@ -1049,7 +1101,7 @@ def game_shield(name):
     en, f, text = rec
     if f.get('damage') or f.get('skill') or f.get('slots') != 2 or not f.get('shield_size'):
         return None
-    e = {'Name': en, 'Name2': en, 'Type': 'Shield', 'Skill Type': 'Shield', 'Jobs': [j for i, j in enumerate(JOB_BITS) if f.get('jobs', 0) & (1 << (i + 1))],
+    e = {'Name': long_name(en), 'Name2': long_name(en), 'Type': 'Shield', 'Skill Type': 'Shield', 'Jobs': [j for i, j in enumerate(JOB_BITS) if f.get('jobs', 0) & (1 << (i + 1))],
          'GSD from game data': True}
     for k, v in text_stats(text).items():
         e[k] = e.get(k, 0) + v
@@ -1168,6 +1220,10 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
         else:
             locked.add(slot)
             notes.append(f"{g['name']} ({gs}) isn't in wsdist: kept as it is")
+    read = sorted({e['Name'] for e in current.values() if e.get('GSD from game data')})
+    if read:
+        # (2026-11-29: gear wsdist doesn't list yet is read from the game's own text - its set bonus / latent lines aren't counted)
+        notes.append(f"read from the game's item text (wsdist doesn't list it yet; set bonuses and latent effects not counted): {', '.join(read[:6])}")
     # the weapon: the set's own, else the first weapon set with the right kind of weapon for this weapon skill
     skill = ws_skill(ws) if ws else None                 # (a TP set: any weapon from the weapon sets)
     only = ws_weapons_only(job, ws) if ws else None      # (Savage Blade on a Bard: Naegling or Kaja Sword only)

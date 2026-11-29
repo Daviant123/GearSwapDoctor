@@ -35,3 +35,39 @@ def add_to(gear):
             gear.subs.append(e)
         added.append(e["Name"])
     return added
+
+
+# ---- set bonuses wsdist doesn't count (2026-11-29, his request: "move past the base of wsdist ... and grow"). wsdist counts Ayanmo,
+# Flamma, Mummu, Mallquis, Adhemar +1, Amalric +1, Lustratio +1, Ryuo +1 and Regal Ring / Earring with artifact armour itself.
+# Ours, only where BG Wiki gives the numbers (read 2026-11-29):
+# - Tali'ah +2 (and Tali'ah Ring): DEX / VIT / CHR +8 per piece after the first, 5 pieces at most (+8~32, Category:Ambuscade_Rewards:
+#   "set bonuses from rings and +2 variants do not include armor NQ or +1 versions").
+# - Emicho +1: Double Attack +4 / +6 / +8 / +10 % at 2 / 3 / 4 / 5 pieces (BG Wiki Emicho_Coronet_+1).
+# Not counted (no numbers on BG Wiki, or not a stat wsdist uses): artifact +2/+3/+4 accuracy sets, Souveran, Carmine, Empyrean "augments"
+# (chances), Jhakri (Fast Cast), Inyanga (Refresh), Sulevia / Hizamaru, Meghanada.
+SET_BONUSES = [
+    # (name test on wsdist's full item name, slots that count, {stat: per piece after the first}, or a table by count)
+    {'name': "Tali'ah", 'need': ('+2', 'Ring'), 'slots': ('head', 'body', 'hands', 'legs', 'feet', 'ring1', 'ring2'),
+     'per': {'DEX': 8, 'VIT': 8, 'CHR': 8}},
+    {'name': 'Emicho', 'need': ('+1',), 'slots': ('head', 'body', 'hands', 'legs', 'feet'),
+     'table': {2: {'DA': 4}, 3: {'DA': 6}, 4: {'DA': 8}, 5: {'DA': 10}}},
+]
+
+
+def set_bonus_stats(gearset):
+    """{stat: value} from SET_BONUSES for a wsdist gearset {slot: entry}."""
+    out = {}
+    for sb in SET_BONUSES:
+        n = 0
+        for slot in sb['slots']:
+            e = gearset.get(slot) or {}
+            nm = str(e.get('Name', ''))
+            if sb['name'].lower() in nm.lower() and any(x.lower() in nm.lower() for x in sb['need']):
+                n += 1
+        n = min(n, 5)
+        if n < 2:
+            continue
+        add = sb['table'].get(n, {}) if 'table' in sb else {k: v * (n - 1) for k, v in sb['per'].items()}
+        for k, v in add.items():
+            out[k] = out.get(k, 0) + v
+    return out
