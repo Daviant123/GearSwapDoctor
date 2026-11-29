@@ -470,6 +470,7 @@ def shortfall(t, need):
         n += max(0, need['enmity'] - (-t.get('enmity', 0)))
     n += max(0, need.get('sird', 0) - t.get('sird', 0))
     n += max(0, need.get('conserve', 0) - t.get('conserve', 0))
+    n += max(0, need.get('meva', 0) - t.get('meva', 0)) / 10      # (his Magic Evasion target, 2026-11-29: 10 points weigh like 1 % DT)
     return n
 
 
@@ -485,6 +486,8 @@ def _need_value(st, need):
         n += st.get('sird', 0)
     if need.get('conserve'):
         n += st.get('conserve', 0)
+    if need.get('meva'):
+        n += st.get('meva', 0) / 10
     return n
 
 

@@ -62,9 +62,13 @@ import job_rules  # noqa: E402
 import set_name  # noqa: E402
 import updater  # noqa: E402
 import app_update  # noqa: E402
+import content_targets  # noqa: E402
 import wsdist_runner as W  # noqa: E402
 
-VERSION = '2.46.2'
+MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in game). It resists status effects - petrify, terror, '
+            'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
+TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500}
+VERSION = '2.47.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -913,16 +917,18 @@ class App(tk.Tk):
         self.jp_vals = {}
         for k, label, top, tip in (('dt', 'DT', 50, 'Damage taken: counts for physical and magic.'), ('pdt', 'Physical', 50, 'Physical damage taken.'),
                                    ('mdt', 'Magic', 50, 'Magic damage taken.'),
+                                   ('meva', 'Magic Evasion', 1500, MEVA_TIP),
                                    ('sird', 'Interruption down', 102, 'Spell interruption rate down, with 5/5 merits (10 %): 102 = a spell is never cut off. For a PLD\'s sets.')):
             lb = ttk.Label(prm, text=label)
             lb.pack(side='left')
             ToolTip(lb, tip)
             v = tk.IntVar(value=0)
-            ttk.Spinbox(prm, from_=0, to=top, increment=1, textvariable=v, width=3).pack(side='left', padx=(2, 0))
-            ttk.Label(prm, text='%').pack(side='left', padx=(1, 6))
+            ttk.Spinbox(prm, from_=0, to=top, increment=10 if k == 'meva' else 1, textvariable=v, width=5 if k == 'meva' else 3).pack(side='left', padx=(2, 0))
+            ttk.Label(prm, text='' if k == 'meva' else '%').pack(side='left', padx=(1, 6))
             self.jp_vals[k] = v
         ttk.Button(prm, text='Save, re-plan', command=self._jp_save).pack(side='left')
         ttk.Button(prm, text='Clear', command=lambda: self._jp_save(clear=True)).pack(side='left', padx=(4, 0))
+        self.content_picker(self.job_frame, self.jp_vals).pack(fill='x', pady=(0, 2))
         self.jp_status = ttk.Label(self.job_frame, text='', foreground='#555', wraplength=900, justify='left')
         self.jp_status.pack(fill='x')
         self.jt_up_text = self._textbox(self.job_frame, 6)
@@ -1165,6 +1171,10 @@ class App(tk.Tk):
         t = self.dt_target(*pick) or {}
         for k, v in self.jp_vals.items():
             v.set(int(t.get(k) or 0))
+        if not t.get('meva'):                      # (nothing saved: suggested from the check-up's enemy, Settings)
+            m = content_targets.meva_for(self.cfg.get('enemy'), pick[1])
+            if m:
+                self.jp_vals['meva'].set(m)
 
     def _jp_save(self, clear=False):
         pick = self.jp_map.get(self.jp_set.get())
@@ -1176,7 +1186,7 @@ class App(tk.Tk):
         if not clear:
             for k, v in self.jp_vals.items():
                 try:
-                    t[k] = max(0, min(102 if k == 'sird' else 50, int(v.get())))
+                    t[k] = max(0, min(TARGET_TOP.get(k, 50), int(v.get())))
                 except (tk.TclError, ValueError):
                     t[k] = 0
             old = self.dt_target(path, set_path) or {}
@@ -3717,18 +3727,19 @@ class App(tk.Tk):
                 ('pdt', 'Physical (PDT) %', 'From weapons and physical TP moves.'),
                 ('mdt', 'Magic (MDT) %', 'From spells and magic TP moves.'),
                 ('conserve', 'Conserve MP', 'A chance of the spell costing less.'),
+                ('meva', 'Magic Evasion', MEVA_TIP),
                 ('sird', 'Interruption -%', 'Spell Interruption Rate Down: for tanks curing while being hit.'))):
             lb = ttk.Label(three, text=label)
             lb.grid(row=i, column=0, sticky='w')
             ToolTip(lb, tip)
             v = tk.IntVar(value=0)
-            ttk.Spinbox(three, from_=0, to=110, textvariable=v, width=5).grid(row=i, column=1, sticky='w', padx=4, pady=1)
+            ttk.Spinbox(three, from_=0, to=1500 if k == 'meva' else 110, increment=10 if k == 'meva' else 1, textvariable=v, width=5).grid(row=i, column=1, sticky='w', padx=4, pady=1)
             self.heal_need[k] = v
         self.heal_keep = tk.BooleanVar(value=False)
-        ttk.Checkbutton(three, text='Keep my weapons', variable=self.heal_keep).grid(row=6, column=0, columnspan=2, sticky='w', pady=(4, 0))
+        ttk.Checkbutton(three, text='Keep my weapons', variable=self.heal_keep).grid(row=7, column=0, columnspan=2, sticky='w', pady=(4, 0))
         self.heal_solace = tk.BooleanVar(value=False)
         self.heal_solace_box = ttk.Checkbutton(three, text='Count Solace stoneskin', variable=self.heal_solace)
-        self.heal_solace_box.grid(row=7, column=0, columnspan=2, sticky='w')
+        self.heal_solace_box.grid(row=8, column=0, columnspan=2, sticky='w')
 
         btns = ttk.Frame(tab)
         btns.pack(fill='x', pady=6)
@@ -4679,6 +4690,7 @@ class App(tk.Tk):
         self.sim_enemy = SearchCombo(inp, values=self.enemy_list, width=30, state='readonly')
         self.sim_enemy.set(self.cfg['enemy'])
         self.sim_enemy.grid(row=2, column=1, sticky='w', padx=4, pady=2)
+        self.sim_enemy.bind('<<ComboboxSelected>>', lambda e: self._sim_enemy_meva(), add='+')
         self.sim_tp_label = ttk.Label(inp, text='TP')
         self.sim_tp_label.grid(row=2, column=2, sticky='w', padx=(16, 0))
         self.sim_tp = tk.IntVar(value=self.cfg['tp'])
@@ -4743,27 +4755,30 @@ class App(tk.Tk):
                 ('dt', 'Damage taken (DT)', 'Counts for both physical and magic damage, like DT gear does.'),
                 ('pdt', 'Physical damage taken (PDT)', 'From weapons and physical TP moves.'),
                 ('mdt', 'Magic damage taken (MDT)', 'From spells and magic TP moves.'),
+                ('meva', 'Magic Evasion (from gear)', MEVA_TIP),
                 ('sird', 'Spell interruption down', 'A PLD\'s sets: how much less often a spell is cut off while you\'re hit, with 5/5 merits (10 %). 102 = never.'))):
             lb = ttk.Label(dtf, text=label)
             lb.grid(row=i, column=0, sticky='w')
             ToolTip(lb, tip)
             v = tk.IntVar(value=0)
-            ttk.Spinbox(dtf, from_=0, to=102 if k == 'sird' else 50, increment=1, textvariable=v, width=5).grid(row=i, column=1, sticky='w', padx=4, pady=1)
-            ttk.Label(dtf, text='%').grid(row=i, column=2, sticky='w')
+            ttk.Spinbox(dtf, from_=0, to=TARGET_TOP.get(k, 50), increment=10 if k == 'meva' else 1, textvariable=v, width=5).grid(row=i, column=1, sticky='w', padx=4, pady=1)
+            ttk.Label(dtf, text='' if k == 'meva' else '%').grid(row=i, column=2, sticky='w')
             self.sim_dt[k] = v
+        self.sim_content = self.content_picker(dtf, self.sim_dt)
+        self.sim_content.grid(row=9, column=0, columnspan=3, sticky='w', pady=(4, 0))
         self.sim_dt_hint = ttk.Label(dtf, text='', foreground='#666', wraplength=300, justify='left')
-        self.sim_dt_hint.grid(row=4, column=0, columnspan=3, sticky='w', pady=(4, 0))
+        self.sim_dt_hint.grid(row=5, column=0, columnspan=3, sticky='w', pady=(4, 0))
         self.sim_remember = tk.BooleanVar(value=True)
         ttk.Checkbutton(dtf, text='Remember for this set (the check-ups use it too)', variable=self.sim_remember).grid(
-            row=5, column=0, columnspan=3, sticky='w', pady=(4, 0))
+            row=6, column=0, columnspan=3, sticky='w', pady=(4, 0))
         lb = ttk.Label(dtf, text='Idle / automaton set is for')
-        lb.grid(row=6, column=0, sticky='w', pady=(4, 0))
+        lb.grid(row=7, column=0, sticky='w', pady=(4, 0))
         ToolTip(lb, 'Idle and defense sets: what counts most after your damage taken. It starts from the set\'s name: Refresh, Town, PDT, MEVA...')
         self.sim_focus = SearchCombo(dtf, values=list(idle.FOCUS), state='disabled', width=14)
-        self.sim_focus.grid(row=6, column=1, columnspan=2, sticky='w', pady=(4, 0))
+        self.sim_focus.grid(row=7, column=1, columnspan=2, sticky='w', pady=(4, 0))
         self.sim_shell = tk.BooleanVar(value=False)
         self.sim_shell_btn = ttk.Checkbutton(dtf, text='Idle set: I always have Shell V (21 % magic from gear is enough)', variable=self.sim_shell, state='disabled')
-        self.sim_shell_btn.grid(row=7, column=0, columnspan=3, sticky='w', pady=(2, 0))
+        self.sim_shell_btn.grid(row=8, column=0, columnspan=3, sticky='w', pady=(2, 0))
 
         mine = ttk.LabelFrame(top, text='Damage taken you set', padding=6)
         mine.pack(side='left', fill='both', padx=(8, 0))
@@ -4823,6 +4838,46 @@ class App(tk.Tk):
         self._sim_view = None
         self.fill_dt_list()
 
+    def _sim_enemy_meva(self):
+        """Build a set: the Magic Evasion suggested for the picked Enemy (Sortie foes -> Sortie 550, Odyssey boss -> Gaol V20+ 650,
+        Apex / Locus -> Escha 350; fast cast sets 50 less, Tank ticked: a tank's number). The box stays his to change."""
+        c = content_targets.content_for_enemy(self.sim_enemy.get())
+        if not c or not hasattr(self, 'sim_content'):
+            return
+        tank = bool(self.sim_content.tank.get())
+        m = content_targets.meva_for(self.sim_enemy.get(), self.sim_set.get() if hasattr(self, 'sim_set') else '', tank)
+        self.sim_content.content.set(c)
+        self.sim_content.note.config(text=f"Magic Evasion {m} suggested for {self.sim_enemy.get()} ({c}" + (', tank' if tank else '')
+                                     + f"): {content_targets.why(c)}. Change it if you like. Pick content here to fill DT too.")
+        self.sim_dt['meva'].set(m)
+
+    def content_picker(self, parent, vals):
+        """'For: [content] [ ] Tank' - picking the content you're doing fills the DT and Magic Evasion boxes (content_targets.py: forum
+        numbers where there are some, estimates between them). His request 2026-11-29."""
+        f = ttk.Frame(parent)
+        lb = ttk.Label(f, text='Suggest for:')
+        lb.pack(side='left')
+        ToolTip(lb, 'Pick what you\'re doing: the damage taken and Magic Evasion a set should keep there go in the boxes. '
+                    'Change them if you like, then save.')
+        cb = ttk.Combobox(f, values=content_targets.names(), state='readonly', width=34)
+        cb.pack(side='left', padx=(4, 6))
+        tank = tk.BooleanVar(value=False)
+        ttk.Checkbutton(f, text='Tank', variable=tank).pack(side='left')
+        note = ttk.Label(f, text='', foreground='#666', wraplength=520, justify='left')
+        note.pack(side='left', padx=(8, 0))
+
+        def fill(_e=None):
+            t = content_targets.target(cb.get(), tank=bool(tank.get()))
+            note.config(text=content_targets.describe(cb.get(), bool(tank.get())))
+            if t:
+                for k in ('dt', 'meva'):
+                    if k in vals:
+                        vals[k].set(t[k])
+        cb.bind('<<ComboboxSelected>>', fill)
+        tank.trace_add('write', lambda *a: fill() if cb.get() else None)
+        f.content, f.tank, f.note = cb, tank, note
+        return f
+
     # the damage taken he set: settings 'dt_targets' = {file name: {set path: {'dt', 'pdt', 'mdt'(, 'main', 'sub')}}}
     def dt_target(self, path, set_path):
         return ((self.cfg.get('dt_targets') or {}).get(os.path.basename(path or '')) or {}).get(set_path)
@@ -4830,8 +4885,10 @@ class App(tk.Tk):
     def set_dt_target(self, path, set_path, t):
         allt = self.cfg.setdefault('dt_targets', {})
         f = allt.setdefault(os.path.basename(path), {})
-        if t and any(t.get(k) for k in ('dt', 'pdt', 'mdt', 'sird', 'main', 'sub', 'spell')):
+        if t and any(t.get(k) for k in ('dt', 'pdt', 'mdt', 'meva', 'sird', 'main', 'sub', 'spell')):
             f[set_path] = {k: int(t.get(k) or 0) for k in ('dt', 'pdt', 'mdt')}
+            if t.get('meva'):
+                f[set_path]['meva'] = int(t['meva'])
             if t.get('spell'):                              # (a nuke set: the spell and what goes with it)
                 f[set_path]['spell'] = t['spell']
                 f[set_path]['magic'] = dict(t.get('magic') or {})
@@ -4858,7 +4915,8 @@ class App(tk.Tk):
             for sp, v in sorted(sets_.items()):
                 wpn = ' / '.join(x for x in (v.get('main'), v.get('sub'), v.get('spell')) if x)
                 row = t.insert('', 'end', text=f"{fname.split('_', 1)[-1][:-4]}  {sp[5:]}" + (f'  ({wpn})' if wpn else ''),
-                               values=(f"{v.get('dt', 0)} / {v.get('pdt', 0)} / {v.get('mdt', 0)}" + (f" SIRD {v['sird']}" if v.get('sird') else ''),))
+                               values=(f"{v.get('dt', 0)} / {v.get('pdt', 0)} / {v.get('mdt', 0)}" + (f" MEva {v['meva']}" if v.get('meva') else '')
+                                       + (f" SIRD {v['sird']}" if v.get('sird') else ''),))
                 self._dt_rows[row] = (fname, sp)
 
     def _dt_pick(self):
@@ -4944,6 +5002,8 @@ class App(tk.Tk):
         t = self.dt_target(path, sp) or {}
         for k, v in self.sim_dt.items():
             v.set(int(t.get(k) or 0))
+        if not t.get('meva'):                      # (nothing saved for it: the Enemy's content suggests it - he can change it)
+            self._sim_enemy_meva()
         is_tp = doctor.is_tp_set(sp) if sp else False
         self._sim_magic_setup(sp, t)
         mains, subs = self._weapon_choices(self.sim_file.get(), sp, is_tp)
@@ -5028,7 +5088,7 @@ class App(tk.Tk):
         out = {}
         for k, v in self.sim_dt.items():
             try:
-                out[k] = max(0, min(102 if k == 'sird' else 50, int(v.get())))
+                out[k] = max(0, min(TARGET_TOP.get(k, 50), int(v.get())))
             except (tk.TclError, ValueError):
                 out[k] = 0
         for k, cb in (('main', self.sim_main), ('sub', self.sim_subw)):

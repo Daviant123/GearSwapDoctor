@@ -118,11 +118,30 @@ def _dt_fields(info, req):
     """The damage taken of an upgrade, for the app: now / new (physical, magic), what he asked, and whether the new set
     reaches it."""
     out = {'dt_now': list(info.get('now') or (0, 0)), 'dt_best': list(info.get('best') or (0, 0))}
-    if req:
+    if req and getattr(req, 'dt_asked', True):
         out['dt_asked'] = list(req)
         out['dt_met'] = out['dt_best'][0] <= req[0] + 0.01 and out['dt_best'][1] <= req[1] + 0.01
         out['dt_was_met'] = out['dt_now'][0] <= req[0] + 0.01 and out['dt_now'][1] <= req[1] + 0.01
+    elif req:                                                  # (only Magic Evasion asked: met is about it alone)
+        out['dt_met'] = out['dt_was_met'] = True
+    mv = info.get('meva') or {}
+    if mv.get('asked'):
+        # (his Magic Evasion target, 2026-11-29): now / new / asked; met only when the new set has it
+        out.update(meva_now=mv.get('now', 0), meva_best=mv.get('best', mv.get('now', 0)), meva_asked=mv['asked'])
+        out['meva_met'] = out['meva_best'] >= mv['asked']
+        out['meva_was_met'] = out['meva_now'] >= mv['asked']
+        if 'dt_met' in out:
+            out['dt_met'] = out['dt_met'] and out['meva_met']
+            out['dt_was_met'] = out['dt_was_met'] and out['meva_was_met']
     return out
+
+
+def meva_note(entry):
+    """'Magic Evasion 282 -> 496 (you asked 450)' for an upgrade with a Magic Evasion target, else ''."""
+    if not entry.get('meva_asked'):
+        return ''
+    reach = '' if entry.get('meva_met') else ' - the most your gear can reach'
+    return f"Magic Evasion {entry.get('meva_now', 0)} -> {entry.get('meva_best', 0)} (you asked {entry['meva_asked']}{reach})"
 
 
 # ---- each set with the weapon and conditions it's really for (his question 2026-10-30, set_name.py reads the names)
@@ -517,7 +536,7 @@ def ws_upgrades(loaded, job, sub, owned_ids, items, index, only=None, progress=N
                     except Exception:
                         pass
             out.append(dict({'set': s['path'], 'ws': ws, 'now': round(now), 'best': round(dmg), 'gain': round(gain, 1),
-                             'changes': changes, 'notes': notes, 'dt_fix': bool(dt_fix), 'slot_gain': slot_gain}, **dtf))
+                             'changes': changes, 'notes': notes + ([meva_note(dtf)] if dtf.get('meva_asked') else []), 'dt_fix': bool(dt_fix), 'slot_gain': slot_gain}, **dtf))
     return out
 
 
@@ -579,7 +598,7 @@ def magic_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, ene
         entry = None
         if changes and (gain >= 1 or dt_fix):
             entry = dict({'set': s['path'], 'ws': label, 'kind': 'magic', 'spell': spell, 'opts': opts, 'now': round(now), 'best': round(dmg),
-                          'gain': round(gain, 1), 'changes': changes, 'notes': notes, 'dt_fix': bool(dt_fix)}, **dtf)
+                          'gain': round(gain, 1), 'changes': changes, 'notes': notes + ([meva_note(dtf)] if dtf.get('meva_asked') else []), 'dt_fix': bool(dt_fix)}, **dtf)
             out.append(entry)
         if stats is not None:
             stats.setdefault('judged', []).append({'set': s['path'], 'weapon': (cur.get('main') or {}).get('Name2'), 'spell': spell,
@@ -667,20 +686,22 @@ def idle_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, real=
     wanted = [s for s in loaded.sets if idle.is_idle(s['path']) and (targets or {}).get(s['path']) and s not in todo and not pld.takes(s['path'], job)]
     for s in todo + wanted:
         target = (targets or {}).get(s['path']) or {}
-        need = {k: min(50, int(target.get(k) or 0)) for k in ('dt', 'pdt', 'mdt') if target.get(k)}
+        need = need_of(target)
         r = idle.judge(s['path'], s['gear'], job, sub, cands, counts, items, _IDLE_DATA, need=need, keep_weapons=True if target.get('main') or target.get('sub') else None)
         if stats is not None:
             stats.setdefault('judged', []).append({'set': s['path'], 'focus': r['focus'], 'now': idle.words(r['n_now'], r['base']), 'best': idle.words(r['n_best'], r['base'])})
         gain = (r['val'] - r['now']) / r['now'] * 100 if r['now'] else (100 if r['val'] > 0 else 0)
         req = W.dt_requirement(target)
         info = {'now': (-r['n_now']['pdt'], -r['n_now']['mdt']), 'best': (-r['n_best']['pdt'], -r['n_best']['mdt'])}
+        if target.get('meva'):
+            info['meva'] = {'now': r['n_now'].get('meva', 0), 'best': r['n_best'].get('meva', 0), 'asked': int(target['meva'])}
         dtf = _dt_fields(info, req)
         dt_fix = bool(req) and not dtf.get('dt_was_met') and bool(r['changes'])
         if r['changes'] and (gain >= 1 or dt_fix):
             changes = {k: (v['name'] if isinstance(v, dict) else v) for k, v in r['changes'].items()}
             out.append(dict({'set': s['path'], 'ws': 'Idle: ' + s['path'][len('sets.'):], 'kind': 'idle', 'now': r['now'], 'best': r['val'], 'gain': round(gain, 1), 'unit': 'idle',
-                             'now_text': idle.words(r['n_now'], r['base']), 'best_text': idle.words(r['n_best'], r['base']), 'changes': changes, 'notes': r['notes'],
-                             'dt_fix': dt_fix}, **dtf))
+                             'now_text': idle.words(r['n_now'], r['base']), 'best_text': idle.words(r['n_best'], r['base']), 'changes': changes,
+                             'notes': r['notes'] + ([meva_note(dtf)] if dtf.get('meva_asked') else []), 'dt_fix': dt_fix}, **dtf))
     return out
 
 
@@ -718,7 +739,7 @@ def pet_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, real=N
     out = []
     for s in pup.checked_sets(loaded):
         target = (targets or {}).get(s['path']) or {}
-        need = {k: min(50, int(target.get(k) or 0)) for k in ('dt', 'pdt', 'mdt') if target.get(k)}
+        need = need_of(target)
         r = pup.judge(s['path'], s['gear'], job, sub, cands, counts, items, _IDLE_DATA, need=need)
         if stats is not None:
             stats.setdefault('judged', []).append({'set': s['path'], 'focus': r['focus'], 'now': pup.words(r['n_now'], r['focus']), 'best': pup.words(r['n_best'], r['focus'])})
@@ -734,6 +755,8 @@ def need_of(target, sird=False):
     """What a set must have from his numbers ({'dt', 'pdt', 'mdt', 'sird'}): damage taken up to 50 %; interruption down as he typed it, with 5/5 merits
     (10 %) taken off for what gear must give."""
     need = {k: min(50, int(target.get(k) or 0)) for k in ('dt', 'pdt', 'mdt') if target.get(k)}
+    if target.get('meva'):
+        need['meva'] = int(target['meva'])                  # (gear Magic Evasion, no cap - 2026-11-29)
     if sird and target.get('sird'):
         import pld
         need['sird'] = max(0, min(pld.SIRD_CAP, int(target['sird'])) - pld.SIRD_MERITS)
@@ -1274,7 +1297,7 @@ def _tp_entry(W, s, label, cur, best, val, now, notes, items, metric, info, req)
     if changes and (gain >= 1 or dt_fix):
         out.append(dict({'set': s['path'], 'ws': label, 'kind': 'tp', 'now': round(now, 2 if unit == 's' else 0),
                          'best': round(val, 2 if unit == 's' else 0), 'gain': round(gain, 1), 'unit': unit, 'changes': changes,
-                         'notes': notes, 'dt_fix': bool(dt_fix)}, **dtf))
+                         'notes': notes + ([meva_note(dtf)] if dtf.get('meva_asked') else []), 'dt_fix': bool(dt_fix)}, **dtf))
     return out
 
 

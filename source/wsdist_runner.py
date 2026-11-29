@@ -119,14 +119,18 @@ def _add_overall_dps(mods):
 # An Acc or Mid set is there for its accuracy: wsdist would trade it for speed. Like the damage taken, the new set must keep at
 # least what the set has (abilities[KEEP_ACC]: its main hand's accuracy).
 KEEP_ACC = 'GSD keep accuracy'
+# His Magic Evasion target for a set (2026-11-29): the same kind of floor, on the gear's Magic Evasion
+KEEP_MEVA = 'GSD keep magic evasion'
 
 
 def _below_accuracy(player):
-    """0 when the set has the accuracy asked. Otherwise a score worse than any real set's, better the closer it is: wsdist's search
-    starts from a random set and only moves to a higher score, so it has to be able to climb to the accuracy (0.001 - 0.002: its
-    search ignores 0.0001 and under, real scores start around 0.01)."""
+    """0 when the set has the accuracy (and Magic Evasion) asked. Otherwise a score worse than any real set's, better the closer it
+    is: wsdist's search starts from a random set and only moves to a higher score, so it has to be able to climb to the accuracy
+    (0.001 - 0.002: its search ignores 0.0001 and under, real scores start around 0.01)."""
     floor = player.abilities.get(KEEP_ACC)
     gap = 0 if floor is None else floor - player.stats.get('Accuracy1', 0)
+    mfloor = player.abilities.get(KEEP_MEVA)
+    gap += 0 if not mfloor else max(0, mfloor - player.stats.get('Magic Evasion', 0))
     return 0.001 * (1 + 1 / (1 + gap)) if gap > 0.01 else 0
 
 
@@ -529,15 +533,36 @@ def dt_of(player):
     return round(pdt, 1), round(mdt, 1)
 
 
+class Req(tuple):
+    """wsdist's (PDT, MDT) requirement, plus .meva: the gear Magic Evasion the new set must keep (0 = none asked; 2026-11-29).
+    A plain tuple everywhere else, so every caller that passes req on keeps working."""
+    meva = 0
+    dt_asked = True
+
+
 def dt_requirement(target):
-    """His numbers for a set ({'dt': 30, 'pdt': 50, 'mdt': 0}, as "% less damage") -> wsdist's (PDT, MDT) requirement
-    (-50, -30): DT counts for both physical and magic. None when nothing is asked."""
+    """His numbers for a set ({'dt': 30, 'pdt': 50, 'mdt': 0, 'meva': 550}, as "% less damage" / gear Magic Evasion) -> wsdist's
+    (PDT, MDT) requirement (-50, -30): DT counts for both physical and magic; .meva the Magic Evasion floor. None when nothing is asked."""
     if not target:
         return None
     dt, p, m = (abs(float(target.get(k) or 0)) for k in ('dt', 'pdt', 'mdt'))
-    if not (dt or p or m):
+    meva = max(0, int(target.get('meva') or 0))
+    if not (dt or p or m or meva):
         return None
-    return -min(50.0, max(dt, p)), -min(50.0, max(dt, m))
+    r = Req((-min(50.0, max(dt, p)), -min(50.0, max(dt, m))))
+    r.meva = meva
+    r.dt_asked = bool(dt or p or m)
+    return r
+
+
+def meva_of(player):
+    """A wsdist player's gear Magic Evasion (wsdist adds no job base for it)."""
+    return int(player.stats.get('Magic Evasion', 0))
+
+
+def _dt_part(req):
+    """The damage taken part of a requirement: None when only Magic Evasion was asked (then the set keeps the DT it has)."""
+    return None if not req or not getattr(req, 'dt_asked', True) else req
 
 
 def _dt_score(it, need_p, need_m):
@@ -553,7 +578,10 @@ def dt_start(cp, job, sub, ml, start, check, req, abilities, buffs=None):
     reach the target, the most it can - wsdist then looks for the best set with that."""
     player = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(start), buffs=buffs or {}, abilities=abilities)
     p, m = dt_of(player)
+    want_meva = getattr(req, 'meva', 0)
     if p <= req[0] + 0.01 and m <= req[1] + 0.01:
+        if want_meva and meva_of(player) < want_meva:
+            return _meva_start(cp, job, sub, ml, dict(start), check, req, abilities, buffs), req
         return start, req
     new = dict(start)
     for _ in range(2):                                      # (twice: after the first pass, one of the two may be met)
@@ -576,7 +604,38 @@ def dt_start(cp, job, sub, ml, start, check, req, abilities, buffs=None):
                 taken[slot] = best.get('Name')
         player = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(new), buffs=buffs or {}, abilities=abilities)
         p, m = dt_of(player)
-    return new, (max(req[0], p), max(req[1], m))
+    if want_meva and meva_of(player) < want_meva:
+        new = _meva_start(cp, job, sub, ml, new, check, req, abilities, buffs)
+    reach = Req((max(req[0], p), max(req[1], m)))
+    reach.meva, reach.dt_asked = want_meva, getattr(req, 'dt_asked', True)
+    return new, reach
+
+
+def _meva_start(cp, job, sub, ml, new, check, req, abilities, buffs):
+    """Raise the starting set's gear Magic Evasion toward req.meva, slot by slot, never with an item that has less damage taken than
+    the one it replaces (the DT target comes first: zixxer, FFXIAH 2024 'capDT > DEF > MEVA')."""
+    want = getattr(req, 'meva', 0)
+    player = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(new), buffs=buffs or {}, abilities=abilities)
+    have = meva_of(player)
+    taken = {}
+    for slot in ('body', 'legs', 'head', 'hands', 'feet', 'back', 'ring1', 'ring2', 'ear1', 'ear2', 'neck', 'waist', 'ammo'):
+        if have >= want:
+            break
+        pair = {'ear1': 'ear2', 'ear2': 'ear1', 'ring1': 'ring2', 'ring2': 'ring1'}.get(slot)
+        cur = new.get(slot) or {}
+        cur_dt = _dt_score(cur, True, True) if cur else 0
+        best, gain = None, 0
+        for it in check.get(slot, []):
+            if pair and (it.get('Name2') == (new.get(pair) or {}).get('Name2') or it.get('Name') == taken.get(pair)):
+                continue
+            g = it.get('Magic Evasion', 0) - cur.get('Magic Evasion', 0)
+            if g > gain and _dt_score(it, True, True) >= cur_dt:
+                best, gain = it, g
+        if best is not None:
+            new[slot] = best
+            taken[slot] = best.get('Name')
+            have += gain
+    return new
 
 
 def _keep_accuracy(cp, job, sub, ml, player0, first, stats, abilities, spec, info=None):
@@ -589,6 +648,27 @@ def _keep_accuracy(cp, job, sub, ml, player0, first, stats, abilities, spec, inf
     abilities[KEEP_ACC] = floor
     if info is not None:
         info['accuracy'] = floor
+
+
+def _with_meva(pm, req):
+    """A requirement with only his Magic Evasion: the damage taken part is what the set keeps anyway."""
+    r = Req(tuple(pm))
+    r.meva, r.dt_asked = getattr(req, 'meva', 0), False
+    return r
+
+
+def _keep_meva(cp, job, sub, ml, player0, first, stats, abilities, req, info=None):
+    """His Magic Evasion target (req.meva): the search may not go under it, or under what his gear can reach when it can't
+    (the starting set has the most it could gather). info['meva'] = (now, asked, floor used)."""
+    want = getattr(req, 'meva', 0) if req else 0
+    abilities.pop(KEEP_MEVA, None)
+    if not want:
+        return
+    start = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(first), buffs=stats, abilities=abilities)
+    floor = min(want, max(meva_of(start), meva_of(player0)))
+    abilities[KEEP_MEVA] = floor
+    if info is not None:
+        info['meva'] = {'now': meva_of(player0), 'asked': want, 'floor': floor}
 
 
 def _tp_value(out, metric):
@@ -648,10 +728,14 @@ def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', me
             # set must have at least the physical / magic DT the set has now (wsdist's PDT / MDT requirement)
             pdt, mdt = dt_of(player0)
             keep = keep_dt if keep_dt is not None else (dt_named(path) if path else True)
-            req_p, req_m = req if req else ((min(0, pdt), min(0, mdt)) if keep else (0, 0))
+            dreq = _dt_part(req)
+            req_p, req_m = dreq if dreq else ((min(0, pdt), min(0, mdt)) if keep else (0, 0))
             first = start
             if req:
-                first, (req_p, req_m) = dt_start(cp, job, sub, ml, start, check, req, abilities, stats)
+                first, reach = dt_start(cp, job, sub, ml, start, check, dreq or _with_meva((req_p, req_m), req), abilities, stats)
+                if dreq:
+                    req_p, req_m = reach
+            _keep_meva(cp, job, sub, ml, player0, first, stats, abilities, req, info)
             _keep_accuracy(cp, job, sub, ml, player0, first, stats, abilities, buffs, info)
             try:
                 best, _ = ws_mod.build_set(job.lower(), sub.lower(), ml, stats, abilities, enemy, 'None', 'None', 'attack round', ws_tp,
@@ -661,12 +745,14 @@ def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', me
             after = act.average_attack_round(best, enemy, 0, ws_tp, m)
             best, after = _keep_tied(cp, act, job, sub, ml, stats, abilities, enemy, ws_tp, m, metric, start, best, after, req_p, req_m)
             dt_best = dt_of(best)
+            if info is not None and info.get('meva'):
+                info['meva']['best'] = meva_of(best)
             if metric == 'dps' and info is not None:
                 info['time'] = (act.average_attack_round(player0, enemy, 0, ws_tp, 'Time to WS')[0],
                                 act.average_attack_round(best, enemy, 0, ws_tp, 'Time to WS')[0])
     finally:
         os.chdir(cwd)
-    best_tp_set.kept_dt = ((req_p, req_m) if keep else (0, 0)) if not req else req
+    best_tp_set.kept_dt = ((req_p, req_m) if keep else (0, 0)) if not _dt_part(req) else req
     if info is not None:
         info.update({'now': (pdt, mdt), 'best': dt_best, 'asked': req, 'kept': not req})
     return best.gearset, _tp_value(after, metric), _tp_value(now, metric)
@@ -692,7 +778,7 @@ def _keep_tied(cp, act, job, sub, ml, stats, abilities, enemy, ws_tp, m, metric,
         v = _tp_value(out, metric)
         tol = 1e-6 * max(1.0, abs(val))
         pdt, mdt = dt_of(p)
-        if (v >= val - tol if higher else v <= val + tol) and pdt <= req_p + 1e-9 and mdt <= req_m + 1e-9:
+        if (v >= val - tol if higher else v <= val + tol) and pdt <= req_p + 1e-9 and mdt <= req_m + 1e-9 and meva_of(p) >= (abilities.get(KEEP_MEVA) or 0):
             best, after, val = p, out, v
     return best, after
 
@@ -775,10 +861,14 @@ def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', m
             player0 = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(start), buffs=stats, abilities=abilities)
             now = act.average_ws(player0, enemy, ws, tp, 'melee', 'Damage dealt')
             dt_now = dt_of(player0)
-            rp, rm = req if req else (0, 0)
+            dreq = _dt_part(req)
+            rp, rm = dreq if dreq else (0, 0)
             first = start
             if req:
-                first, (rp, rm) = dt_start(cp, job, sub, ml, start, check, req, abilities, stats)
+                first, reach = dt_start(cp, job, sub, ml, start, check, dreq or _with_meva((0, 0), req), abilities, stats)
+                if dreq:
+                    rp, rm = reach
+            _keep_meva(cp, job, sub, ml, player0, first, stats, abilities, req, info)
             _keep_accuracy(cp, job, sub, ml, player0, first, stats, abilities, buffs, info)
             try:
                 best, _ = ws_mod.build_set(job.lower(), sub.lower(), ml, stats, abilities, enemy, ws, 'None', 'weapon skill', tp,
@@ -787,6 +877,8 @@ def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', m
                 best = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(first), buffs=stats, abilities=abilities)
             after = act.average_ws(best, enemy, ws, tp, 'melee', 'Damage dealt')
             dt_best = dt_of(best)
+            if info is not None and info.get('meva'):
+                info['meva']['best'] = meva_of(best)
     finally:
         os.chdir(cwd)
     if info is not None:
