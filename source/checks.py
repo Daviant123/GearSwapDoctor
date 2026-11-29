@@ -214,6 +214,30 @@ def closest_name(items, name):
     return close[0] if close else None
 
 
+def extra_end_hint(loaded):
+    """For "<eof> expected near 'end'" (one 'end' too many): the error names the LAST end, but the culprit is usually an earlier
+    'end' at the start of a line that closes a function while gear code still follows (MyChar_Drg_Gear.lua line 847, 2026-11-28).
+    Returns ' - probably the "end" on line N ...' or ''."""
+    if "<eof> expected near 'end'" not in (loaded.error or ''):
+        return ''
+    try:
+        lines = open(loaded.path, encoding='utf-8', errors='replace').read().splitlines()
+    except (OSError, TypeError, AttributeError):
+        return ''
+    ends = [i for i, l in enumerate(lines) if l.rstrip() == 'end']
+    for i in ends[:-1]:
+        # code (not a comment or a blank line) after this end, and before the next 'function' at the start of a line
+        for l in lines[i + 1:]:
+            s = l.strip()
+            if not s or s.startswith('--'):
+                continue
+            if re.match(r'(local\s+)?function\b', l):
+                break
+            return (f' - probably the "end" on line {i + 1}: it closes the function above it too early, and the lines after it '
+                    f'(line {lines.index(l, i + 1) + 1}: {s[:40]}) are left outside. Delete that "end".')
+    return ''
+
+
 def check(loaded, items, bags, job=None):
     """Problems in one loaded file: [{kind, item, slot, sets: [paths], detail, fix}] - one entry per item and problem."""
     from gs_loader import SLOTS
@@ -227,7 +251,7 @@ def check(loaded, items, bags, job=None):
             p['sets'].append(path)
 
     if loaded.error:
-        add('broken', loaded.name, '', '', "the file doesn't load - GearSwap can't use it: " + loaded.error)
+        add('broken', loaded.name, '', '', "the file doesn't load - GearSwap can't use it: " + loaded.error + extra_end_hint(loaded))
     for w in loaded.warnings:
         add('broken', loaded.name, '', '', 'part of the file stops early: ' + w)
     for b in loaded.broken:
