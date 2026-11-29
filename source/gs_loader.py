@@ -121,7 +121,9 @@ local function sandbox()
   e.state = ANY
   e.world = ANY
   e.buffactive = ANY
-  e.info = ANY
+  -- info.X: what the file sets in user_setup is kept (info.ExtraSongInstrument = "Daurdabla", read later as
+  -- range=info.ExtraSongInstrument: Brooke's BRD file 2026-11-28); anything never set is still a stand-in
+  e.info = setmetatable({}, { __index = function(t, k) return ANY end })
   e.send_command = function() end
   e.add_to_chat = function() end
   e.windower = ANY
@@ -297,9 +299,17 @@ def load(path):
         other, own = str(k), str(al[k])
         # (the name written with its own table or set_combine is the set's own: the one an edit can find)
         if re.search(re.escape(other).replace(r'\.', r'\s*\.\s*') + r'\s*=\s*(?:\{|set_combine)', src) and not re.search(re.escape(own).replace(r'\.', r'\s*\.\s*') + r'\s*=\s*(?:\{|set_combine)', src):
+            # (and the sets inside it: sets.midcast.FastRecast = sets.precast.FC lists FC.Cure under the name met first,
+            # sets.midcast.FastRecast.Cure, but the file makes it as sets.precast.FC.Cure - a fast cast set, not a cure set)
             for s in res.sets:
                 if s['path'] == own:
                     s['path'] = other
+                elif s['path'].startswith(own + '.') or s['path'].startswith(own + '['):
+                    s['path'] = other + s['path'][len(own):]
+            for a in list(al or []):                        # (another second name met inside it)
+                v = str(al[a])
+                if v.startswith(own + '.') or v.startswith(own + '['):
+                    al[a] = other + v[len(own):]
             other, own = own, other
         res.aliases[other] = own
     for k in list(res.aliases):                             # (Nuke = Heal = Magic: every other name points at the set itself)

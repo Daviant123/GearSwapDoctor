@@ -64,7 +64,7 @@ import updater  # noqa: E402
 import app_update  # noqa: E402
 import wsdist_runner as W  # noqa: E402
 
-VERSION = '2.45.0'
+VERSION = '2.46.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -84,6 +84,43 @@ JOBS = ['WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'R
 DEFAULT_SUB = {'BRD': 'NIN'}
 BRD_SUB_HINT = ("Bard: /NIN is the melee (Savage Blade) sub job - it dual wields, so the DW TP sets are checked. "
                 "With /WAR the DW sets are skipped and Savage Blade is judged with no off hand weapon.")
+_BIND_RX = re.compile(r"""bind\s+([\^!@#~]*)([^\s'"]+)\s+gs\s+c\s+toggle\s+(MeleeMode|WeaponLock)\b""", re.I)
+_BIND_MOD = {'^': 'Ctrl+', '!': 'Alt+', '@': 'Win+', '#': 'Apps+', '~': 'Shift+'}
+
+
+def lock_toggles(path):
+    """The keys a GearSwap file binds to its own melee mode / weapon lock: ['Alt+M (//gs c toggle MeleeMode)', ...]."""
+    try:
+        src = open(path, encoding='utf-8', errors='replace').read()
+    except (OSError, TypeError):
+        return []
+    out = []
+    for mods, key, mode in _BIND_RX.findall(src):
+        t = ''.join(_BIND_MOD.get(c, '') for c in mods) + key.upper() + f' (//gs c toggle {mode})'
+        if t not in out:
+            out.append(t)
+    # MeleeMode first: it is the Bard's fight switch (it locks main and sub)
+    return sorted(out, key=lambda t: 'MeleeMode' not in t)
+
+
+def melee_notes(f):
+    """A checked Bard file's melee warnings (doctor's entry['melee']) as rows for the window: [(set, level, what, todo)].
+    An empty engaged set the file's own code picks is a problem already (kind 'broken'), so it isn't listed twice."""
+    rows = []
+    keys = None
+    for w in f.get('melee') or ():
+        if w.get('picked'):
+            continue
+        todo = w.get('detail', '')
+        if 'weapon lock' in todo or 'melee mode' in todo:
+            keys = lock_toggles(f.get('path')) if keys is None else keys
+            if keys:
+                todo += ' In this file: ' + ', '.join(keys) + '.'
+        sets = w.get('sets') or []
+        rows.append((w.get('title', ''), 'should', 'Costs TP' if 'TP' in todo else 'Melee Bard', todo, sets))
+    return rows
+
+
 OFF, ON = '☐', '☑'
 PICK_ONE = '(pick one)'
 TP_METRIC_TEXT = {'time': 'time to a weapon skill', 'damage': 'damage per attack round', 'dps': 'damage a second, with weapon skills'}
@@ -405,6 +442,26 @@ def load_settings():
         d.update(json.load(open(SETTINGS, encoding='utf-8')))
     except (OSError, ValueError):
         pass
+    return default_subs_once(d)
+
+
+def default_subs_once(d):
+    """Once: a job whose saved sub job is still the old WAR default gets its new default (DEFAULT_SUB: a Bard is checked on /NIN).
+    Settings used to save every job's box, so 'BRD': 'WAR' was saved without anyone picking it. After this runs, the
+    'subs_defaults' mark says so, and a WAR he picks later stays WAR. Only in memory: the next Save keeps it (and the mark)."""
+    done = set(d.get('subs_defaults') or ())
+    subs = d.get('subs')
+    if not isinstance(subs, dict):
+        return d
+    todo = [j for j in DEFAULT_SUB if j not in done]
+    if not todo:
+        return d
+    subs = dict(subs)
+    for j in todo:
+        if subs.get(j) == 'WAR':
+            subs[j] = DEFAULT_SUB[j]
+    d['subs'] = subs
+    d['subs_defaults'] = sorted(done | set(todo))
     return d
 
 
@@ -600,7 +657,7 @@ class App(tk.Tk):
         self.after(300, self._first_start)
         self.after(2000, lambda: self.daily(opening=True))
         app_update.clean_old()
-        if self.cfg.get('app_updates', True):
+        if self.cfg.get('app_updates', True) and app_update.FROZEN:   # (the exe only: his source copy is kept by git)
             self.after(3000, lambda: self.app_update_check(quiet=True))
 
     # ------------------------------------------------------------------ updating the app itself (app_update.py)
@@ -916,7 +973,8 @@ class App(tk.Tk):
             jobs.setdefault(f.get('job') or '?', []).append(f)
         for job in sorted(jobs):
             must = sum(1 for f in jobs[job] for p in f['problems'] if KIND_LEVEL.get(p['kind']) == 'must')
-            should = sum(1 for f in jobs[job] for p in f['problems'] if KIND_LEVEL.get(p['kind']) == 'should')
+            should = (sum(1 for f in jobs[job] for p in f['problems'] if KIND_LEVEL.get(p['kind']) == 'should')
+                      + sum(len(melee_notes(f)) for f in jobs[job]))
             up = sum(1 for f in jobs[job] for u in f['upgrades'] if 'error' not in u)
             t.insert('', 'end', iid='job:' + job, text=job, values=(must or '', should or '', up or ''),
                      tags=('must',) if must else ('ok',) if not should and not up else ())
@@ -957,6 +1015,12 @@ class App(tk.Tk):
         self.all_frame.pack_forget()
         self.job_frame.pack(fill='both', expand=True)
         self.fill_job_page()
+
+    def _show_job_named(self, job):
+        """Open one job's page in the job list (a Start here card's "Show me")."""
+        if job and self.job_list.exists('job:' + job):
+            self.job_list.selection_set('job:' + job)
+            self.show_job()
 
     def _box(self, key):
         return ON if key in self.job_ticks else OFF
@@ -1000,6 +1064,9 @@ class App(tk.Tk):
                                         KIND_HELP.get(p['kind'], ('', ''))[1] + (f"  ({p['detail']})" if p['kind'] == 'broken' else '')),
                                         tags=(lv,))
                     n_look += 1
+            for title, lv, what, todo, _sets in melee_notes(f):       # (a melee Bard: sets that cost her TP, DW sets her sub can't use)
+                self.jt_look.insert('', 'end', text=title, values=(LEVEL_TEXT[lv], what, todo), tags=(lv,))
+                n_look += 1
             for u in sorted(f['upgrades'], key=lambda u: -(u.get('gain') or -1)):
                 if 'error' in u:
                     continue
@@ -1348,6 +1415,10 @@ class App(tk.Tk):
                 self._card('should', f"{len(by[kind])} {title}", KIND_HELP[kind][0] + ' ' + KIND_HELP[kind][1]
                            + ' Items: ' + ', '.join(names[:6]) + (' ...' if len(names) > 6 else ''),
                            [('Show me', lambda k=kind: self.show_problems(k))])
+        for f in r['files']:                       # a melee Bard's file: what costs her TP while she fights
+            for title, lv, what, todo, _sets in melee_notes(f):
+                self._card(lv, f"{f['file']}: {title}", todo,
+                           [('Show me', lambda j=f.get('job'): self._show_job_named(j))] if f.get('job') else [])
         # 5. just so you know
         if by.get('missing'):
             self._card('info', f"{len(by['missing'])} item(s) named in your sets that you don't own", KIND_HELP['missing'][1],
@@ -1558,7 +1629,7 @@ class App(tk.Tk):
         self.feat_sug = features.suggest(job, self.feat_src, self.feat_sets, owned)
         self.feat_conf = {}
         for f in features.FEATURES:
-            d = features.defaults(f, owned, self.feat_sets)
+            d = features.defaults(f, owned, self.feat_sets, job=job)
             if f['key'] in have and isinstance(have[f['key']], dict):
                 d.update(have[f['key']])
                 d['on'] = True
@@ -3767,7 +3838,7 @@ class App(tk.Tk):
             return
         job = checks.job_of(name) or 'WHM'
         if not keep_sub:
-            self.heal_sub.set(self.cfg['subs'].get(job, 'WHM' if job in ('RDM', 'PLD', 'RUN') else 'SCH' if job == 'WHM' else 'WAR'))
+            self.heal_sub.set(self.cfg['subs'].get(job, 'WHM' if job in ('RDM', 'PLD', 'RUN') else 'SCH' if job == 'WHM' else DEFAULT_SUB.get(job, 'WAR')))
         sub = self.heal_sub.get()
         self._heal_defaults = healing.defaults(job, sub)
         mine = (self.cfg.get('heal_stats') or {}).get(job) or {}
@@ -4307,7 +4378,7 @@ class App(tk.Tk):
             return
         try:
             gs_create.write(path, self.cr_file_text)
-            on = {k: dict(features.defaults(features.BY_KEY[k], self.feat_owned(job), [s for s in self.cr_built]), on=True) for k, v in self.cr_feat.items() if v.get()}
+            on = {k: dict(features.defaults(features.BY_KEY[k], self.feat_owned(job), [s for s in self.cr_built], job=job), on=True) for k, v in self.cr_feat.items() if v.get()}
             if on:
                 features.apply(path, on)
         except Exception as e:
@@ -4864,7 +4935,7 @@ class App(tk.Tk):
             self.sim_set.set('')
         job = checks.job_of(name)
         if job:
-            self.sim_sub.set(self.cfg['subs'].get(job, self.sim_sub.get()))
+            self.sim_sub.set(self.cfg['subs'].get(job, DEFAULT_SUB.get(job, self.sim_sub.get())))
         self.sim_set_changed()
 
     def sim_set_changed(self):
@@ -5037,6 +5108,7 @@ class App(tk.Tk):
                 if mod is pld:
                     r = pld.judge(set_path, gear, job, sub, cands, counts, its, self._heal_data, need=doctor.need_of(target, sird=True), focus=focus, build=find_best, idle_hp=pld.idle_hp(ld, its, self._heal_data, counts))
                 elif mod is job_sets:
+                    job_sets.note_file(ld)            # (this file's melee / dummy facts: not whichever file the last check-up read)
                     every = job_sets.all_candidates(job, its, self._heal_data) if find_best and job in checks.JOBS else None
                     r = job_sets.judge(set_path, gear, job, sub, cands, counts, its, self._heal_data, need=doctor.need_of(target, sird=True), focus=focus,
                                        build=find_best, ideas=every)

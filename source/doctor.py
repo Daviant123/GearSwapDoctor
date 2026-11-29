@@ -309,6 +309,42 @@ def _ws_weapon(ws, skill, gear, weapons, job, owned_ids, items, index):
     return gear, None, None, [f"{linked} isn't in your bags: {ws} tested with another {skill}"]
 
 
+def _single_wield_sub(weapons, main, job, items, index):
+    """(where, entry) of the shield (or other non-weapon sub) a weapon source holds with this main hand - a Bard's single wield pair."""
+    import wsdist_runner as W
+    if not main:
+        return None
+    for where, g in weapons:
+        m, sb = _gear_slot(g, ('main',)), _gear_slot(g, ('sub',))
+        if not (m and sb) or m['name'].lower() != main['Name'].lower():
+            continue
+        se = W.set_entries(sb['name'], items, index, job)
+        e = se and W.pick_variant(se, sb.get('augments') or W._bag_augs(sb['name'], items))
+        if e and e.get('Type') != 'Weapon' and W._can_use(job, e):
+            return where, e
+    return None
+
+
+def _guess_off_hand(notes, cur, weapons):
+    """A weapon skill judged with a main hand that came from a source with no off hand (state.WeaponSet (Carnwenhan): her file's
+    customize_melee_set equips only main) and an off hand taken from another weapon set (sets.MeleeWeapons: Naegling + Fusetto +2): in game
+    the off hand is whatever was on last, so the note says the off hand is a guess (2026-11-28, #44)."""
+    main = (cur.get('main') or {}).get('Name', '').lower()
+    mains = {w: (_gear_slot(g, ('main',)) or {}).get('name', '') for w, g in weapons}
+    subs = {w for w, g in weapons if _gear_slot(g, ('sub',))}
+    src = next((m.group(1) for n in notes for m in [re.match(r'weapon from (.+?): ', n)] if m), None)
+    if not src or src in subs:
+        return notes
+    out = []
+    for n in notes:
+        m = re.match(r'off hand: (.+) \((.+)\)$', n)
+        if m and mains.get(m.group(2)) and mains[m.group(2)].lower() != main:
+            n = (f"off hand: {m.group(1)} - a guess ({m.group(2)} holds it with {mains[m.group(2)]}; {src} puts on only the main "
+                 f"hand, so in game the off hand is whatever was on last)")
+        out.append(n)
+    return out
+
+
 def plan_set(names, path, gear, job, sub, owned_ids, items, index, buffs=None, ws=None, weapons=(), main_ws=None, melee=None):
     """One set with what it's for: {'owned', 'cur', 'notes', 'skill', 'spec', 'error'}. spec: buffs plus what the name says
     (wsdist_runner reads 'aftermath', 'aftermath_why', 'set_haste', 'keep_accuracy'). names: set_name.FileInfo. melee: a Bard file's
@@ -345,6 +381,14 @@ def plan_set(names, path, gear, job, sub, owned_ids, items, index, buffs=None, w
         cur = dict(cur)
         cur.pop('sub')
         owned = dict(owned, sub=[])
+        shield = _single_wield_sub(weapons, cur.get('main'), job, items, index)
+        if shield:
+            # (her single wield pair holds a shield with that weapon - sets.MeleeWeaponsSingle: Naegling + Genbu's Shield: judged with it,
+            # so a damage taken set counts its PDT)
+            cur['sub'], owned['sub'] = shield[1], [shield[1]]
+            notes.append(f"off hand: {shield[1]['Name']} ({shield[0]}, single wield)")
+    if ws and melee:
+        notes = _guess_off_hand(notes, cur, weapons)
     main = cur.get('main')
     out.update(owned=owned, cur=cur)
     if main:
@@ -791,7 +835,8 @@ def job_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, only=N
         idea = job_sets.ideas_text(r.get('ideas'))
         if stats is not None:
             stats.setdefault('judged', []).append({'set': s['path'], 'focus': r['focus'], 'now': job_sets.say(r['n_now'], r['focus']),
-                                                   'best': job_sets.say(r['n_best'], r['focus']), 'tip': tip, 'ideas': idea})
+                                                   'best': job_sets.say(r['n_best'], r['focus']), 'tip': tip, 'ideas': idea,
+                                                   'notes': list(r.get('notes') or ())})
         # (better at what the set is for, not only in damage taken: an ability set with no gear for the ability stays as it is)
         m0, m1 = r.get('main_now', r['now']), r.get('main_best', r['val'])
         gain = (m1 - m0) / abs(m0) * 100 if m0 else (100 if m1 > 0 else 0)
@@ -1249,6 +1294,28 @@ def empty_engaged(loaded):
     return [p for p in empty if p not in has_gear]
 
 
+_HASTE_GROUPS = ('MaxHaste', 'MaxHastePlus', 'HighHaste', 'MidHaste', 'LowHaste')
+
+
+def _code(loaded):
+    """The file's source without its comments."""
+    return re.sub(r'--\[\[.*?\]\]|--[^\n]*', '', _source(loaded), flags=re.S)
+
+
+def gearinfo_off(loaded):
+    """A file whose dual wield sets only go on through the GearInfo addon and that never loads it (Brooke's Bard, 2026-11-28): DW = true is set
+    only by its gearinfo() command handler, the haste groups are picked only 'if DW == true', and send_command('lua l gearinfo') is commented
+    out. Then DW stays false, CombatForm never becomes DW and no MaxHaste / HighHaste group is picked."""
+    code = _code(loaded)
+    return bool(re.search(r'\bDW\s*==\s*true', code) and re.search(r'function\s+gearinfo\b', code)) \
+        and not re.search(r'lua\s+l(?:oad)?\s+gearinfo', code, re.I)
+
+
+def melee_mode(loaded):
+    """The file has its own Melee mode (state.MeleeMode): customize_melee_set lays sets.engaged.Melee over the engaged set."""
+    return bool(re.search(r'state\.MeleeMode\s*=', _code(loaded)))
+
+
 def melee_warnings(loaded, job, weapons=(), sub=None):
     """A Bard file with melee sets (engaged sets or a Savage Blade set): what costs her TP while she fights, engaged sets left empty,
     and dual wield sets the sub job can't use. [{'title', 'detail', 'sets'} (+ 'picked' for an empty set the file's code selects)].
@@ -1284,21 +1351,79 @@ def melee_warnings(loaded, job, weapons=(), sub=None):
                     'detail': f"Taking the instrument off costs all your TP: {', '.join(empties[:5])}. Leave the range slot out of the set instead.",
                     'sets': empties})
     text = _source(loaded)
+    no_gi, mm = gearinfo_off(loaded), melee_mode(loaded)
     for p in empty_engaged(loaded):
         key = re.split(r'[.\[\]\'"]+', p.rstrip('.]\'"'))[-1]
         # (picked: the file's own code names that key - classes.CustomMeleeGroups:append('MaxHaste') at capped magic haste on /NIN)
         picked = bool(key) and re.search(r'[\'"]' + re.escape(key) + r'[\'"]', text) is not None
+        # (only with GearInfo, which the file doesn't load: never picked now - a note, not a problem)
+        unused = picked and no_gi and (re.search(r'\bDW\b', p) is not None or key in _HASTE_GROUPS)
+        if unused:
+            picked = False
         out.append({'title': f'{p[len("sets."):]} is empty', 'picked': picked,
                     'detail': (f"{p} = {{}} and your file picks it ('{key}'): then GearSwap puts on no TP gear, so you fight in whatever "
                                f"was on last (song gear). Fill it, or make it the same as the set next to it." if picked else
+                               f"{p} = {{}}: your file only picks it when GearInfo is loaded, and it isn't, so it never goes on now. Fill it "
+                               f"(or make it the same as the set next to it) before you load GearInfo." if unused else
                                f"{p} = {{}}: it adds nothing when it goes on (a placeholder)."),
                     'sets': [p]})
     dw_sets = [s['path'] for s in melee_sets if re.search(r'\bDW\b', s['path'])]
+    if dw_sets and no_gi:
+        # (#47: 'lua l gearinfo' commented out, DW = false: the DW sets are judged, but GearSwap never wears them)
+        out.append({'title': f"GearInfo isn't loaded: {len(dw_sets)} DW set(s) never go on",
+                    'detail': "Your file only uses its DW sets (and their MaxHaste / HighHaste groups) when the GearInfo addon says how much "
+                              "Dual Wield you need, but send_command('lua l gearinfo') is commented out, so DW stays false and GearSwap never "
+                              "wears them, even on /NIN. " + ("In Melee mode that's fine: it picks sets.engaged.Melee by sub job. " if mm else "")
+                              + "To use them, take the -- off that line (load GearInfo)" + (", or fight in Melee mode." if mm else "."),
+                    'sets': dw_sets, 'gearinfo': True})
     if dw_sets and sub and (sub or '').upper() not in DW_SUB:
         out.append({'title': f'{len(dw_sets)} dual wield set(s) not checked on /{sub.upper()}',
                     'detail': f"{job}/{sub.upper()} can't dual wield, so the DW sets and the off hand weren't judged, and weapon skills are "
                               f"judged with no off hand weapon. A melee Bard dual wields on /NIN: set {job}'s sub job to NIN in Settings.",
                     'sets': dw_sets})
+    return out
+
+
+_SET_ASSIGN = re.compile(r'^[ \t]*(sets\.[\w.\[\]\'" ]*?)\s*=(?!=)', re.M)
+_GEAR_FUNC = re.compile(r'^function\s+(?:init_gear_sets|get_sets)\s*\(', re.M)
+
+
+def twice_written(loaded):
+    """[(set, times)] for sets the file's gear function writes more than once: only the last one counts in game (Brooke's Bard wrote
+    sets.midcast.Etude six times; the last used Daurdabla)."""
+    code = _code(loaded)
+    counts = {}
+    for m in _GEAR_FUNC.finditer(code):               # (Mote: get_sets() only includes; the sets are in init_gear_sets())
+        end = re.search(r'^function\s', code[m.end():], re.M)
+        body = code[m.end():m.end() + end.start()] if end else code[m.end():]
+        for a in _SET_ASSIGN.finditer(body):
+            p = re.sub(r'\s+', '', a.group(1)).replace("'", '"')
+            counts[p] = counts.get(p, 0) + 1
+    return [(p, n) for p, n in counts.items() if n > 1]
+
+
+# the song set notes (job_sets.bard_notes) about the instrument: shown even when the set has no gear upgrade
+_SONG_NOTE = ('would make this song stronger or longer than', 'gives no extra song', 'no instrument named')
+
+
+def song_warnings(loaded, job, judged=()):
+    """A Bard file: what its song sets' notes say about the instrument (2026-11-28, #48: 'your Gjallarhorn would make this song stronger or
+    longer than Daurdabla' on Etude was worked out but dropped, as Etude had no gear upgrade), and sets written more than once.
+    The same shape as melee_warnings."""
+    if (job or '').upper() not in SONG_WEAPON_JOBS:
+        return []
+    out = []
+    twice = twice_written(loaded)
+    if twice:
+        out.append({'title': f'{len(twice)} set(s) are written more than once',
+                    'detail': 'Only the last one counts in game, so the others do nothing: '
+                              + ', '.join(f'{p} ({n} times)' for p, n in twice[:6]) + (' ...' if len(twice) > 6 else '')
+                              + '. Keep the one you want and delete the rest.', 'sets': [p for p, _n in twice]})
+    lines = [(j['set'], n) for j in judged or () for n in j.get('notes') or () if any(w in n for w in _SONG_NOTE)]
+    if lines:
+        sets = list(dict.fromkeys(p for p, _n in lines))
+        out.append({'title': f'{len(sets)} song set(s) could use another instrument',
+                    'detail': ' '.join(f'{p}: {n}.' for p, n in lines[:5]) + (' ...' if len(lines) > 5 else ''), 'sets': sets})
     return out
 
 
@@ -1369,7 +1494,7 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
                 held = tp_weapons(loaded, job, owned_ids, items)[0]
             except Exception:                     # (wsdist missing: the warnings don't need its weapon skill list)
                 held = []
-            entry['melee'] = melee_warnings(loaded, job, held, js)
+            entry['melee'] = melee_warnings(loaded, job, held, js) + song_warnings(loaded, job)
             for w in entry['melee']:
                 if w.get('picked'):
                     entry['problems'].append({'kind': 'broken', 'item': w['sets'][0], 'slot': '', 'sets': w['sets'], 'fix': None,
@@ -1404,6 +1529,9 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
                 progress('job sets: what each set is for')
             entry['upgrades'] += job_upgrades(loaded, job, js, bags, items, targets=tg, stats=job_stats, progress=progress, real=real)
             entry['job_judged'] = job_stats.get('judged', [])
+            if job in SONG_WEAPON_JOBS:
+                # (the song sets' instrument notes, also for a set with no gear upgrade: shown with the melee notes)
+                entry.setdefault('melee', []).extend(w for w in song_warnings(loaded, job, entry['job_judged']) if 'instrument' in w['title'])
             import job_sets
             entry['job_coverage'] = job_sets.coverage_text(job_sets.coverage(loaded, job), len(entry['job_judged']))
             if job == 'PUP':

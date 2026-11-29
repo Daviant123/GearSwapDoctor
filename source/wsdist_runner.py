@@ -659,6 +659,7 @@ def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', me
             except UnboundLocalError:                                  # (every slot has one choice: wsdist tests nothing, and trips over that)
                 best = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(first), buffs=stats, abilities=abilities)
             after = act.average_attack_round(best, enemy, 0, ws_tp, m)
+            best, after = _keep_tied(cp, act, job, sub, ml, stats, abilities, enemy, ws_tp, m, metric, start, best, after, req_p, req_m)
             dt_best = dt_of(best)
             if metric == 'dps' and info is not None:
                 info['time'] = (act.average_attack_round(player0, enemy, 0, ws_tp, 'Time to WS')[0],
@@ -669,6 +670,31 @@ def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', me
     if info is not None:
         info.update({'now': (pdt, mdt), 'best': dt_best, 'asked': req, 'kept': not req})
     return best.gearset, _tp_value(after, metric), _tp_value(now, metric)
+
+
+def _keep_tied(cp, act, job, sub, ml, stats, abilities, enemy, ws_tp, m, metric, start, best, after, req_p, req_m):
+    """A slot wsdist changed for nothing goes back to what the set had (2026-11-28: a delay-capped Bard TP set judged by time swapped
+    Sanctity Necklace for Quanpur Necklace, Magic Attack only - the neck was a tie, and an item that does nothing was shown as a change).
+    Each changed slot is put back in turn; it stays back when the set is no worse at what it's judged by and keeps the damage taken asked."""
+    higher = metric != 'time'
+    val = _tp_value(after, metric)
+    for slot in SLOT_MAP.values():
+        old, new = start.get(slot), best.gearset.get(slot)
+        if not old or not new or old.get('Name2') == new.get('Name2'):
+            continue
+        trial = dict(best.gearset)
+        trial[slot] = old
+        try:
+            p = cp.create_player(job.lower(), sub.lower(), ml, gearset=trial, buffs=stats, abilities=abilities)
+            out = act.average_attack_round(p, enemy, 0, ws_tp, m)
+        except Exception:                                  # (wsdist trips over one odd item: keep its pick)
+            continue
+        v = _tp_value(out, metric)
+        tol = 1e-6 * max(1.0, abs(val))
+        pdt, mdt = dt_of(p)
+        if (v >= val - tol if higher else v <= val + tol) and pdt <= req_p + 1e-9 and mdt <= req_m + 1e-9:
+            best, after, val = p, out, v
+    return best, after
 
 
 def tp_set_value(job, sub, current, ws_tp=1000, enemy_name='Apex Toad', metric='time', ml=20, info=None, buffs=None, ws_damage=None):
@@ -806,7 +832,7 @@ _TEXT_STATS = [
     (r'(?<!Ranged )(?<!Magic )\bAccuracy([+-]\d+)', 'Accuracy'), (r'(?<!Ranged )(?<!Magic )\bAttack([+-]\d+)', 'Attack'),
     (r'Ranged Accuracy([+-]\d+)', 'Ranged Accuracy'), (r'Ranged Attack([+-]\d+)', 'Ranged Attack'),
     (r'Magic Accuracy([+-]\d+)', 'Magic Accuracy'), (r'"Magic Atk\. Bonus"([+-]\d+)', 'Magic Attack'), (r'Magic Damage([+-]\d+)', 'Magic Damage'),
-    (r'"Store TP"([+-]\d+)', 'Store TP'), (r'"TP Bonus"([+-]\d+)', 'TP Bonus'), (r'"Double Attack"([+-]\d+)', 'DA'),
+    (r'"Store TP"([+-]\d+)', 'Store TP'), (r'"TP Bonus"([+-]\d+)', 'TP Bonus'), (r'(?<!")\bTP Bonus ?([+-]\d+)', 'TP Bonus'),(r'"Double Attack"([+-]\d+)', 'DA'),
     (r'"Triple Attack"([+-]\d+)', 'TA'), (r'"?Quad(?:ruple|\.)? ?(?:Attack|Atk\.)"? ?([+-]\d+)', 'QA'),(r'"Dual Wield"([+-]\d+)', 'Dual Wield'), (r'"Subtle Blow"([+-]\d+)', 'Subtle Blow'),
     (r'Critical hit rate ?([+-]\d+)', 'Crit Rate'), (r'Critical hit damage ?([+-]\d+)', 'Crit Damage'),
     (r'Weapon skill damage ?([+-]\d+)', 'Weapon Skill Damage'), (r'Haste([+-]\d+)', 'Gear Haste'), (r'"Regain"([+-]\d+)', 'Regain'),
@@ -922,6 +948,42 @@ def game_armor(name):
     return e
 
 
+def game_shield(name):
+    """A wsdist entry for a shield wsdist doesn't list (Genbu's Shield: Evasion+10, Physical damage taken -10 %), from the game's own data
+    (a sub-slot item with a shield size; a grip has none)."""
+    rec = _game_items().get((name or '').lower())
+    if not rec:
+        return None
+    en, f, text = rec
+    if f.get('damage') or f.get('skill') or f.get('slots') != 2 or not f.get('shield_size'):
+        return None
+    e = {'Name': en, 'Name2': en, 'Type': 'Shield', 'Skill Type': 'Shield', 'Jobs': [j for i, j in enumerate(JOB_BITS) if f.get('jobs', 0) & (1 << (i + 1))],
+         'GSD from game data': True}
+    for k, v in text_stats(text).items():
+        e[k] = e.get(k, 0) + v
+    return e
+
+
+# jobs whose sets' own armour / shields wsdist doesn't list are read from the game's data (2026-11-28, a melee Bard: Bard's Charm with only
+# 'Path: A', plain Chirich Ring, Kentarch Belt, Genbu's Shield were counted as empty slots and locked). Other jobs: as before.
+SET_GAME_DATA_JOBS = ('BRD',)
+
+
+def set_entries(name, items, index, job=None):
+    """entries_for for an item a set names: for SET_GAME_DATA_JOBS also armour without augments and shields from the game's data."""
+    out = entries_for(name, items, index)
+    if out or (job or '').upper() not in SET_GAME_DATA_JOBS:
+        return out
+    key = (name or '').lower()
+    if key not in _SET_GAME:                   # (its own cache: index is shared with the other jobs' files)
+        e = game_armor(name) or game_shield(name)
+        _SET_GAME[key] = [e] if e else None
+    return _SET_GAME[key]
+
+
+_SET_GAME = {}
+
+
 _TPB = None
 
 
@@ -1005,7 +1067,7 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
         slot = SLOT_MAP.get(gs)
         if not slot or g['name'].lower() in ('empty', 'none', ''):
             continue
-        ents = entries_for(g['name'], items, index)
+        ents = set_entries(g['name'], items, index, job)
         if ents:
             current[slot] = pick_variant(ents, g.get('augments') or _bag_augs(g['name'], items))
             if slot in ('main', 'sub') and not _can_use(job, current[slot]):
@@ -1025,7 +1087,7 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
                     and (not only or pick_variant(ents)['Name'] in only):
                 current['main'] = pick_variant(ents, main.get('augments') or _bag_augs(main['name'], items))
                 subg = wg.get('sub')
-                se = subg and entries_for(subg['name'], items, index)
+                se = subg and set_entries(subg['name'], items, index, job)
                 if se and not _can_use(job, pick_variant(se)):
                     notes.append(f"{subg['name']} (sub): {job} can't use it, so it's left out")
                     se = None

@@ -1135,6 +1135,34 @@ SONG_FOCI = ('Songs: buff', 'Songs: enfeeble', 'Songs: Horde Lullaby', 'Songs: d
 NEEDS_INSTRUMENT = (('honor march', 'Marsyas'), ('honormarch', 'Marsyas'), ('aria', 'Loughnashade'))     # (songs only that instrument can sing)
 
 
+def needed_instrument(path):
+    """The only instrument that can sing the song a set's path names (Honor March: Marsyas, Aria of Passion: Loughnashade), or None."""
+    for seg in re.split(r'''[.\[\]"']+''', path or ''):
+        s = re.sub(r'[\s_]', '', seg.lower())
+        for w, inst in NEEDS_INSTRUMENT:
+            if s.startswith(w.replace(' ', '')):
+                return inst
+    return None
+
+
+def fix_instrument(path, cur, cands, counts, items, data):
+    """A Bard set for a song only one instrument sings (Honor March: Marsyas): the set's own instrument can't sing it, so it is judged with
+    that instrument (his copy) or with none. Returns the note to show, or None. Changes cur in place (read only: build() never changes range)."""
+    need = needed_instrument(path)
+    rng = cur.get('range')
+    if not need or not rng or rng['name'] == need:
+        return None
+    mine = [c for c in cands or () if c['name'] == need and healing.fits(c, 'range')]
+    if not mine and (not counts or need in counts):
+        mine = list(healing.set_to_gear({'range': {'name': need}}, items, data, cands=cands, keep_range=True, newest=True).values())
+    if mine:
+        cur['range'] = mine[0]
+        return (f"{rng['name']} can't sing this song: only {need} can, so the set is judged with your {need} "
+                f"(put range=\"{need}\" in the set, or let your file equip it when the song is sung)")
+    del cur['range']
+    return f"{rng['name']} can't sing this song: only {need} can, and you don't have one, so the set is judged with no instrument"
+
+
 def _instruments(cands):
     """His instruments (a harp or a horn in the range slot), one per name and augments."""
     seen, out = set(), []
@@ -1161,7 +1189,9 @@ def bard_notes(path, set_gear, cur, focus, ctx, cands, data):
                    "60 s shorter without Carnwenhan's +50 %")
     m, s_ = cur.get('main'), cur.get('sub')
     staff = (m and m.get('two_handed')) or (s_ and not s_.get('shield') and s_.get('skill') == 0)
-    if staff:
+    low_p = (path or '').lower()
+    dummy = focus == 'Songs: dummy' or 'songplaceholder' in low_p or 'dummy' in low_p      # (a dummy wants a short song: losing Carnwenhan is the point)
+    if staff and not dummy:
         out.append(f"{(m or s_)['name']} (a staff / grip) takes Carnwenhan out of your hand: its +50 % song duration is lost while it is held, "
                    "and every weapon change costs TP")
     if any(k in ('range', 'ranged') and str(g['name']).lower() == 'empty' for k, g in keys.items()):
@@ -1207,7 +1237,7 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
     if focus.startswith('Ranged shots') or focus == 'Steps':                      # (how often it hits the picked monster: real.py)
         import real
         kind = 'ranged' if focus.startswith('Ranged') else 'melee'
-        cur0 = healing.set_to_gear(set_gear, items, data)
+        cur0 = healing.set_to_gear(set_gear, items, data, keep_range=(kind == 'ranged'))     # (a shooting set's own gun counts)
         weapons = [(s, cur0[s]['name']) for s in real.WEAPON_SLOTS if cur0.get(s)]
         if kind == 'ranged' and not cur0.get('range'):         # (his shooting sets don't name the gun: his best one stands in)
             guns = [c for c in cands if healing.fits(c, 'range') and c.get('skill') in (25, 26)]
@@ -1234,6 +1264,9 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
         cur = {s: c for s, c in cur.items() if c['name'] not in away}
         notes.append(f"not in your inventory or wardrobes, so GearSwap can't wear it: {', '.join(away)}")
     if brd:
+        n_inst = fix_instrument(path, cur, cands, counts, items, data)
+        if n_inst:
+            notes.append(n_inst)
         notes += bard_notes(path, set_gear, cur, focus, ctx, cands, data)
     hk = FOCUS[focus].get('healing')
     import gs_create

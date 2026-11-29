@@ -184,6 +184,36 @@ def job_of(filename):
     return None
 
 
+_EQ = r'''player\s*\.\s*equipment\s*(?:\.\s*[A-Za-z_]\w*|\[\s*["'][A-Za-z_]\w*["']\s*\])'''
+_EQ_TEST = re.compile(_EQ + r'''\s*[=~]=\s*(["'])([^"'\n]+)\1|(["'])([^"'\n]+)\3\s*[=~]=\s*''' + _EQ)
+
+
+def equipment_tests(loaded):
+    """The item names the file compares the worn gear with (player.equipment.neck == "Moonbow Whistle"): [(name, line)]."""
+    try:
+        src = open(loaded.path, encoding='utf-8', errors='replace').read()
+    except (OSError, TypeError, AttributeError):
+        return []
+    out = []
+    for m in _EQ_TEST.finditer(src):
+        if src.rfind('--', src.rfind('\n', 0, m.start()) + 1, m.start()) >= 0:      # (a commented-out line)
+            continue
+        out.append((m.group(2) or m.group(4), src.count('\n', 0, m.start()) + 1))
+    return out
+
+
+def closest_name(items, name):
+    """The real name for a misspelled one. A short name whose +1 exists ("Mnbw. Whistle", with "Mnbw. Whistle +1" = Moonbow Whistle +1)
+    is that item without the +1 (Moonbow Whistle); otherwise the closest name."""
+    for plus in (' +1', ' +2', ' +3'):
+        for it in items.find(name + plus):
+            base = it['enl'][:-len(plus)] if it['enl'].lower().endswith(plus) else None
+            for b in items.find(base) if base else []:
+                return b['en']
+    close = items.close(name)
+    return close[0] if close else None
+
+
 def check(loaded, items, bags, job=None):
     """Problems in one loaded file: [{kind, item, slot, sets: [paths], detail, fix}] - one entry per item and problem."""
     from gs_loader import SLOTS
@@ -219,9 +249,8 @@ def check(loaded, items, bags, job=None):
             slot = SLOTS.get(key.lower(), key.lower())
             found = items.find(name)
             if not found:
-                close = items.close(name)
-                add('unknown', name, slot, s['path'], "isn't an item" + (f" - did you mean {close[0]}?" if close else ''),
-                    fix=close[0] if close else None)
+                close = closest_name(items, name)
+                add('unknown', name, slot, s['path'], "isn't an item" + (f" - did you mean {close}?" if close else ''), fix=close)
                 continue
             bits = SLOT_BITS.get(slot, [])
             if bits and not any(it['slots'] & (1 << b) for it in found for b in bits):
@@ -237,6 +266,14 @@ def check(loaded, items, bags, job=None):
                 elif not (locs & EQUIP_BAGS):
                     add('stored', name, slot, s['path'], 'is in ' + ', '.join(sorted(locs)) +
                         " - GearSwap can only equip from the inventory or a Mog Wardrobe")
+    # the file's own gear tests (if player.equipment.neck == "Mnbw. Whistle" then ...): the game reports the item's real name, so a
+    # misspelled one never matches and that rule never runs (Brooke's BRD Lullaby timer, 2026-11-28)
+    for name, line in equipment_tests(loaded):
+        if name.lower() in SKIP_NAMES or items.find(name):
+            continue
+        close = closest_name(items, name)
+        add('unknown', name, '', f'a gear test in the file (line {line})',
+            "isn't an item, so the file's test for it never matches" + (f" - did you mean {close}?" if close else ''), fix=close)
     order = {'broken': 0, 'unknown': 1, 'slot': 2, 'job': 3, 'missing': 4, 'stored': 5}   # ('setname' / 'ammo': doctor.py adds them)
     return sorted(problems.values(), key=lambda p: (order[p['kind']], p['item'].lower()))
 
