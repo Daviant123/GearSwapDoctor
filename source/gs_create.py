@@ -56,7 +56,10 @@ WS = {
     'SMN': ['Garland of Bliss', 'Shattersoul', 'Retribution', 'Gate of Tartarus'],
     'SAM': ['Tachi: Fudo', 'Tachi: Mumei', 'Tachi: Shoha', 'Tachi: Kaiten', 'Tachi: Jinpu', 'Tachi: Koki', 'Tachi: Rana', 'Namas Arrow', 'Impulse Drive'],
     'NIN': ['Blade: Shun', 'Blade: Ten', 'Blade: Metsu', 'Zesho Meppo', 'Blade: Ku', 'Blade: Hi', 'Blade: Kamu', 'Savage Blade', 'Blade: Chi', 'Blade: Teki', 'Blade: To', 'Blade: Ei', 'Aeolian Edge', 'Evisceration', 'Asuran Fists'],
-    'DRG': ['Diarmuid', 'Stardiver', "Camlann's Torment", 'Drakesbane', 'Impulse Drive', 'Geirskogul', 'Savage Blade'],
+    # (every polearm weapon skill wsdist knows, the main picks first - his report 2026-11-29: "i cant see all the ws for polearm";
+    # Leg Sweep, Vorpal Thrust and Skewer aren't in wsdist, so they can't be judged)
+    'DRG': ['Diarmuid', 'Stardiver', "Camlann's Torment", 'Drakesbane', 'Impulse Drive', 'Geirskogul', 'Sonic Thrust', 'Wheeling Thrust',
+            'Penta Thrust', 'Raiden Thrust', 'Thunder Thrust', 'Double Thrust', 'Savage Blade'],
     'BLU': ['Expiacion', 'Chant du Cygne', 'Requiescat', 'Imperator', 'Savage Blade', 'Sanguine Blade', 'Red Lotus Blade'],
     'COR': ['Terminus', 'Last Stand', 'Hot Shot', 'Leaden Salute', 'Wildfire', 'Savage Blade', 'Evisceration', 'Aeolian Edge'],
     'PUP': ['Stringing Pummel', 'Maru Kala', 'Victory Smite', 'Shijin Spiral', 'Howling Fist', 'Dragon Blow', 'Asuran Fists'],

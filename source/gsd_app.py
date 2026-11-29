@@ -64,7 +64,7 @@ import updater  # noqa: E402
 import app_update  # noqa: E402
 import wsdist_runner as W  # noqa: E402
 
-VERSION = '2.46.1'
+VERSION = '2.46.2'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
