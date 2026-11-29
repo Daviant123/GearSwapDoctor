@@ -68,7 +68,7 @@ import wsdist_runner as W  # noqa: E402
 MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in game). It resists status effects - petrify, terror, '
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500}
-VERSION = '2.48.0'
+VERSION = '2.49.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -4127,9 +4127,13 @@ class App(tk.Tk):
         self.cr_sub.bind('<<ComboboxSelected>>', lambda e: self.cr_load())
         ttk.Label(top, text='Kind of file').pack(side='left')
         self.cr_style = SearchCombo(top, values=['Standalone', 'Mote'], state='readonly', width=11)
-        self.cr_style.set('Standalone')
+        self.cr_style.set('Mote')            # (his request 2026-11-29: a complete Mote file for every job, by default)
         self.cr_style.pack(side='left', padx=(4, 4))
-        ToolTip(self.cr_style, "Standalone: all the rules are in the file, nothing else needed; F9 fight mode, F10 idle mode.\nMote: uses Mote-Include, which comes with GearSwap and is what most shared files build on; its usual keys and modes.")
+        self.cr_style.bind('<<ComboboxSelected>>', lambda e: self._cr_fill_sets() if getattr(self, 'cr_weapon_rows', None) is not None else None, add='+')
+        ToolTip(self.cr_style, "Mote (the full file): uses Mote-Include, which comes with GearSwap - every mode and key Mote has, the job's own rules "
+                               "(songs, rolls, steps, pets, arts, runes...), a set for every ability your gear boosts, Doom, Treasure Hunter, "
+                               "dual wield by haste, obi, magic burst. The keys are listed at the top of the file.\n"
+                               "Standalone: a short file with all its rules inside, nothing else needed; F9 fight mode, F10 idle mode.")
         ttk.Button(top, text='Jobs without a file', command=self.cr_missing).pack(side='left', padx=12)
         self.cr_note = ttk.Label(top, text='', foreground='#b36b00', wraplength=620, justify='left')
         self.cr_note.pack(side='left', padx=6)
@@ -4260,7 +4264,7 @@ class App(tk.Tk):
     def _cr_fill_sets(self):
         job, sub = self.cr_job.get(), self.cr_sub.get()
         ticked = [r['entry'] for r in self.cr_weapon_rows.values() if r['on']]
-        recs = gs_create.plan(job, sub, ticked or [], W)
+        recs = gs_create.plan(job, sub, ticked or [], W, style=self.cr_style.get())
         t = self.cr_sets
         t.delete(*t.get_children())
         self.cr_recs = {}

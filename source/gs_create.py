@@ -300,8 +300,9 @@ def ability_sets(cands, data, names, items=None, job=None):
     return out
 
 
-def plan(job, sub, weapons, W, ws_list=None):
-    """The sets to make: [{'path', 'title', 'how', 'group', ...}], in the order they're built."""
+def plan(job, sub, weapons, W, ws_list=None, style=None):
+    """The sets to make: [{'path', 'title', 'how', 'group', ...}], in the order they're built. style 'Mote': also every set the complete
+    Mote file names (gs_mote.catalogue: buffs, abilities, Doom, Treasure Hunter, dual wield tiers ...), each made from his gear."""
     sub = sub or ''
     recs = []
     melee = job not in MAGES or (job == 'BRD' and any(e.get('Name') in BRD_MELEE for e in weapons))   # (a Bard with Naegling... ticked fights)
@@ -338,6 +339,27 @@ def plan(job, sub, weapons, W, ws_list=None):
         add(path='sets.midcast.RA', title='Shooting', how='points', kind='rangedtp', group='Abilities', on=True)
     if job == 'BST':
         add(path='sets.midcast.Pet.Ready', title='Ready moves', how='points', kind='ready', group='Pet', on=True)
+    if style == 'Mote':
+        import gs_mote
+        have = {r['path'] for r in recs}
+        for p, what in gs_mote.catalogue(job, sub):
+            if p not in have:
+                grp = 'Abilities' if '.JA[' in p else 'Complete file: buffs, special, modes'
+                # (each made by the builder that judges that kind of set: idle / defense by idle.py, fighting and weapon skills by wsdist,
+                # the rest - abilities, buffs, songs, Doom, Treasure Hunter ... - by job_sets from the set's name)
+                if p.startswith(('sets.idle', 'sets.defense')):
+                    how = 'idle'
+                elif p.startswith('sets.engaged'):
+                    how = 'tp_dt' if p.endswith(('.Tank', '.PDT')) else 'tp'
+                    if not weapons:
+                        continue
+                elif p == 'sets.precast.WS.Acc':
+                    how = 'ws'
+                    if not weapons:
+                        continue
+                else:
+                    how = 'job'
+                add(path=p, title=what or "used by the file's rules", how=how, ws=None, group=grp, on=True)
     if job == 'PUP':
         for p, t in (('sets.engaged.Pet', 'You and the automaton'), ('sets.idle.Pet', 'Automaton waiting'), ('sets.idle.Pet.Engaged', 'Automaton fighting'), ('sets.idle.Pet.Engaged.Tank', 'Automaton tanking'),
                      ('sets.idle.Pet.Engaged.Nuke', 'Automaton casting'), ('sets.midcast.Pet.PetWSGear', 'Automaton weapon skills')):
@@ -495,6 +517,18 @@ def build_one(rec, ctx):
         spell = healing.spell_for_set(kind, rec['path'], job, sub)
         best, val, _ = healing.build(kind, cands, wield, base, job, sub, spell=spell, keep_weapons=fixed, counts=counts)
         return _names({s: c for s, c in best.items() if s not in ('main', 'sub') or not fixed}), f"{healing.KINDS[kind]['title']}: {healing.fmt_value(kind, val)}"
+    if how == 'job':
+        # (a set the complete Mote file names: job_sets judges it by its name - an ability, a buff, Doom, Treasure Hunter ...; empty when
+        # none of his gear does anything for it, and then the file doesn't write it: Mote uses the set above it)
+        import job_sets
+        try:
+            r = job_sets.judge(rec['path'], {}, job, sub, cands, counts, items, data, build=True, keep=keep_weapons)
+        except Exception as e:
+            return {}, f'not made: {e}'
+        best = {s: c for s, c in (r.get('best') or {}).items() if s not in ('main', 'sub') or not keep_weapons}
+        if not best:
+            return {}, 'none of your gear does anything for it'
+        return _names(best), job_sets.words(r['n_best'], r['focus'])
     if how == 'pup':
         r = pup.judge(rec['path'], {}, job, sub, cands, counts, items, data)
         return _names(r['best']), pup.words(r['n_best'], r['focus'])
@@ -872,9 +906,12 @@ def render(name, job, style, built, weapons, version, date, sub=None):
             pr = pld.priority_for({s: (v if isinstance(v, dict) else {'name': v}) for s, v in g.items()})
             if pr:
                 prios[p] = pr
-    body = '\n'.join(must + weapon_lines(weapons) + set_lines(built, prios=prios))
     if style == 'Mote':
-        return MOTE.format(head=head, sets=body).replace('\r\n', '\n')
+        import gs_mote
+        built = {p: g for p, g in built.items() if g}           # (a set none of his gear fills isn't written: Mote uses the one above it)
+        body = '\n'.join(must + weapon_lines(weapons) + set_lines(built, prios=prios))
+        return gs_mote.render(head, job, sub, body)
+    body = '\n'.join(must + weapon_lines(weapons) + set_lines(built, prios=prios))
     return STANDALONE.format(head=head, sets=body).replace('\r\n', '\n')
 
 
