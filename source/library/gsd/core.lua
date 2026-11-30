@@ -1,0 +1,239 @@
+-- GSD-Include core: modes, state, the spell kinds sets are named by, and start-up.
+
+------------------------------------------------------------------------------------------------ modes
+-- A mode: a list of values (or on / off). state.OffenseMode.value, :cycle(), :cycleback(), :set(v), :reset(), :toggle(), :options(...).
+local Mode = {}
+Mode.__index = Mode
+
+function gsd.mode(values, description)
+    local m = setmetatable({description = description or '', boolean = false}, Mode)
+    if type(values) == 'boolean' then
+        m.boolean, m.value, m.default = true, values, values
+    else
+        m.list = {}
+        for _, v in ipairs(values or {}) do m.list[#m.list + 1] = v end
+        if #m.list == 0 then m.list[1] = 'Normal' end
+        m.index = 1
+        m.value = m.list[1]
+        m.default = m.list[1]
+    end
+    m.current = m.value
+    return m
+end
+
+function Mode:_set_index(i)
+    self.index = i
+    self.value = self.list[i]
+    self.current = self.value
+end
+function Mode:options(...)
+    local l = {...}
+    if #l == 0 then return end
+    self.list, self.boolean = l, false
+    self:_set_index(1)
+    self.default = l[1]
+end
+function Mode:cycle()
+    if self.boolean then return self:toggle() end
+    self:_set_index(self.index % #self.list + 1)
+    return self.value
+end
+function Mode:cycleback()
+    if self.boolean then return self:toggle() end
+    self:_set_index((self.index - 2) % #self.list + 1)
+    return self.value
+end
+function Mode:toggle()
+    if not self.boolean then return self:cycle() end
+    self.value = not self.value
+    self.current = self.value
+    return self.value
+end
+function Mode:set(v)
+    if self.boolean then
+        if v == 'on' or v == 'true' or v == true then self.value = true
+        elseif v == 'off' or v == 'false' or v == false then self.value = false end
+        self.current = self.value
+        return self.value
+    end
+    for i, x in ipairs(self.list) do
+        if tostring(x):lower() == tostring(v):lower() then self:_set_index(i) return self.value end
+    end
+    return nil                                     -- (not one of its values: unchanged)
+end
+function Mode:reset()
+    if self.boolean then self.value = self.default self.current = self.value return end
+    self:_set_index(1)
+end
+function Mode:contains(v)
+    if self.boolean then return false end
+    for _, x in ipairs(self.list) do if x == v then return true end end
+    return false
+end
+function Mode:text()
+    if self.boolean then return self.value and 'on' or 'off' end
+    return tostring(self.value)
+end
+
+------------------------------------------------------------------------------------------------ helpers
+-- call the job's or the player's hook if it exists (a hook that errors is reported once a minute, never stops the swap)
+local warned = {}
+function gsd.call(f, ...)
+    if type(f) ~= 'function' then return nil end
+    local ok, a, b = pcall(f, ...)
+    if not ok then
+        local now = os.clock()
+        if not warned[a] or now - warned[a] > 60 then
+            warned[a] = now
+            add_to_chat(167, 'GSD: a rule failed: ' .. tostring(a))
+        end
+        return nil
+    end
+    return a, b
+end
+
+function gsd.say(msg) add_to_chat(122, 'GSD: ' .. msg) end
+
+-- buffs by name, any case (GearSwap's buffactive takes either; this works whatever the version)
+function gsd.buff(name)
+    if not buffactive then return false end
+    return buffactive[name] or buffactive[name:lower()] or false
+end
+
+------------------------------------------------------------------------------------------------ spell kinds
+-- What a spell is called for set names, after its own name: Cure IV -> 'Cure', Curaga II -> 'Curaga', Utsusemi: Ni -> 'Utsusemi'.
+local SONGS = {'Minuet', 'Minne', 'March', 'Madrigal', 'Prelude', 'Mambo', 'Mazurka', 'Etude', 'Ballad', 'Paeon', 'Carol', 'Lullaby',
+               'Threnody', 'Elegy', 'Requiem', 'Finale', 'Nocturne', 'Hymnus', 'Scherzo', 'Virelai', 'Dirge', 'Sirvente', 'Aria', 'Fantasia',
+               'Operetta', 'Capriccio', 'Round', 'Gavotte', 'Pastoral', 'Bolero'}
+local NIN_NUKES = {Katon = true, Suiton = true, Raiton = true, Doton = true, Huton = true, Hyoton = true}
+local NIN_ENF = {Kurayami = true, Hojo = true, Jubaku = true, Aisha = true, Yurin = true, Dokumori = true}
+local ELEM_ENF = {Burn = true, Frost = true, Choke = true, Rasp = true, Shock = true, Drown = true}
+local MND_ENF = {Paralyze = true, Slow = true, Addle = true, Silence = true, Distract = true, Frazzle = true}
+local INT_ENF = {Blind = true, Gravity = true, Sleep = true, Sleepga = true, Bind = true, Break = true, Breakga = true, Dispel = true,
+                 Dispelga = true, Poison = true, Poisonga = true}
+local REMOVAL = {Poisona = true, Paralyna = true, Silena = true, Blindna = true, Cursna = true, Stona = true, Viruna = true, Erase = true}
+local BAR_ELEM = {fire = true, blizzard = true, aero = true, stone = true, thunder = true, water = true,
+                  fira = true, blizzara = true, aera = true, stonra = true, thundra = true, watera = true}
+
+local function family(name)
+    return (name:gsub(' [IVX]+$', ''))             -- Cure IV -> Cure, Regen V -> Regen
+end
+
+function gsd.default_map(spell)
+    local n = spell.english or spell.name or ''
+    local fam = family(n)
+    if fam == 'Cure' or fam == 'Full Cure' then return 'Cure' end
+    if fam == 'Curaga' or fam == 'Cura' then return 'Curaga' end
+    if REMOVAL[fam] then return 'StatusRemoval' end
+    if fam:find('^Bar') then
+        local rest = fam:sub(4):lower()
+        return BAR_ELEM[rest] and 'BarElement' or 'BarStatus'
+    end
+    if fam:find('^Absorb%-') then return 'Absorb' end
+    if fam:find('helix$') then return 'Helix' end
+    if fam:find('storm$') and spell.skill == 'Enhancing Magic' then return 'Storm' end
+    if ELEM_ENF[fam] then return 'ElementalEnfeeble' end
+    if fam:find(' Maneuver$') then return 'Maneuver' end
+    local nin = n:match('^(%a+):')
+    if nin == 'Utsusemi' then return 'Utsusemi' end
+    if nin and NIN_NUKES[nin] then return 'ElementalNinjutsu' end
+    if nin and NIN_ENF[nin] then return 'EnfeeblingNinjutsu' end
+    if spell.type == 'BardSong' then
+        for _, s in ipairs(SONGS) do if n:find(s) then return s end end
+    end
+    if spell.skill == 'Enfeebling Magic' then          -- (what the spell's potency / accuracy rises with: MND or INT; BG Wiki)
+        if MND_ENF[fam] then return 'MndEnfeebles' end
+        if INT_ENF[fam] then return 'IntEnfeebles' end
+    end
+    if fam:find('^Raise') or fam == 'Arise' then return 'Raise' end
+    if fam:find('^Reraise') then return 'Reraise' end
+    if fam:find('^Teleport') or fam:find('^Recall') then return 'Teleport' end
+    if fam ~= n then return fam end                -- Protect III -> Protect, Regen IV -> Regen, Drain II -> Drain ...
+    return nil
+end
+
+function gsd.spell_map(spell)
+    local m = gsd.default_map(spell)
+    local j = gsd.job and gsd.job.spell_map and gsd.call(gsd.job.spell_map, spell, m)
+    local u = type(user_spell_map) == 'function' and gsd.call(user_spell_map, spell, j or m)
+    return u or j or m
+end
+
+------------------------------------------------------------------------------------------------ places
+-- towns: sets.idle.Town (when you have one) goes on here
+gsd.towns = {}
+for _, z in ipairs({'Bastok Markets', 'Bastok Mines', 'Port Bastok', 'Metalworks', "Southern San d'Oria", "Northern San d'Oria",
+    "Port San d'Oria", "Chateau d'Oraguille", 'Windurst Woods', 'Windurst Waters', 'Windurst Walls', 'Port Windurst', 'Heavens Tower',
+    "Ru'Lude Gardens", 'Upper Jeuno', 'Lower Jeuno', 'Port Jeuno', 'Selbina', 'Mhaura', 'Kazham', 'Norg', 'Rabao', 'Tavnazian Safehold',
+    'Aht Urhgan Whitegate', 'Al Zahbi', 'Nashmau', 'Western Adoulin', 'Eastern Adoulin', 'Celennia Memorial Library', 'Mog Garden',
+    'Bastok Markets [S]', 'Windurst Waters [S]', "Southern San d'Oria [S]", 'Leafallia', 'Chocobo Circuit'}) do
+    gsd.towns[z] = true
+end
+function gsd.in_town() return world and gsd.towns[world.area or ''] or false end
+
+------------------------------------------------------------------------------------------------ start-up
+local DEFAULT_MODES = {
+    OffenseMode = {'Normal', 'Acc'}, HybridMode = {'Normal', 'DT'}, WeaponskillMode = {'Normal', 'Acc'},
+    CastingMode = {'Normal', 'Resistant'}, IdleMode = {'Normal', 'DT', 'Refresh'}, RangedMode = {'Normal', 'Acc'},
+    RestingMode = {'Normal'}, DefenseMode = {'None', 'Physical', 'Magical'}, PhysicalDefenseMode = {'PDT'},
+    MagicalDefenseMode = {'MDT', 'MEVA'},
+}
+local DESCRIPTIONS = {OffenseMode = 'Fight', HybridMode = 'Damage taken', WeaponskillMode = 'Weapon skill', CastingMode = 'Casting',
+    IdleMode = 'Idle', RangedMode = 'Ranged', RestingMode = 'Resting', DefenseMode = 'Defense', PhysicalDefenseMode = 'Physical defense',
+    MagicalDefenseMode = 'Magic defense', Weapons = 'Weapons', Kiting = 'Kiting', MagicBurst = 'Magic burst', TH = 'Treasure Hunter'}
+
+function gsd.start()
+    state = state or {}
+    sets = sets or {}
+    for _, k in ipairs({'precast', 'midcast', 'idle', 'resting', 'engaged', 'defense', 'buff', 'weapons'}) do sets[k] = sets[k] or {} end
+    for _, k in ipairs({'FC', 'JA', 'WS', 'RA'}) do sets.precast[k] = sets.precast[k] or {} end
+    for _, k in ipairs({'RA', 'Pet'}) do sets.midcast[k] = sets.midcast[k] or {} end
+    gsd.settings = type(gsd_settings) == 'table' and gsd_settings or {}
+
+    -- the job's own rules
+    gsd.job = {}
+    local job = player and player.main_job and player.main_job:lower() or ''
+    if job ~= '' then
+        local ok = pcall(include, 'gsd/jobs/' .. job .. '.lua')
+        if not ok then gsd.job = {} end
+    end
+    local jm = gsd.job.modes or {}
+
+    -- modes: the defaults, the job's, then the file's own (gsd_settings.modes)
+    for name, values in pairs(DEFAULT_MODES) do
+        local v = (gsd.settings.modes or {})[name] or jm[name] or values
+        state[name] = gsd.mode(v, DESCRIPTIONS[name] or name)
+    end
+    for name, values in pairs(gsd.settings.modes or {}) do
+        if not state[name] then state[name] = gsd.mode(values, DESCRIPTIONS[name] or name) end
+    end
+    state.Kiting = gsd.mode(false, 'Kiting')
+    state.MagicBurst = gsd.mode(false, 'Magic burst')
+    state.TH = gsd.mode(gsd.job.th == true, 'Treasure Hunter')
+    state.Buff = {}
+    for _, b in ipairs(gsd.job.buffs or {}) do state.Buff[b] = gsd.buff(b) and true or false end
+    gsd.call(gsd.job.setup)                         -- (the job's own modes: state.SongMode ...)
+    gsd.call(user_setup)
+
+    -- your sets for every job first (<Name>-Globals.lua, <Name>-Items.lua: as Mote and Selindrile load them), then this job's
+    if player and player.name then
+        pcall(include, player.name .. '-Globals.lua')
+        pcall(include, player.name .. '-Items.lua')
+    end
+    if type(init_gear_sets) == 'function' then
+        local ok, err = pcall(init_gear_sets)
+        if not ok then add_to_chat(167, 'GSD: your sets have an error: ' .. tostring(err)) end
+    end
+    gsd.after_sets()                                -- (weapons list from sets.weapons: rules.lua)
+
+    -- your own extra rules
+    if player and player.name and player.main_job then
+        pcall(include, player.name .. '_' .. player.main_job .. '_rules.lua')
+    end
+
+    gsd.bind_keys()
+    local mb = gsd.settings.macro
+    if type(mb) == 'table' and mb.book then pcall(set_macro_page, mb.page or 1, mb.book) end
+    if type(gsd_features) == 'table' then pcall(include, 'gsd-features.lua') end    -- (GearSwap Doctor's features, on top)
+    gsd.update_haste()
+end

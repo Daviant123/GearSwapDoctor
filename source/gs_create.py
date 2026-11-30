@@ -5,6 +5,7 @@ Set names are the common ones (his 64 files that loaded, and Mote's): sets.preca
 so every other tab of the Doctor can work on the result. Two ways to run them:
   Standalone  all the rules are in the file itself: nothing else needed
   Mote        uses Mote-Include, which comes with GearSwap: what most shared files build on
+  GSD library uses GSD-Include, GearSwap Doctor's own library (gsd_library installs it next to the file)
 Recommended weapon skills are BG Wiki's All Jobs Gear Sets pages. Who judges a set: wsdist (weapon skills, TP), healing.py, idle.py, pup.py, and points here for what none of them cover
 (points are my judgement; caps are the game's). It never overwrites a file.
 """
@@ -339,7 +340,7 @@ def plan(job, sub, weapons, W, ws_list=None, style=None):
         add(path='sets.midcast.RA', title='Shooting', how='points', kind='rangedtp', group='Abilities', on=True)
     if job == 'BST':
         add(path='sets.midcast.Pet.Ready', title='Ready moves', how='points', kind='ready', group='Pet', on=True)
-    if style == 'Mote':
+    if style in ('Mote', 'GSD library'):          # (the library names its sets as Mote does: the same complete list)
         import gs_mote
         have = {r['path'] for r in recs}
         for p, what in gs_mote.catalogue(job, sub):
@@ -725,6 +726,22 @@ function job_post_midcast(spell, action, spellMap, eventArgs)
 end
 '''
 
+GSD = r'''{head}-- Runs on GSD-Include (GearSwap Doctor's own library, put in GearSwap's data folder by the Doctor): every mode, key and job rule
+-- is there, and the same set names as Mote. Keys and commands: //gs c help. Your own extra rules can go in {name}_{job}_rules.lua.
+
+function get_sets()
+    include('GSD-Include.lua')
+end
+
+gsd_settings = {{
+    macro = {{book = 1, page = 1}},
+}}
+
+function init_gear_sets()
+{sets}
+end
+'''
+
 STANDALONE = r'''{head}
 -- All the rules are below your sets; nothing else is needed. Same set names as most shared files.
 local modes = {{ fight = {{ 'Normal', 'Acc', 'PDT' }}, idle = {{ 'Normal', 'PDT', 'MDT' }} }}
@@ -887,7 +904,8 @@ def weapon_lines(weapons, indent='    '):
 
 def render(name, job, style, built, weapons, version, date, sub=None):
     """The whole file. A PLD's sets get the guide's HP order (pld.priority_for): HP pieces go on first."""
-    head = HEAD.format(name=name, job=job, version=version, date=date, style='Mote-Include' if style == 'Mote' else 'no other files needed')
+    head = HEAD.format(name=name, job=job, version=version, date=date,
+                       style={'Mote': 'Mote-Include', 'GSD library': "GSD-Include, GearSwap Doctor's own library"}.get(style, 'no other files needed'))
     # a gun's ammo for what shoots (nothing else in a COR's or RNG's ammo slot: job_rules)
     keep = next((w for w in weapons if w.get('range') and w.get('ammo')), None)
     if (job or '').upper() == 'BRD':                       # (a Bard's instrument comes off with any ammo: job_rules)
@@ -911,6 +929,10 @@ def render(name, job, style, built, weapons, version, date, sub=None):
         built = {p: g for p, g in built.items() if g}           # (a set none of his gear fills isn't written: Mote uses the one above it)
         body = '\n'.join(must + weapon_lines(weapons) + set_lines(built, prios=prios))
         return gs_mote.render(head, job, sub, body)
+    if style == 'GSD library':
+        built = {p: g for p, g in built.items() if g}           # (a set none of his gear fills isn't written: the one above it is used)
+        body = '\n'.join(weapon_lines(weapons) + set_lines(built, prios=prios))
+        return GSD.format(head=head, name=name, job=job, sets=body).replace('\r\n', '\n')
     body = '\n'.join(must + weapon_lines(weapons) + set_lines(built, prios=prios))
     return STANDALONE.format(head=head, sets=body).replace('\r\n', '\n')
 

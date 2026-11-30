@@ -1,0 +1,48 @@
+-- Geomancer (GSD-Include). Sets this uses, besides the usual ones (BG Wiki Category:Geomancy, FFXIAH Bubble Trouble):
+--   sets.precast.FC.Geomancy                    casting geomancy (the handbell stays in)
+--   sets.midcast.Geomancy                       Geo- spells: Geomancy + Handbell skill to 900, Geomancy + (Idris, Bagua Charm)
+--   sets.midcast.Geomancy.Indi                  Indi- spells: the same skill plus Indi duration
+--   sets.midcast.Geomancy.DW / .Indi.DW         the same while fighting with your weapons locked (no main / sub in them)
+--   sets.buff.Entrust (.DW)                     an Indi- spell under Entrust (skill and duration; Geomancy + does nothing for it)
+--   sets.buff['Blaze of Glory']                 a Geo- spell under Blaze of Glory
+--   sets.idle.Pet                               a luopan out: its damage taken and Pet: Regen (your damage taken too)
+--   sets.midcast['Elemental Magic'].HighTierNuke / .LowTierNuke   (as Selindrile names them)
+gsd.job = {
+    buffs = {'Entrust', 'Bolster', 'Blaze of Glory', 'Ecliptic Attrition', 'Theurgic Focus', 'Collimated Fervor'},
+    modes = {CastingMode = {'Normal', 'Resistant'}, IdleMode = {'Normal', 'DT', 'Refresh'}},
+}
+
+local LOW_TIER = {Stone = true, Water = true, Aero = true, Fire = true, Blizzard = true, Thunder = true}
+
+function gsd.job.spell_map(spell, map)
+    if spell.skill == 'Geomancy' then
+        if spell.english:find('^Indi%-') then return 'Indi' end
+        if spell.english:find('^Geo%-') then return 'Geo' end
+    elseif spell.skill == 'Elemental Magic' then
+        local base, tier = spell.english:match('^(%a+) ?([IVX]*)$')
+        if base and LOW_TIER[base] and (tier == '' or tier == 'I' or tier == 'II') then return 'LowTierNuke' end
+        if base and (LOW_TIER[base] or base:find('ga$') or base:find('ja$') or base:find('ra$')) then return 'HighTierNuke' end
+    end
+    return map
+end
+
+local function locked()
+    return state.Weapons and state.Weapons.value ~= 'None'
+end
+
+function gsd.job.post_midcast(spell, map, ev)
+    if spell.skill ~= 'Geomancy' then return end
+    local g = sets.midcast.Geomancy
+    if type(g) ~= 'table' then return end
+    if map == 'Indi' then
+        local s = g.Indi
+        if s and locked() and s.DW then s = s.DW end
+        if s then equip(s) end
+        if gsd.buff('Entrust') and sets.buff.Entrust then
+            equip(locked() and sets.buff.Entrust.DW or sets.buff.Entrust)
+        end
+    else
+        if locked() and g.DW then equip(g.DW) end
+        if gsd.buff('Blaze of Glory') and sets.buff['Blaze of Glory'] then equip(sets.buff['Blaze of Glory']) end
+    end
+end

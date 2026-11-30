@@ -62,13 +62,15 @@ import job_rules  # noqa: E402
 import set_name  # noqa: E402
 import updater  # noqa: E402
 import app_update  # noqa: E402
+import gsd_convert  # noqa: E402
+import gsd_library  # noqa: E402
 import content_targets  # noqa: E402
 import wsdist_runner as W  # noqa: E402
 
 MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in game). It resists status effects - petrify, terror, '
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500}
-VERSION = '2.50.1'
+VERSION = '2.51.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -4126,13 +4128,15 @@ class App(tk.Tk):
         self.cr_sub.pack(side='left', padx=(4, 12))
         self.cr_sub.bind('<<ComboboxSelected>>', lambda e: self.cr_load())
         ttk.Label(top, text='Kind of file').pack(side='left')
-        self.cr_style = SearchCombo(top, values=['Standalone', 'Mote'], state='readonly', width=11)
+        self.cr_style = SearchCombo(top, values=['Standalone', 'Mote', 'GSD library'], state='readonly', width=11)
         self.cr_style.set('Mote')            # (his request 2026-11-29: a complete Mote file for every job, by default)
         self.cr_style.pack(side='left', padx=(4, 4))
         self.cr_style.bind('<<ComboboxSelected>>', lambda e: self._cr_fill_sets() if getattr(self, 'cr_weapon_rows', None) is not None else None, add='+')
         ToolTip(self.cr_style, "Mote (the full file): uses Mote-Include, which comes with GearSwap - every mode and key Mote has, the job's own rules "
                                "(songs, rolls, steps, pets, arts, runes...), a set for every ability your gear boosts, Doom, Treasure Hunter, "
                                "dual wield by haste, obi, magic burst. The keys are listed at the top of the file.\n"
+                               "GSD library: the same complete file on GearSwap Doctor's own library (GSD-Include, put in GearSwap's data "
+                               "folder for you): the same modes, keys and job rules, shorter file, //gs c help in game.\n"
                                "Standalone: a short file with all its rules inside, nothing else needed; F9 fight mode, F10 idle mode.")
         ttk.Button(top, text='Jobs without a file', command=self.cr_missing).pack(side='left', padx=12)
         self.cr_note = ttk.Label(top, text='', foreground='#b36b00', wraplength=620, justify='left')
@@ -4392,6 +4396,8 @@ class App(tk.Tk):
         if not getattr(self, 'auto_confirm', False) and not messagebox.askyesno('GearSwap Doctor', f'Create {os.path.basename(path)} with {len(self.cr_built)} sets?\n\nNo other file is changed.'):
             return
         try:
+            if self.cr_style.get() == 'GSD library':
+                gsd_library.install(self._cr_folder())         # (the library the new file includes: copied only when missing or older)
             gs_create.write(path, self.cr_file_text)
             on = {k: dict(features.defaults(features.BY_KEY[k], self.feat_owned(job), [s for s in self.cr_built], job=job), on=True) for k, v in self.cr_feat.items() if v.get()}
             if on:
@@ -4423,8 +4429,53 @@ class App(tk.Tk):
         self.ws_label.pack(side='left')
         self.ws_btn = ttk.Button(ws, text='Check for a wsdist update', command=self.ws_check)
         self.ws_btn.pack(side='left', padx=8)
+        lib = ttk.LabelFrame(tab, text="GearSwap Doctor's library (GSD-Include)", padding=6)
+        lib.pack(fill='x', pady=(8, 0))
+        b = ttk.Button(lib, text='Move this file to the library', command=self.lib_move)
+        b.pack(side='left')
+        ToolTip(b, "Pick a file above first. Makes a copy of it on GearSwap Doctor's own library (<Name>_<JOB>_gsd.lua): every set and "
+                   "augment kept, its modes, weapons, macro page and the Doctor's features carried over. Your old file is never changed: "
+                   "in game, //gs load <Name>_<JOB>_gsd to try it, //gs load <your old file> to go back.")
+        ttk.Label(lib, text='every mode, key and job rule for all 22 jobs in one place (//gs c help in game)', foreground='#666').pack(side='left', padx=8)
         ttk.Label(tab, text='Double-click a file to see its sets. Check now reads the files again and asks wsdist for better '
                             'weapon skill sets from the gear you own.', foreground='#666').pack(anchor='w', pady=(6, 0))
+
+    def lib_move(self):
+        """Overview: the picked file -> a copy on the library (his click; the old file is never changed)."""
+        sel = self.files_tree.selection()
+        tags = self.files_tree.item(sel[0], 'tags') if sel else None
+        path = tags[0] if tags else None
+        if not path or not os.path.isfile(path):
+            messagebox.showinfo('GearSwap Doctor', 'Pick a GearSwap file in the list first.')
+            return
+        if path.lower().endswith('_gsd.lua'):
+            messagebox.showinfo('GearSwap Doctor', f'{os.path.basename(path)} is on the library already.')
+            return
+        try:
+            res = gsd_convert.convert(path)        # (named for the file's own character)
+        except Exception as e:
+            messagebox.showerror('GearSwap Doctor', f"Couldn't read {os.path.basename(path)}: {e}")
+            return
+        report = '\n'.join('- ' + r for r in res['report'])
+        if not res['text']:
+            messagebox.showinfo('GearSwap Doctor', report)
+            return
+        out = os.path.basename(res['out'])
+        there = os.path.exists(res['out'])
+        ask = (f"Make {out}?\n\n{report}\n\nYour old file is not changed."
+               + (f"\n\n{out} is there already: it's backed up first, then replaced." if there else '')
+               + f"\n\nIn game: //gs load {out[:-4]} to try it, //gs load {os.path.basename(path)[:-4]} to go back.")
+        if not getattr(self, 'auto_confirm', False) and not messagebox.askyesno('GearSwap Doctor', ask):
+            return
+        try:
+            gsd_library.install(os.path.dirname(path))
+            gsd_convert.write(res)
+        except Exception as e:
+            messagebox.showerror('GearSwap Doctor', f'Not made: {e}')
+            return
+        self.loaded.clear()
+        self._files_changed()
+        messagebox.showinfo('GearSwap Doctor', f"Made {out} ({res['sets']} sets). In game: //gs load {out[:-4]}")
 
     def _open_file_sets(self):
         sel = self.files_tree.selection()

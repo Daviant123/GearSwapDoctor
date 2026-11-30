@@ -25,7 +25,7 @@ jobs:
           pip install pyinstaller lupa numpy certifi
           cd source
           pyinstaller --noconfirm --onefile --windowed --name GearSwap-Doctor \
-            --add-data "$PWD/gsd_features.lua:." --add-data "$PWD/gsd.png:." \
+            --add-data "$PWD/gsd_features.lua:." --add-data "$PWD/gsd.png:." --add-data "$PWD/library:library" \
             --collect-all lupa --collect-data certifi --hidden-import certifi --hidden-import tkinter \
             --exclude-module matplotlib --exclude-module numba \
             --hidden-import numpy --hidden-import datetime --hidden-import random --hidden-import pickle --hidden-import importlib \
