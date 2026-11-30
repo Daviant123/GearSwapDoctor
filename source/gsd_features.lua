@@ -13,7 +13,7 @@
 ]]
 
 local cfg = gsd_features or {}
-local G = { version = 12, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
+local G = { version = 13, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
             low_hp = false, low_mp = false, locked = {}, skip = {}, binds = {}, pending = false, t = 0,
             dt = false, rr = false, wlock = false, th_mode = 'Off', th_on = false, ammo_warned = nil }
 gsd = G
@@ -264,6 +264,12 @@ end
 
 -- your gear as your file would put it on now (then the features go on top)
 function G.refresh()
+    -- (never in the middle of a spell or ability: the refresh is sent a frame before it runs, so a cast started in between - an Entomb,
+    -- his report 2026-11-29 - had its nuke set swapped for the idle / TP set. Waits: the next tick after the action does it)
+    if midaction and midaction() then
+        G.pending = true
+        return
+    end
     if type(handle_equipping_gear) == 'function' then
         handle_equipping_gear(player.status)
     elseif type(G.orig.status_change) == 'function' then
