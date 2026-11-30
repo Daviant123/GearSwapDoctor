@@ -21,7 +21,7 @@ Written for GearSwap Doctor; set names follow the usual GearSwap style (Mote's o
 Updated by GearSwap Doctor: don't edit it - your files are the job file and the _rules file.
 ]]
 
-GSD_VERSION = 1
+GSD_VERSION = 2
 
 gsd = gsd or {}
 gsd.version = GSD_VERSION
@@ -30,5 +30,7 @@ include('gsd/core.lua')
 include('gsd/sets.lua')
 include('gsd/rules.lua')
 include('gsd/commands.lua')
+include('gsd/content.lua')
+include('gsd/hud.lua')
 
 gsd.start()

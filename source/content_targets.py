@@ -44,6 +44,26 @@ ENEMY_CONTENT = [
 ]
 
 
+# GSD-Include's content sets (library\gsd\content.lua: sets.idle.Sortie, sets.engaged.Odyssey ...) -> the content above they're built for
+LIBRARY_CONTENT = {
+    'Escha': "Escha (Zi'Tah, Ru'Aun) / Reisenjima", 'Ambuscade': 'Ambuscade (normal / difficult)', 'Odyssey': 'Odyssey Sheol Gaol V0-V15',
+    'Dynamis': 'Dynamis-Divergence', 'Omen': 'Omen / Reisenjima CL150 NMs', 'Sortie': 'Sortie',
+}
+TANKS = ('PLD', 'RUN')
+
+
+def library_target(name, job=None):
+    """{'dt', 'meva'} for a GSD-Include content set (Sortie, Odyssey ...), a tank's for PLD / RUN; None for an unknown name."""
+    c = LIBRARY_CONTENT.get(name)
+    return target(c, tank=(job or '').upper() in TANKS) if c else None
+
+
+def library_content_of(path):
+    """The content a set is for, from its last name: sets.idle.Sortie -> 'Sortie'; None for any other set."""
+    last = str(path or '').split('.')[-1]
+    return last if last in LIBRARY_CONTENT else None
+
+
 def content_for_enemy(enemy):
     """The content an enemy from the Enemy list is from, or None (BG Wiki sets, Octorok, Ozma: no suggestion)."""
     low = (enemy or '').lower()

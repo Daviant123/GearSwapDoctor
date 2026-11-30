@@ -20,6 +20,7 @@ local function after_change(name)
     if name == 'Weapons' then gsd.apply_weapons() end
     gsd.update_haste()
     gsd.call(gsd.job.state_change, name, state[name] and state[name].value)
+    gsd.call(gsd.hud_update)
     if type(user_state_change) == 'function' then gsd.call(user_state_change, name, state[name] and state[name].value) end
     gsd.equip_status()
 end
@@ -52,7 +53,9 @@ local HELP = {
     '  F10 physical defense (Ctrl+F10 its kind), F11 magic defense (Alt+F11 its kind), Alt+F12 defense off, Alt+F10 kiting',
     '  Ctrl+F11 casting mode, Ctrl+F12 idle mode, F12 what is on now',
     '  Ctrl+F8 weapons (locks them), Alt+F8 magic burst, Win+F8 Treasure Hunter',
-    'Commands: //gs c modes | show | cycle <mode> | set <mode> <value> | toggle <mode> | lock | unlock | update',
+    'Commands: //gs c modes | show | cycle <mode> | set <mode> <value> | toggle <mode> | lock | unlock | update | hud',
+    '  The on-screen box: click a mode to change it (right click: back), drag it to move it; //gs c hud hides / shows it',
+    '  Content sets (sets.idle.Sortie, sets.engaged.Odyssey ...) go on by themselves in that zone; //gs c set Content None stops it',
 }
 
 function self_command(command)
@@ -75,6 +78,10 @@ function self_command(command)
     elseif c == 'update' then
         gsd.update_haste()
         gsd.equip_status()
+        gsd.call(gsd.hud_update)
+        return
+    elseif c == 'hud' then
+        gsd.hud_toggle()
         return
     elseif c == 'lock' then
         disable('main', 'sub')

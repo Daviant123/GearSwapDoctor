@@ -303,6 +303,8 @@ def need_for(row, focus, ctx):
     """What the set must also have: his numbers for it (damage taken, interruption), and with "cap damage taken" 50 / 50 in every tank set."""
     import doctor
     need = doctor.need_of(ctx.targets.get(row['path']) or {}, sird=True)
+    for k, v in (row.get('need_extra') or {}).items():      # (a content set's damage taken / Magic Evasion: content_targets)
+        need[k] = max(need.get(k, 0), v)
     if ctx.cap_dt and row['judge'] == 'pld' and focus not in ('Fast cast, cure cheat',):
         need['pdt'] = max(need.get('pdt', 0), 50)
         need['mdt'] = max(need.get('mdt', 0), 50)
@@ -317,7 +319,7 @@ def judge(row, ctx, focus=None, build=True):
     need = need_for(row, focus, ctx)
     gear = with_weapons(row['gear'], ctx.weapons)
     key = (row['judge'], focus, tuple(sorted((k, g['name'], tuple(g.get('augments') or ())) for k, g in gear.items())),
-           tuple(sorted(need.items())), row['path'].startswith('sets.buff'), build, ctx.ihp,
+           tuple(sorted(need.items())), row['path'].startswith('sets.buff'), build, ctx.ihp, row['path'] if row.get('need_extra') else None,
            job_sets.ability_of(row['path']) if row['judge'] == 'job' else None, real.spell_of(row['path']) if row['judge'] == 'job' else None, real.ENEMY, repr(real.BUFFS),
            job_sets.flurry_of(row['path']) if row['judge'] == 'job' else 0)
     if key in ctx._cache:
@@ -571,7 +573,7 @@ def missing(loaded, job):
     job = (job or '').upper()
     out = []
     if job != 'PLD' and not job_guides.picks_by_name(loaded):
-        return out                    # (a file with its own set names - sets.BlueMagic.*, sets.JA.* - wouldn't use a set named the usual way)
+        return out + library_missing(loaded, job)   # (a file with its own set names - sets.BlueMagic.*, sets.JA.* - wouldn't use a set named the usual way)
     # (a set the "Fix the set names" button would make, or one the file has under its own name - sets.precast.FoldDoubleBust - counts as there)
     have |= {_norm(new) for old, new, w, h in job_guides.name_fixes(loaded)}
     squashed = {_norm(s['path']).replace(' ', '').replace("'", '') for s in loaded.sets}
@@ -593,6 +595,35 @@ def missing(loaded, job):
         else:
             out.append({'path': path, 'gear': {}, 'group': _group_job(focus, job, path), 'focus': focus, 'judge': 'job', 'new': True,
                         'why': f"Not in your file yet: {why}. " + (job_guides.why(job, focus) or (job_sets.FOCUS.get(focus) or {}).get('how', ''))})
+    out += library_missing(loaded, job, have)
+    return out
+
+
+def is_library_file(loaded):
+    try:
+        return 'GSD-Include' in open(loaded.path, encoding='utf-8', errors='replace').read()
+    except (OSError, TypeError, AttributeError):
+        return False
+
+
+def library_missing(loaded, job, have=None):
+    """A GSD-Include file: the content idle sets it doesn't have yet (sets.idle.Sortie ...: the library puts them on by itself in that
+    zone), each built for that content's damage taken and Magic Evasion (content_targets)."""
+    import content_targets
+    if not is_library_file(loaded):
+        return []
+    have = have if have is not None else {_norm(s['path']) for s in loaded.sets}
+    out = []
+    for name in content_targets.LIBRARY_CONTENT:
+        path = f'sets.idle.{name}'
+        if _norm(path) in have:
+            continue
+        t = content_targets.library_target(name, job)
+        out.append({'path': path, 'gear': {}, 'group': 'Content sets (go on by themselves in that zone)', 'focus': 'Damage taken',
+                    'judge': 'idle', 'new': True, 'need_extra': {'dt': t['dt'], 'meva': t['meva']},
+                    'why': f"Not in your file yet: standing around in {name}. GSD-Include wears it by itself there (no key). Built for "
+                           f"{t['dt']} % damage taken and {t['meva']} Magic Evasion in gear: "
+                           + content_targets.why(content_targets.LIBRARY_CONTENT[name])})
     return out
 
 

@@ -121,6 +121,7 @@ function gsd.idle_set()
         end
     end
     for _, g in ipairs(gsd.idle_groups or {}) do s = step(s, g) end
+    s = gsd.content_step(s)                         -- (sets.idle.Sortie ... in that content: content.lua)
     s = defense(s)
     s = kiting(s)
     s = gsd.shared_idle(s)
@@ -138,6 +139,7 @@ function gsd.melee_set()
     s = step(s, state.HybridMode.value)
     if gsd.haste_tier then s = step(s, gsd.haste_tier) end
     if pet and pet.isvalid then s = step(s, 'Pet') end
+    s = gsd.content_step(s)
     s = defense(s)
     s = kiting(s)
     s = gsd.shared_melee(s)
@@ -243,6 +245,7 @@ end
 
 function file_unload()
     gsd.unbind_keys()
+    gsd.call(gsd.hud_stop)
     gsd.call(gsd.job.unload)
     if type(user_unload) == 'function' then gsd.call(user_unload) end
 end

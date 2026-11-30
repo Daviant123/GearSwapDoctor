@@ -340,6 +340,17 @@ def plan(job, sub, weapons, W, ws_list=None, style=None):
         add(path='sets.midcast.RA', title='Shooting', how='points', kind='rangedtp', group='Abilities', on=True)
     if job == 'BST':
         add(path='sets.midcast.Pet.Ready', title='Ready moves', how='points', kind='ready', group='Pet', on=True)
+    if style == 'GSD library':
+        # content sets: GSD-Include wears them by itself in that zone (library\gsd\content.lua); Sortie and Odyssey ticked to start with
+        import content_targets
+        for name in content_targets.LIBRARY_CONTENT:
+            t = content_targets.library_target(name, job)
+            on = name in ('Sortie', 'Odyssey')
+            add(path=f'sets.idle.{name}', title=f"{name}: standing ({t['dt']} % damage taken, {t['meva']} Magic Evasion)", how='content_idle',
+                need=t, group='Content sets (go on by themselves in that zone)', on=on)
+            if weapons:
+                add(path=f'sets.engaged.{name}', title=f"{name}: fighting ({t['dt']} % damage taken, {t['meva']} Magic Evasion)", how='content_tp',
+                    need=t, group='Content sets (go on by themselves in that zone)', on=on and melee)
     if style in ('Mote', 'GSD library'):          # (the library names its sets as Mote does: the same complete list)
         import gs_mote
         have = {r['path'] for r in recs}
@@ -499,6 +510,10 @@ def build_one(rec, ctx):
         if found:
             wield['main'] = healing.candidate(found[0], data)
     fixed = bool(wield) or job == 'BRD'     # (a Bard with no weapon ticked still keeps hers: no staff in fast cast / song sets)
+    if how == 'content_idle':
+        r = idle.judge(rec['path'], {}, job, sub, cands, counts, items, data, need=dict(rec['need']), focus='Damage taken',
+                       keep_weapons=keep_weapons)
+        return _names({s: c for s, c in r['best'].items()}), idle.words(r['n_best'], r['base'])
     if how == 'idle':
         r = idle.judge(rec['path'], {}, job, sub, cands, counts, items, data, keep_weapons=keep_weapons)
         return _names({s: c for s, c in r['best'].items()}), idle.words(r['n_best'], r['base'])
@@ -615,6 +630,8 @@ def build_one(rec, ctx):
     req = None
     if how == 'tp_dt':
         req = W.dt_requirement({'dt': 40})
+    if how == 'content_tp':
+        req = W.dt_requirement(dict(rec['need']))
     if how == 'tp_acc':
         spec['keep_accuracy'] = True
         accgear = healing.build('points', [c for c in cands if c['stats'].get('acc')], wield, {}, job, sub, spell='accuracy', keep_weapons=fixed, counts=counts)[0]

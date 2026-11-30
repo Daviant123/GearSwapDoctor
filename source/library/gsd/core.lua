@@ -210,6 +210,7 @@ function gsd.start()
     state.Kiting = gsd.mode(false, 'Kiting')
     state.MagicBurst = gsd.mode(false, 'Magic burst')
     state.TH = gsd.mode(gsd.job.th == true, 'Treasure Hunter')
+    gsd.content_start()                             -- (state.Content: content.lua)
     state.Buff = {}
     for _, b in ipairs(gsd.job.buffs or {}) do state.Buff[b] = gsd.buff(b) and true or false end
     gsd.call(gsd.job.setup)                         -- (the job's own modes: state.SongMode ...)
@@ -236,4 +237,5 @@ function gsd.start()
     if type(mb) == 'table' and mb.book then pcall(set_macro_page, mb.page or 1, mb.book) end
     if type(gsd_features) == 'table' then pcall(include, 'gsd-features.lua') end    -- (GearSwap Doctor's features, on top)
     gsd.update_haste()
+    gsd.call(gsd.hud_start)                         -- (the on-screen box: hud.lua)
 end
