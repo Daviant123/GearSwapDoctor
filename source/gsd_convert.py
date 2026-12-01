@@ -159,6 +159,10 @@ def convert(path, character=None, owned=None):
             renamed.append(f'{p} -> {n}')
         # (left_ear / right_ring ... are the same slots as ear1 / ring2: written the way the set writer knows, so none is lost)
         built[n] = {SLOT_NAME.get(slot, slot): _item(g) for slot, g in s['gear'].items()}
+    # (Mote files often have no plain sets.idle, only sets.idle.Field for outside town: that one is the library's idle set)
+    if 'sets.idle' not in built and 'sets.idle.Field' in built:
+        built = {('sets.idle' if k == 'sets.idle.Field' else k): v for k, v in built.items()}
+        report.append('sets.idle.Field is now sets.idle (the idle set outside town)')
     # weapons a Mote file picks with its own WeaponSet mode
     m = re.search(r"state\.WeaponSet\s*=\s*M\{[^}]*\}", src)
     if m and 'sets.weapons' not in ' '.join(built):
@@ -218,3 +222,88 @@ def write(result):
         fixer.backup(out) if hasattr(fixer, 'backup') else None
     open(out, 'w', encoding='utf-8', newline='\n').write(result['text'])
     return out
+
+
+# ------------------------------------------------------------------------------------------------ convert and replace (Create tab)
+# His ask 2026-11-30: "select a current gearswap file to convert it to the GSD library and replace the file". The new file is
+# <Name>_<JOB>.lua (the name GearSwap loads by itself); the old file - and the other files that made that job (a Selindrile _Gear file,
+# an earlier _gsd try) - go to data\_backup_<date>_before_library first. Nothing is deleted.
+
+def _files_of(folder, who, job):
+    """{'job': <Name>_<JOB>.lua, 'gear': <Name>_<Job>_Gear.lua, 'gsd': <Name>_<JOB>_gsd.lua} that are there (any case)."""
+    out = {}
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return out
+    want = {f'{who}_{job}.lua'.lower(): 'job', f'{who}_{job}_gear.lua'.lower(): 'gear', f'{who}_{job}_gsd.lua'.lower(): 'gsd'}
+    for n in names:
+        k = want.get(n.lower())
+        if k:
+            out[k] = os.path.join(folder, n)
+    return out
+
+
+def is_library(path):
+    try:
+        return 'GSD-Include' in open(path, encoding='utf-8', errors='replace').read()
+    except OSError:
+        return False
+
+
+def replace_plan(path, character=None, today=None):
+    """What 'Convert and replace' will do, before anything is changed: the convert() result plus 'out' (<Name>_<JOB>.lua), 'move' (the files
+    that go to the backup folder) and 'backup' (that folder)."""
+    import datetime
+    folder = os.path.dirname(path)
+    base = os.path.basename(path)
+    job = checks.job_of(base)
+    first = base.split('_')[0]
+    who = character if character and first.lower() == character.lower() else first
+    who = who[:1].upper() + who[1:]
+    if not job:
+        return {'text': None, 'report': [f"{base}: its name doesn't say the job (it should be <Name>_<JOB>.lua)"], 'out': None}
+    if is_library(path):
+        return {'text': None, 'report': [f'{base} is on the GSD library already'], 'out': None}
+    have = _files_of(folder, who, job)
+    src = path
+    # (a Selindrile job file only loads Sel-Include; its sets are in the _Gear file)
+    if have.get('gear') and os.path.normcase(path) != os.path.normcase(have['gear']):
+        if re.search(r"include\(\s*['\"]Sel", open(path, encoding='utf-8', errors='replace').read()):
+            src = have['gear']
+    res = convert(src, character=who)
+    if not res.get('text'):
+        return res
+    day = today or datetime.date.today().isoformat()
+    backup = os.path.join(folder, f'_backup_{day}_before_library')
+    move = []
+    for p in [path, src, have.get('job'), have.get('gear'), have.get('gsd')]:
+        if p and os.path.exists(p) and os.path.normcase(p) not in [os.path.normcase(m) for m in move] and not is_library(p):
+            move.append(p)
+    out = os.path.join(folder, f'{who}_{job}.lua')
+    lines = res['text'].split('\n')
+    lines[0] = f"-- {who}'s {job} GearSwap on GSD-Include (GearSwap Doctor's library), moved from {os.path.basename(src)} on {day}."
+    lines[1] = (f"-- The old file is in {os.path.basename(backup)}. To go back: copy it back here over this one, then //gs reload")
+    res.update(text='\n'.join(lines), out=out, move=move, backup=backup, source=src, who=who, job=job)
+    if src != path:
+        res['report'].insert(1, f'its sets are in {os.path.basename(src)} (the Selindrile gear file): moved from there')
+    return res
+
+
+def replace_write(res):
+    """Do it: the library first, then the old files to the backup folder, then the new file. Returns the new file's path."""
+    import gsd_library
+    import shutil
+    folder = os.path.dirname(res['out'])
+    gsd_library.install(folder)
+    os.makedirs(res['backup'], exist_ok=True)
+    for p in res['move']:
+        dst = os.path.join(res['backup'], os.path.basename(p))
+        n = 2
+        while os.path.exists(dst):                       # (one there from earlier today: kept too)
+            stem, ext = os.path.splitext(os.path.basename(p))
+            dst = os.path.join(res['backup'], f'{stem}_{n}{ext}')
+            n += 1
+        shutil.move(p, dst)
+    open(res['out'], 'w', encoding='utf-8', newline='\n').write(res['text'])
+    return res['out']

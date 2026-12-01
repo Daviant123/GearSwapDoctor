@@ -70,7 +70,7 @@ import wsdist_runner as W  # noqa: E402
 MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in game). It resists status effects - petrify, terror, '
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500}
-VERSION = '2.52.0'
+VERSION = '2.53.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -169,6 +169,9 @@ KIND_HELP = {
 def _squash(s):
     """For searching: no case, spaces, quotes, brackets or dots ('savage' and 'SavageBlade' both find sets.precast.WS["Savage Blade"])."""
     return re.sub(r'[\s"\'\[\]._:-]', '', (s or '').lower())
+
+
+LIB_MARK = '  (on the library)'
 
 
 class SearchCombo(ttk.Combobox):
@@ -718,6 +721,18 @@ class App(tk.Tk):
             return
         if not updater.installed():
             self.install_wsdist(ask=True)
+        self._library_check()
+
+    def _library_check(self):
+        """A new player (or a new version of the Doctor): when GearSwap files are on GSD-Include, the library must be in GearSwap's data folder
+        and whole - put it there / bring it up to date. It's the Doctor's own files (never a player's), so no question is asked."""
+        try:
+            users, copied = gsd_library.ensure(doctor.GS_DATA)
+        except Exception as e:
+            self.status.config(text=f'GSD library: could not check it ({e})')
+            return
+        if copied:
+            self.status.config(text=f"GSD library put in GearSwap's data folder ({len(copied)} files) for your {len(users)} file(s) on it.")
 
     def _load_items(self):
         try:
@@ -4141,6 +4156,18 @@ class App(tk.Tk):
         ttk.Button(top, text='Jobs without a file', command=self.cr_missing).pack(side='left', padx=12)
         self.cr_note = ttk.Label(top, text='', foreground='#b36b00', wraplength=620, justify='left')
         self.cr_note.pack(side='left', padx=6)
+        # (his ask 2026-11-30: pick a GearSwap file he has, move it to the GSD library, the new file in its place, the old one backed up)
+        conv = ttk.LabelFrame(tab, text='Or: move a GearSwap file you have to the GSD library (it replaces the file; the old one is backed up)', padding=6)
+        conv.pack(fill='x', pady=(6, 0))
+        ttk.Label(conv, text='File').pack(side='left')
+        self.cr_conv_file = SearchCombo(conv, values=[], state='readonly', width=34, postcommand=self._cr_conv_files)
+        self.cr_conv_file.pack(side='left', padx=(4, 8))
+        ttk.Button(conv, text='Convert and replace', command=self.cr_convert).pack(side='left')
+        self.cr_conv_note = ttk.Label(conv, text='', wraplength=700, justify='left')
+        self.cr_conv_note.pack(side='left', padx=8)
+        ToolTip(self.cr_conv_file, "This character's GearSwap files that aren't on the library yet. The new file is <Name>_<JOB>.lua, which GearSwap "
+                                   "loads by itself; the old file (and a Selindrile _Gear file or an earlier _gsd try for that job) goes to "
+                                   "_backup_<date>_before_library in GearSwap's data folder. The library is put in GearSwap's data folder too.")
         mid = ttk.Frame(tab)
         mid.pack(fill='both', expand=True, pady=6)
         left = ttk.Frame(mid)
@@ -4439,6 +4466,64 @@ class App(tk.Tk):
         ttk.Label(lib, text='every mode, key and job rule for all 22 jobs in one place (//gs c help in game)', foreground='#666').pack(side='left', padx=8)
         ttk.Label(tab, text='Double-click a file to see its sets. Check now reads the files again and asks wsdist for better '
                             'weapon skill sets from the gear you own.', foreground='#666').pack(anchor='w', pady=(6, 0))
+
+    def _cr_conv_files(self):
+        """Create: every GearSwap file of this character (his report 2026-11-30: a file already on the library wasn't listed, so it looked
+        like he had none); one on the library already says so after its name."""
+        try:
+            fs = [p for p in doctor.files_for(self.who.get()) if checks.job_of(os.path.basename(p))]
+        except Exception:
+            fs = []
+        self._cr_conv_paths = {}
+        for p in fs:
+            label = os.path.basename(p) + (LIB_MARK if gsd_convert.is_library(p) else '')
+            self._cr_conv_paths[label] = p
+        self.cr_conv_file.configure(values=sorted(self._cr_conv_paths, key=str.lower))
+        if self.cr_conv_file.get() not in self._cr_conv_paths:
+            self.cr_conv_file.set('')                   # (a pick from another character: gone)
+        todo =sum(1 for k in self._cr_conv_paths if not k.endswith(LIB_MARK))
+        self.cr_conv_note.config(text=(f'{self.who.get()} has no GearSwap files yet.' if not fs else
+                                       f'{len(fs)} files; {todo} not on the library yet.' if todo else
+                                       f"All {len(fs)} of {self.who.get()}'s files are on the library already."))
+
+    def cr_convert(self):
+        """Create: the picked file -> the GSD library, in its place (his click, after he has read what will happen)."""
+        name = self.cr_conv_file.get()
+        path = (getattr(self, '_cr_conv_paths', None) or {}).get(name)
+        if not path or not os.path.isfile(path):
+            messagebox.showinfo('GearSwap Doctor', 'Pick a GearSwap file first.')
+            return
+        if name.endswith(LIB_MARK):
+            messagebox.showinfo('GearSwap Doctor', f'{os.path.basename(path)} is on the GSD library already: nothing to convert.')
+            return
+        name = os.path.basename(path)
+        try:
+            res = gsd_convert.replace_plan(path, character=self.who.get())
+        except Exception as e:
+            messagebox.showerror('GearSwap Doctor', f"Couldn't read {name}: {e}")
+            return
+        report = '\n'.join('- ' + r for r in res['report'])
+        if not res.get('text'):
+            messagebox.showinfo('GearSwap Doctor', report)
+            return
+        out = os.path.basename(res['out'])
+        moved = ', '.join(os.path.basename(p) for p in res['move'])
+        ask = (f"Move {name} to the GSD library?\n\n{report}\n\n"
+               f"The new file: {out} (GearSwap loads it by itself).\n"
+               f"Backed up first (moved, not deleted): {moved}\n  -> {os.path.basename(res['backup'])}\n\n"
+               f"In game: //gs reload. To go back: copy the old file back from that folder.")
+        if not getattr(self, 'auto_confirm', False) and not messagebox.askyesno('GearSwap Doctor', ask):
+            return
+        try:
+            gsd_convert.replace_write(res)
+        except Exception as e:
+            messagebox.showerror('GearSwap Doctor', f'Not done: {e}')
+            return
+        self.loaded.clear()
+        self._files_changed()
+        self.cr_conv_note.config(text=f"{name} -> {out} ({res['sets']} sets) on the GSD library. In game: //gs reload")
+        messagebox.showinfo('GearSwap Doctor', f"Done: {out} ({res['sets']} sets) is on the GSD library; the old file is in "
+                                               f"{os.path.basename(res['backup'])}.\n\nIn game: //gs reload")
 
     def lib_move(self):
         """Overview: the picked file -> a copy on the library (his click; the old file is never changed)."""

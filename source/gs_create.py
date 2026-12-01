@@ -106,7 +106,7 @@ def parse(text):
 
 
 # points per stat, and caps. Magic burst gear stops at 40 % (BG Wiki), Blood Pact delay at 15 each.
-CAPS = {'mbb': 40, 'bp1': 15, 'bp2': 15, 'fast': 80}
+CAPS = {'mbb': 40, 'bp1': 15, 'bp2': 15, 'fast': 80, 'haste': 26}
 POINTS = {
     'nuke': {'matk': 3, 'mdmg': 1.5, 'INT': 1.5, 'macc': 0.8, 'ele_skill': 0.5, 'conserve': 0.3},
     'burst': {'mbb': 12, 'mbb2': 16, 'matk': 3, 'mdmg': 1.5, 'INT': 1.5, 'macc': 0.8, 'ele_skill': 0.5},
@@ -114,6 +114,9 @@ POINTS = {
     'enhancing': {'enh_dur': 8, 'enh_skill': 2, 'conserve': 0.5, 'MND': 0.2},
     'stoneskin': {'enh_skill': 1, 'MND': 2, 'sird': 1, 'conserve': 0.5},
     'aquaveil': {'sird': 5, 'enh_skill': 0.5},
+    # -na spells and Erase: nothing in gear makes them work better, so they want to be ready again soon (BG Wiki: Fast Cast and gear
+    # haste cut the recast; gear haste stops at 26 %), then cost less
+    'statusremoval': {'fast': 4, 'haste': 4, 'conserve': 0.3},
     'dark': {'drain': 6, 'dark_skill': 2, 'macc': 1, 'INT': 0.8},
     'divine': {'div_skill': 2, 'MND': 1.5, 'macc': 1, 'matk': 2, 'mdmg': 1},
     'ninjutsu': {'nin_dmg': 1, 'nin_skill': 2, 'matk': 3, 'mdmg': 1.5, 'INT': 1, 'macc': 1},
@@ -167,6 +170,8 @@ def plan_magic(job, sub):
         add('sets.midcast.Curaga', 'Curaga', 'curaga', 'healing')
     if job in ('WHM', 'SCH') or sub == 'WHM':
         add('sets.midcast.Cursna', 'Cursna', 'cursna', 'healing')
+    if job in ('WHM', 'SCH', 'RDM') or sub in ('WHM', 'SCH', 'RDM'):
+        add('sets.midcast.StatusRemoval', 'Status removal: -na spells and Erase (ready again soon)', 'statusremoval')
     if job in ('WHM', 'SCH'):
         add('sets.midcast.Regen', 'Regen', 'regen', 'healing')
     if job in ('WHM', 'RDM', 'SCH', 'RUN', 'PLD') or sub in ('WHM', 'RDM', 'SCH'):
@@ -246,26 +251,54 @@ def sub_for(main, weapons, job, sub, grips, shields=None):
 
 
 def recommended_ws(job, weapons, W):
-    """The job's weapon skills from BG Wiki that the weapons in his bags can do: (name, why). One that needs its weapon only with that weapon."""
+    """The job's weapon skills from BG Wiki: (name, why). The ones the ticked weapons can do come first; the rest are there too, for a weapon
+    he may get later (his ask 2026-11-30: "all the weapon skills that the job could use should be there preemptively"): GearSwap only
+    uses a set when that weapon skill is used, so a spare one costs nothing."""
+    if W is None:
+        return []                                       # (no wsdist: no weapon skill sets)
     known = W.ws_list()
     kinds = {e['Skill Type'] for e in weapons}
     names = {e['Name'].lower() for e in weapons}
-    out = []
+    now, later = [], []
     for ws in WS.get(job, []):
+        if ws not in known:
+            continue
         skill = W.ws_skill(ws)
-        if ws not in known or skill not in kinds and skill not in RANGED_WS:
-            continue
         linked = rema.ws_weapon(ws)
-        if linked and rema.needs_weapon(ws) and linked.lower() not in names:
-            continue
         if job == 'BRD' and ws == 'Savage Blade':
             # (only with Naegling or Kaja Sword in the main hand; it goes first: a fighting Bard's main weapon skill)
             sb = next((n for n in BRD_SB_MAINS if n.lower() in names), None)
             if sb:
-                out.insert(0, (ws, f'its own weapon: {sb}'))
+                now.insert(0, (ws, f'its own weapon: {sb}'))
+            else:
+                later.append((ws, 'for later: with Naegling or Kaja Sword'))
             continue
-        out.append((ws, f'its own weapon: {linked}' if linked else f'your {skill}'))
-    return out
+        if linked and rema.needs_weapon(ws) and linked.lower() not in names:
+            later.append((ws, f'for later: needs {linked}'))
+        elif skill not in kinds and skill not in RANGED_WS:
+            later.append((ws, f'for later: no {skill} ticked'))
+        else:
+            now.append((ws, f'its own weapon: {linked}' if linked else f'your {skill}'))
+    return now + later
+
+
+def _stand_in_weapon(job, ws, W, index):
+    """A weapon to judge a weapon skill set with when he has none for it: the weapon skill's own (Ukko's Fury: Ukonvasara), else the
+    strongest ordinary (not relic / mythic / empyrean / ...) one of its kind this job can use."""
+    linked = rema.ws_weapon(ws)
+    if linked and index.get(linked.lower()):
+        return linked
+    skill = W.ws_skill(ws)
+    best = None
+    for ents in index.values():
+        for e in ents:
+            if e.get('Skill Type') != skill or e.get('Type') != 'Weapon' or job.lower() not in (e.get('Jobs') or ()):
+                continue
+            if rema.family(e['Name']):
+                continue
+            if best is None or (e.get('DMG', 0), e['Name']) > (best.get('DMG', 0), best['Name']):
+                best = e
+    return best and best['Name']
 
 
 def ability_names(res_folder):
@@ -321,9 +354,10 @@ def plan(job, sub, weapons, W, ws_list=None, style=None):
         add(path='sets.engaged', title='Fighting', how='tp', group='Fighting', on=melee)
         add(path='sets.engaged.Acc', title='Fighting: more accuracy', how='tp_acc', group='Fighting', on=melee)
         add(path='sets.engaged.PDT', title='Fighting: damage taken', how='tp_dt', group='Fighting', on=melee)
+    if weapons:
         add(path='sets.precast.WS', title='Any other weapon skill', how='ws', ws=None, group='Weapon skills', on=True)
-        for ws, why in (ws_list if ws_list is not None else recommended_ws(job, weapons, W)):
-            add(path=f'sets.precast.WS["{ws}"]', title=f'{ws}: {why}', how='ws', ws=ws, group='Weapon skills', on=True)
+    for ws, why in (ws_list if ws_list is not None else recommended_ws(job, weapons, W)):   # (every one, weapons ticked or not)
+        add(path=f'sets.precast.WS["{ws}"]', title=f'{ws}: {why}', how='ws', ws=ws, group='Weapon skills', on=True)
     if job == 'THF':
         add(path='sets.TreasureHunter', title='Treasure Hunter', how='points', kind='th', group='Fighting', on=True)
     if job in ('DNC',) or sub == 'DNC':
@@ -594,13 +628,18 @@ def build_one(rec, ctx):
             kind = 'magicws' if ws in ('Leaden Salute', 'Wildfire', 'Trueflight', 'Hot Shot') else 'rangedws'
             pool = [c for c in cands if any(c['stats'].get(k) for k in POINTS[kind])]
             best, val, _ = healing.build('points', pool, wield, {}, job, sub, spell=kind, keep_weapons=fixed, counts=counts)
-            return _names({s: c for s, c in best.items() if s not in ('main', 'sub') or not fixed}), f'{val:.0f} points: wsdist does not check ranged yet'
+            return (_names({s: c for s, c in best.items() if s not in ('main', 'sub') or not fixed}),
+                    ('for later: ' if 'for later' in rec.get('title', '') else '') + f'{val:.0f} points: wsdist does not check ranged yet')
         use = ws or next((w for w in WS.get(job, []) if W.ws_skill(w) == (ctx.get('main_skill') or skill)), None) or 'Savage Blade'
+        linked = rema.ws_weapon(use)
+        later = bool(ws) and job != 'BRD' and (skill != ctx.get('main_skill') or bool(linked and rema.needs_weapon(use)
+                                                                                    and (ctx.get('main') or '').lower() != linked.lower()))
+        if later:
+            gear = {}                                   # (not the ticked weapon: it can't do this one; his own of its kind, else a stand-in)
         if job == 'BRD':
             use, gear, why = _brd_ws_gear(ws, use, gear, ctx)
             if why:
                 return {}, why
-        linked = rema.ws_weapon(use)
         g = dict(gear)
         if linked and items.find(linked) and any(i['id'] in own for i in items.find(linked)):
             g = {'main': {'name': linked, 'augments': [], 'bag': None}}
@@ -609,13 +648,30 @@ def build_one(rec, ctx):
         inst = _brd_instrument(ctx) if job == 'BRD' else None
         if inst:                                        # (judged with the Linos she fights with; the set names it, so it stays on)
             g['range'] = {'name': inst['name'], 'augments': list(inst['augments']), 'bag': None}
+        stand_in = None
+        if later and linked and rema.needs_weapon(use) and 'main' not in g and index.get(linked.lower()):
+            stand_in = linked                           # (Ukko's Fury only with Ukonvasara: judged with it, for the day he has it)
+            g = {'main': {'name': linked, 'augments': [], 'bag': None}}
         owned, cur, _n, _s = W.plan_ws(job, sub, use, g, [], own, items, index)
         if 'main' not in cur:
-            return {}, f'no weapon for {use} in your bags'
+            # none of that weapon in his bags yet: judged with a stand-in of its kind, the set names no weapon (his own goes in when he has one)
+            stand_in = _stand_in_weapon(job, use, W, index)
+            if not stand_in:
+                return {}, f'no weapon for {use} in your bags'
+            owned, cur, _n, _s = W.plan_ws(job, sub, use, {'main': {'name': stand_in, 'augments': [], 'bag': None}}, [], own, items, index)
+            if 'main' not in cur:
+                return {}, f'no weapon for {use} in your bags'
         best, dmg, _ = W.best_ws_set(job, sub, use, owned, cur, tp=ctx.get('tp', 1500), enemy_name=enemy, buffs=buffs)
         out = gs_slots(best, W, items)
         if inst:
             out['range'] = healing.gs_name(inst)
+        if stand_in or later:
+            for s in ('main', 'sub'):                   # (the set names no weapon: the one in your hands stays)
+                out.pop(s, None)
+        if stand_in:
+            return out, f"{use}: for later, judged with a {stand_in} (you have no weapon for it yet)"
+        if later:
+            return out, f"{use}: for later, {dmg:,.0f} with your {cur['main']['Name2']}"
         return out, f"{use}: {dmg:,.0f} with {cur['main']['Name2']}"
     inst = None
     if job == 'BRD':

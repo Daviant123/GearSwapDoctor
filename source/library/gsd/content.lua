@@ -41,6 +41,6 @@ function gsd.content_start()
     if want then state.Content:set(want) end
     if windower and windower.register_event and not gsd.content_event then
         -- (a few seconds after zoning, when GearSwap knows the new zone: //gs c update puts the right sets on and redraws the box)
-        gsd.content_event = windower.register_event('zone change', function() send_command('wait 4; gs c update') end)
+        gsd.content_event = windower.register_event('zone change', function() send_command('wait 4; gs c zoned') end)
     end
 end

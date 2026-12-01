@@ -61,8 +61,7 @@ local function value_text(name)
         if m.value == 'Auto' then return 'Auto (' .. now .. ')' end
         return m.value
     end
-    if m.boolean then return m.value and 'on' or 'off' end
-    return tostring(m.value)
+    return m:text()                                 -- (Auto shows what it picked: "Auto (Acc)")
 end
 
 function gsd.hud_text()
@@ -81,7 +80,7 @@ end
 
 local function line_at(x, y)
     local t = gsd.hud.box
-    if not t or not gsd.hud.shown or not t:hit_test(x, y) then return nil end
+    if not t or not gsd.hud.shown or not t:hover(x, y) then return nil end
     local _, top = t:pos()
     local _, h = t:extents()
     local n = #gsd.hud.lines + 1                 -- (the title line first)
@@ -94,7 +93,7 @@ local down
 local function mouse(kind, x, y)
     -- 1 left down, 2 left up, 4 right down, 5 right up
     if kind == 1 or kind == 4 then
-        if line_at(x, y) or (gsd.hud.box and gsd.hud.shown and gsd.hud.box:hit_test(x, y)) then
+        if line_at(x, y) or (gsd.hud.box and gsd.hud.shown and gsd.hud.box:hover(x, y)) then
             down = {x, y, kind}
         else
             down = nil

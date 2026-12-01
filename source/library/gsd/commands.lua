@@ -21,6 +21,7 @@ local function after_change(name)
     gsd.update_haste()
     gsd.call(gsd.job.state_change, name, state[name] and state[name].value)
     gsd.call(gsd.hud_update)
+    gsd.call(gsd.save_modes)
     if type(user_state_change) == 'function' then gsd.call(user_state_change, name, state[name] and state[name].value) end
     gsd.equip_status()
 end
@@ -55,6 +56,10 @@ local HELP = {
     '  Ctrl+F8 weapons (locks them), Alt+F8 magic burst, Win+F8 Treasure Hunter',
     'Commands: //gs c modes | show | cycle <mode> | set <mode> <value> | toggle <mode> | lock | unlock | update | hud',
     '  The on-screen box: click a mode to change it (right click: back), drag it to move it; //gs c hud hides / shows it',
+    '  Your modes are kept for next time (gsd_settings.remember_modes = false: not); gsd_settings.lockstyle = <n>: that lockstyle set',
+    '  Running while idle puts sets.Kiting on by itself (gsd_settings.auto_move = false: not)',
+    '  Auto: every mode starts on Auto and picks for you (misses -> Acc, hit -> DT, low HP -> defense, skillchain -> burst ...);',
+    '    a key or click picks by hand, after the last value comes Auto again (gsd_settings.auto = false: start by hand)',
     '  Content sets (sets.idle.Sortie, sets.engaged.Odyssey ...) go on by themselves in that zone; //gs c set Content None stops it',
 }
 
@@ -79,6 +84,9 @@ function self_command(command)
         gsd.update_haste()
         gsd.equip_status()
         gsd.call(gsd.hud_update)
+        return
+    elseif c == 'zoned' then
+        gsd.zoned()
         return
     elseif c == 'hud' then
         gsd.hud_toggle()

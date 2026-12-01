@@ -68,3 +68,113 @@ def install(gs_data=None):
             shutil.copyfile(full, dst)
             copied.append(rel)
     return new, copied
+
+
+JOB_NAMES = {'war': 'Warrior', 'mnk': 'Monk', 'whm': 'White Mage', 'blm': 'Black Mage', 'rdm': 'Red Mage', 'thf': 'Thief', 'pld': 'Paladin',
+             'drk': 'Dark Knight', 'bst': 'Beastmaster', 'brd': 'Bard', 'rng': 'Ranger', 'sam': 'Samurai', 'nin': 'Ninja', 'drg': 'Dragoon',
+             'smn': 'Summoner', 'blu': 'Blue Mage', 'cor': 'Corsair', 'pup': 'Puppetmaster', 'dnc': 'Dancer', 'sch': 'Scholar',
+             'geo': 'Geomancer', 'run': 'Rune Fencer'}
+KEY_WORDS = {'^': 'Ctrl+', '!': 'Alt+', '@': 'Win+'}
+
+
+def _key(k):
+    """'^f9' -> 'Ctrl+F9', '!`' -> 'Alt+`'."""
+    mods = ''
+    while len(k) > 1 and k[0] in KEY_WORDS:
+        mods, k = mods + KEY_WORDS[k[0]], k[1:]
+    return mods + k.upper()
+
+
+def guide(src=None):
+    """GUIDE.md: the keys and commands every file has, then each job's own keys and sets - read from the library's own files (the job
+    modules' notes at their top), so the page is never out of date."""
+    import re
+    src = src or folder()
+    rules = open(os.path.join(src, 'gsd', 'rules.lua'), encoding='utf-8').read()
+    common = re.findall(r"\{'([^']+)',\s*'([^']+)'\}", rules.split('gsd.keys = {')[1].split('\n}')[0])
+    out = ['# GSD-Include: the keys and sets for every job', '',
+           "GearSwap Doctor's own GearSwap library. A job file is its sets and a few settings; the library does the rest. "
+           'In game, `//gs c help` lists the keys and `//gs c show` says which set is on and why. (This page is made from the library\'s own '
+           'files: GearSwap Doctor writes it.)', '',
+           '## Every job', '', '| Key | Does |', '|---|---|']
+    out += [f'| {_key(k)} | `//gs c {c}` |' for k, c in common]
+    out += ['', 'Also: the on-screen box (click a mode to change it, right click back, drag it; `//gs c hud` hides it), your modes kept for '
+            'next time, content sets (`sets.idle.Sortie`, `sets.engaged.Odyssey` ...) worn by themselves in that zone (`//gs c set Content None` '
+            'stops it), `sets.Kiting` while running idle, Doom / charm / Reraise warnings.', '',
+            'Settings (`gsd_settings = {...}` in the job file): `modes = {OffenseMode = {...}}`, `macro = {book = 1, page = 1}`, '
+            '`lockstyle = 3`, `hud = false`, `remember_modes = false`, `auto_move = false`, `content = \'None\'`, `keys = {{\'^`\', \'cycle X\'}}`, '
+            '`auto = false` (or `auto = {DefenseMode = false}`).',
+            '', '**Auto** (every mode starts on it): Fight steps up to Acc when you miss (under 85%) and back down when you hit everything; '
+            'Weapon skill follows it; Damage taken and Idle go DT while a monster hits you, under 60% / 75% HP or in content; Idle goes '
+            'Refresh under 70% MP; Casting goes Resistant after your target resists you (SIRD while hit); Defense goes on under 35% HP '
+            'while hit and off over 70%; Magic burst is on 9 s after a skillchain on your target; Treasure Hunter is on until you have hit '
+            'your target once; Kiting is on while you run. A key or click picks by hand; after the last value comes Auto again.',
+            '', 'Your own extra rules can go in `<Name>_<JOB>_rules.lua`: `user_precast(spell, map, ev)`, `user_midcast`, `user_aftercast`, '
+            '`user_idle(set)`, `user_melee(set)`, `user_buff_change(buff, gain)`, `user_command(args)`.', '']
+    for f in sorted(os.listdir(os.path.join(src, 'gsd', 'jobs'))):
+        if not f.endswith('.lua'):
+            continue
+        text = open(os.path.join(src, 'gsd', 'jobs', f), encoding='utf-8').read()
+        head = []
+        for line in text.splitlines():
+            if not line.startswith('--'):
+                break
+            head.append(line[2:].strip())
+        while len(head) > 1 and head[0] and not head[0].endswith(':'):   # (a first note that runs onto the next line)
+            head[0:2] = [head[0] + ' ' + head[1]]
+        first = head[0] if head else ''
+        first = re.sub(r'^[\w ]+\(GSD-Include\)\.\s*', '', first)
+        out += [f'## {JOB_NAMES.get(f[:-4], f[:-4].upper())} ({f[:-4].upper()})', '']
+        if first:
+            out.append(first)
+        keys = re.findall(r"\{'([^']+)',\s*'([^']+)'\}", text.split('keys = {')[1].split('}},')[0] + '}}') if 'keys = {' in text else []
+        if keys:
+            out.append('')
+            out += [f'- {_key(k)}: `//gs c {c}`' for k, c in keys]
+        rest = []
+        for h in head[1:]:
+            if not h:
+                continue
+            if rest and not h.startswith(('sets.', '(')) and not rest[-1].endswith(':'):
+                rest[-1] += ' ' + h          # (a note that runs onto the next comment line)
+            else:
+                rest.append(h)
+        if rest:
+            out += [''] + [f'- {h}' for h in rest]
+        out.append('')
+    return '\n'.join(out)
+
+
+def write_guide(src=None):
+    p = os.path.join(src or folder(), 'GUIDE.md')
+    open(p, 'w', encoding='utf-8', newline='\n').write(guide(src))
+    return p
+
+
+def uses_library(gs_data):
+    """GearSwap files in that folder that are on GSD-Include."""
+    out = []
+    try:
+        names = os.listdir(gs_data)
+    except OSError:
+        return out
+    for n in names:
+        if n.lower().endswith('.lua') and n != ENTRY:
+            try:
+                with open(os.path.join(gs_data, n), encoding='utf-8', errors='replace') as f:
+                    if re.search(r"""include\(\s*['"]GSD-Include""", f.read()):
+                        out.append(n)
+            except OSError:
+                pass
+    return sorted(out)
+
+
+def ensure(gs_data=None):
+    """For a new player (or after an update): when a file in GearSwap's data folder is on GSD-Include, make sure the library is there and
+    whole (missing files put back, an older one updated). Returns (files on the library, files copied)."""
+    import paths
+    gs_data = gs_data or paths.gs_data()
+    users = uses_library(gs_data)
+    if not users:
+        return users, []
+    return users, install(gs_data)[1]

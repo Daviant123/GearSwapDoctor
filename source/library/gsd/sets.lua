@@ -103,8 +103,8 @@ local function defense(s)
     return s
 end
 
-local function kiting(s)
-    if state.Kiting.value and sets.Kiting then return set_combine(s, sets.Kiting) end
+local function kiting(s, idle)
+    if (state.Kiting.value or idle and gsd.moving and state.Kiting.auto ~= false) and sets.Kiting then return set_combine(s, sets.Kiting) end
     return s
 end
 
@@ -123,7 +123,7 @@ function gsd.idle_set()
     for _, g in ipairs(gsd.idle_groups or {}) do s = step(s, g) end
     s = gsd.content_step(s)                         -- (sets.idle.Sortie ... in that content: content.lua)
     s = defense(s)
-    s = kiting(s)
+    s = kiting(s, true)                             -- (running while idle: extras.lua)
     s = gsd.shared_idle(s)
     s = gsd.call(gsd.job.idle, s) or s
     if type(user_idle) == 'function' then s = gsd.call(user_idle, s) or s end
@@ -150,7 +150,7 @@ end
 
 function gsd.resting_set()
     gsd.trail = {'sets', 'resting'}
-    return step(sets.resting or {}, state.RestingMode.value)
+    return (step(sets.resting or {}, state.RestingMode.value))   -- (one value: step also returns a flag, equip() errors on it)
 end
 
 function gsd.status_set()
@@ -234,6 +234,7 @@ end
 function buff_change(buff, gain)
     if state.Buff[buff] ~= nil then state.Buff[buff] = gain end
     gsd.shared_buff_change(buff, gain)
+    gsd.call(gsd.extras_buff_change, buff, gain)
     gsd.call(gsd.job.buff_change, buff, gain)
     if type(user_buff_change) == 'function' then gsd.call(user_buff_change, buff, gain) end
 end

@@ -33,23 +33,47 @@ function Mode:options(...)
     self:_set_index(1)
     self.default = l[1]
 end
+-- Auto (auto.lua): a mode that can be Auto has it as one more choice. Leaving Auto goes to the value after the one Auto had picked
+-- (Auto (Normal) -> F9 -> Acc), and after the last value comes Auto again. On / off: Auto -> on -> off -> Auto.
+-- While it's Auto, .value is what Auto picked for now, so everything that reads .value works as before.
 function Mode:cycle()
-    if self.boolean then return self:toggle() end
+    if self.can_auto then
+        if self.auto then
+            self.auto = false
+            if self.boolean then self.value = true self.current = true return true end
+            self:_set_index(self.index % #self.list + 1)
+            return self.value
+        end
+        if (self.boolean and not self.value) or (not self.boolean and self.index == #self.list) then self.auto = true return self.value end
+    end
+    if self.boolean then self.value = not self.value self.current = self.value return self.value end
     self:_set_index(self.index % #self.list + 1)
     return self.value
 end
 function Mode:cycleback()
-    if self.boolean then return self:toggle() end
+    if self.can_auto then
+        if self.auto then
+            self.auto = false
+            if self.boolean then self.value = false self.current = false return false end
+            self:_set_index((self.index - 2) % #self.list + 1)
+            return self.value
+        end
+        if (self.boolean and self.value) or (not self.boolean and self.index == 1) then self.auto = true return self.value end
+    end
+    if self.boolean then self.value = not self.value self.current = self.value return self.value end
     self:_set_index((self.index - 2) % #self.list + 1)
     return self.value
 end
 function Mode:toggle()
     if not self.boolean then return self:cycle() end
+    self.auto = false
     self.value = not self.value
     self.current = self.value
     return self.value
 end
 function Mode:set(v)
+    if self.can_auto and tostring(v):lower() == 'auto' then self.auto = true return 'Auto' end
+    self.auto = false
     if self.boolean then
         if v == 'on' or v == 'true' or v == true then self.value = true
         elseif v == 'off' or v == 'false' or v == false then self.value = false end
@@ -62,17 +86,25 @@ function Mode:set(v)
     return nil                                     -- (not one of its values: unchanged)
 end
 function Mode:reset()
+    if self.can_auto then self.auto = self.auto_default end
     if self.boolean then self.value = self.default self.current = self.value return end
     self:_set_index(1)
 end
 function Mode:contains(v)
+    if self.can_auto and v == 'Auto' then return true end
     if self.boolean then return false end
     for _, x in ipairs(self.list) do if x == v then return true end end
     return false
 end
 function Mode:text()
-    if self.boolean then return self.value and 'on' or 'off' end
-    return tostring(self.value)
+    local t
+    if self.boolean then t = self.value and 'on' or 'off' else t = tostring(self.value) end
+    if self.auto then return 'Auto (' .. t .. ')' end
+    return t
+end
+-- this mode can be Auto (on: it starts on Auto)
+function Mode:allow_auto(on)
+    self.can_auto, self.auto, self.auto_default = true, on and true or false, on and true or false
 end
 
 ------------------------------------------------------------------------------------------------ helpers
@@ -235,7 +267,13 @@ function gsd.start()
     gsd.bind_keys()
     local mb = gsd.settings.macro
     if type(mb) == 'table' and mb.book then pcall(set_macro_page, mb.page or 1, mb.book) end
-    if type(gsd_features) == 'table' then pcall(include, 'gsd-features.lua') end    -- (GearSwap Doctor's features, on top)
+    if type(gsd_features) == 'table' and not gsd_feat then                          -- (GearSwap Doctor's features, on top, if the file hasn't read them)
+        local lib = gsd
+        pcall(include, 'gsd-features.lua')
+        if gsd ~= lib then gsd_feat, gsd = gsd, lib end   -- (the features file names its own table gsd too: it's kept as gsd_feat)
+    end
+    gsd.call(gsd.auto_start)                        -- (Auto for every mode: auto.lua)
+    gsd.call(gsd.extras_start)                      -- (your modes from last time, lockstyle, movement gear: extras.lua)
     gsd.update_haste()
     gsd.call(gsd.hud_start)                         -- (the on-screen box: hud.lua)
 end

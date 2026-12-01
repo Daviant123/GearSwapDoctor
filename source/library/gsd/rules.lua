@@ -114,7 +114,8 @@ function gsd.shared_precast(spell, map, ev)
 end
 
 function gsd.shared_post_precast(spell, map)
-    if state.TH.value and sets.TreasureHunter and spell.target and spell.target.type == 'MONSTER' and spell.type ~= 'WeaponSkill' then
+    if state.TH.value and sets.TreasureHunter and spell.target and spell.target.type == 'MONSTER' and spell.type ~= 'WeaponSkill'
+        and spell.skill ~= 'Geomancy' then          -- (a Geo- bubble keeps its handbell: a TH ammo would take it off)
         equip(sets.TreasureHunter)                  -- (tags the monster with your Treasure Hunter)
     end
 end
