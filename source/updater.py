@@ -58,6 +58,11 @@ FIXES = [('get_pdif.py',
           '        "Gokotai": {"Blade: Ku": 0.6},\n',
           '        "Gokotai": {"Blade: Ku": 0.6},\n'
           '        "Kaja Katana": {"Blade: Ku": 0.6}, "Kaja Knife": {"Evisceration": 0.5}, "Kaja Lance": {"Impulse Drive": 0.4},  # (GearSwap Doctor)\n'),
+         # gear that covers another slot: wsdist only knows the hooded cloaks. A piece GearSwap Doctor read from the game carries the slots it
+         # covers ("GSD blocks", a number: head 1, hands 2, legs 4, feet 8; Onca Suit "Cannot equip leggear", his report 2026-12-03), and a set with something in them is refused
+         ('wsdist.py',
+          '                            if (test_set["body"]["Name"] in ["Cohort Cloak","Cohort Cloak +1","Crepuscular Cloak","Twilight Cloak"]) and (test_set["head"]["Name"]!="Empty"):\n',
+          '                            if ((test_set["body"]["Name"] in ["Cohort Cloak","Cohort Cloak +1","Crepuscular Cloak","Twilight Cloak"]) and (test_set["head"]["Name"]!="Empty")) or any(test_set.get(_s, {}).get("Name", "Empty")!="Empty" for _g in test_set.values() for _i, _s in enumerate(("head", "hands", "legs", "feet")) if int(_g.get("GSD blocks", 0)) & (1 << _i)): # (GearSwap Doctor: Onca Suit and the like)\n'),
          # Naegling's weapon skill Attack +1 % per buff on you: wsdist always assumes 13 buffs. GearSwap Doctor counts them from the buffs
          # he picked (wsdist_runner.buff_count, abilities["Naegling buffs"]); without that count wsdist's 13 stays (2026-11-28)
          ('weaponskill_info.py',

@@ -52,7 +52,7 @@ end
 function gsd.job.handbell(set)
     local want = type(set) == 'table' and (set.range or set.ranged)
     local name = type(want) == 'table' and want.name or want
-    if is_bell(name) and owned(name) then return want end
+    if is_bell(name) and owned(name) then return name end   -- (by name only: augment text in the set could stop GearSwap matching it)
     for _, b in ipairs(BELLS) do if owned(b) then return b end end
     return nil
 end

@@ -500,16 +500,18 @@ def score(kind, gear, base, spell, need, solace=False):
     return s - 1000 * shortfall(t, need)
 
 
-BLOCK_RX = re.compile(r'cannot equip (headgear|handgear|leggear|footgear|hand or footgear|hand)', re.I)
-BLOCK_SLOTS = {'headgear': ('head',), 'handgear': ('hands',), 'hand': ('hands',), 'leggear': ('legs',), 'footgear': ('feet',), 'hand or footgear': ('hands', 'feet')}
+BLOCK_RX = re.compile(r'cannot equip ((?:head|hand|leg|foot)\w*(?:,? *(?:or )?(?:head|hand|leg|foot)\w*)*)', re.I)
+BLOCK_SLOTS = {'head': 'head', 'hand': 'hands', 'leg': 'legs', 'foot': 'feet'}
 
 
 def blocked_slots(text):
     """The slots a piece leaves no room for (his report 2026-11-14: "crepuscular cloak and sakpata's helm can't be equipped at the same time"): a
-    cloak's text says "Cannot equip headgear", some suits hand / leg / foot gear."""
+    cloak's text says "Cannot equip headgear", Onca Suit "Cannot equip leggear" (his report 2026-12-03), others "headgear or handgear",
+    "Hand, Leg, or Footgear"."""
     out = set()
     for m in BLOCK_RX.findall(text or ''):
-        out |= set(BLOCK_SLOTS[m.lower()])
+        for w in re.findall(r'head|hand|leg|foot', m.lower()):
+            out.add(BLOCK_SLOTS[w])
     return tuple(sorted(out))
 
 

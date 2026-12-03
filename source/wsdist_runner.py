@@ -1116,7 +1116,27 @@ def game_armor(name):
     e = {'Name': long_name(en), 'Name2': long_name(en), 'Jobs': [j for i, j in enumerate(JOB_BITS) if f.get('jobs', 0) & (1 << (i + 1))], 'GSD from game data': True}
     for k, v in text_stats(text).items():
         e[k] = e.get(k, 0) + v
+    if blocks_of(name):
+        # (Onca Suit: no leg gear with it - wsdist's check, updater.FIXES. A number - head 1, hands 2, legs 4, feet 8 - since wsdist adds up
+        # every value of a piece as a stat)
+        e['GSD blocks'] = sum(1 << BLOCK_ORDER.index(b) for b in blocks_of(name))
     return e
+
+
+BLOCK_ORDER = ('head', 'hands', 'legs', 'feet')
+
+
+def covers(e):
+    """The wsdist slots a wsdist entry covers (its 'GSD blocks' number)."""
+    n = int((e or {}).get('GSD blocks') or 0)
+    return [s for i, s in enumerate(BLOCK_ORDER) if n & (1 << i)]
+
+
+def blocks_of(name):
+    """The slots an item leaves no room for, from its game text ("Cannot equip leggear": Onca Suit, his report 2026-12-03; a cloak's headgear)."""
+    import healing
+    rec = _game_items().get((name or '').lower())
+    return healing.blocked_slots(rec[2]) if rec else ()
 
 
 def game_shield(name):

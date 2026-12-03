@@ -155,10 +155,12 @@ FEATURES = [
     {'key': 'weapons', 'title': 'Weapon lock (keep your TP)', 'group': 'Modes',
      'what': 'A key (or //gs c gsd weapons) locks your weapons so no set changes them - you don\'t lose TP when a set '
              'has other weapons. Bard: only main and sub are locked, so your instruments still change for songs '
-             '(one instrument for another keeps TP; a set with range="empty" loses it).',
-     # (BRD: never range - a range lock stops Marsyas / Loughnashade / Gjallarhorn for songs; the engine drops range / ammo for BRD too)
+             '(one instrument for another keeps TP; a set with range="empty" loses it). Geomancer: the same, so the '
+             'handbell still goes on for every Geo- / Indi- spell.',
+     # (BRD: never range - a range lock stops Marsyas / Loughnashade / Gjallarhorn for songs; GEO: never range - it kept the
+     #  handbell off Geo- / Indi- casts, his report 2026-12-01; the engine drops range / ammo for BRD and GEO too)
      'opts': [('slots', 'choice', 'Lock', 'main, sub, range', {'values': ['main, sub', 'main, sub, range', 'main, sub, range, ammo'],
-                                                                'job_default': {'BRD': 'main, sub'}}),
+                                                                'job_default': {'BRD': 'main, sub', 'GEO': 'main, sub'}}),
               ('start_locked', 'bool', 'Locked when the file loads', False, {}),
               ('key', 'key', 'Key', '(none)', {})],
      'jobs': MELEE, 'already': r"disable\(\s*['\"]main|WeaponLock|weapon_lock|lock_weapons"},
@@ -786,6 +788,44 @@ def install_engine(gs_data=None):
     if cur != src and (cur is None or engine_version(cur) <= engine_version(src)):
         open(dst, 'w', encoding='utf-8', newline='\n').write(src)
     return dst
+
+
+def uses_engine(gs_data):
+    """GearSwap files in that folder that include gsd-features.lua."""
+    out = []
+    try:
+        names = os.listdir(gs_data)
+    except OSError:
+        return out
+    for n in names:
+        if n.lower().endswith('.lua') and n.lower() != ENGINE_NAME:
+            try:
+                with open(os.path.join(gs_data, n), encoding='utf-8', errors='replace') as f:
+                    if re.search(r"include\(\s*['\"]gsd-features", f.read()):
+                        out.append(n)
+            except OSError:
+                pass
+    return sorted(out)
+
+
+def ensure_engine(gs_data=None):
+    """After an update of the Doctor (his request 2026-12-03): when files use the features, the shared code in GearSwap's data folder is
+    brought up to the Doctor's own (never over a newer one). Returns (files using it, updated?)."""
+    gs_data = gs_data or paths.gs_data()
+    users = uses_engine(gs_data)
+    if not users:
+        return users, False
+    dst = os.path.join(gs_data, ENGINE_NAME)
+    try:
+        before = open(dst, encoding='utf-8').read()
+    except OSError:
+        before = None
+    install_engine(gs_data)
+    try:
+        after = open(dst, encoding='utf-8').read()
+    except OSError:
+        after = None
+    return users, after != before
 
 
 def apply(path, conf, gs_data=None):

@@ -609,6 +609,9 @@ def build_one(rec, ctx):
                 out[gs] = doctor.gs_item(e, items)
         if (lambda v: v.get('name') if isinstance(v, dict) else v)(out.get('body')) in magic.HOODED:
             out.pop('head', None)
+        for e in best.values():                    # (Onca Suit: no leg gear with it, his report 2026-12-03)
+            for b in W.covers(e):
+                out.pop(W.GS_SLOT.get(b), None)
         return out, f"{magic.words(spell, opts)}: {dmg:,.0f} a cast"
     if how in ('points', 'magic'):
         pool = [c for c in cands if any(c['stats'].get(k) for k in POINTS.get(rec['kind'], {}))]

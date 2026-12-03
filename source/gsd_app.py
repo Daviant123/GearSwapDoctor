@@ -70,7 +70,7 @@ import wsdist_runner as W  # noqa: E402
 MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in game). It resists status effects - petrify, terror, '
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500}
-VERSION = '2.55.0'
+VERSION = '2.56.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -732,13 +732,21 @@ class App(tk.Tk):
     def _library_check(self):
         """A new player (or a new version of the Doctor): when GearSwap files are on GSD-Include, the library must be in GearSwap's data folder
         and whole - put it there / bring it up to date. It's the Doctor's own files (never a player's), so no question is asked."""
+        said = []
         try:
             users, copied = gsd_library.ensure(doctor.GS_DATA)
+            if copied:
+                said.append(f"GSD library updated in GearSwap's data folder ({len(copied)} files) for your {len(users)} file(s) on it")
         except Exception as e:
-            self.status.config(text=f'GSD library: could not check it ({e})')
-            return
-        if copied:
-            self.status.config(text=f"GSD library put in GearSwap's data folder ({len(copied)} files) for your {len(users)} file(s) on it.")
+            said.append(f'GSD library: could not check it ({e})')
+        try:                                    # (the features' shared code too, after an update of the Doctor - his request 2026-12-03)
+            fusers, updated = features.ensure_engine(doctor.GS_DATA)
+            if updated:
+                said.append(f'features code (gsd-features.lua) updated for your {len(fusers)} file(s) with features')
+        except Exception as e:
+            said.append(f'features code: could not check it ({e})')
+        if said:
+            self.status.config(text='; '.join(said) + ('. Type //gs reload in game.' if any('updated' in x for x in said) else '.'))
 
     def _load_items(self):
         try:
@@ -4069,6 +4077,11 @@ class App(tk.Tk):
         rec, cur, kind, base, spell, keep = ctx['rec'], ctx['cur'], ctx['rec']['kind'], ctx['base'], ctx['spell'], ctx['keep']
         best = ctx['best']
         best[slot] = c
+        for s_, x in list(best.items()):           # (Onca Suit takes the legs' place, a cloak the head's: the other piece comes off, 2026-12-03)
+            if x and s_ != slot and (s_ in (c.get('blocks') or ()) or slot in (x.get('blocks') or ())):
+                best[s_] = None
+                if self.heal_grid_best.picks.get(s_):
+                    self.heal_grid_best.picks[s_].set(PICK_ONE)
         for other in {'ear1': 'ear2', 'ear2': 'ear1', 'ring1': 'ring2', 'ring2': 'ring1'}.get(slot, '').split() or []:
             have = sum(n for k, n in ctx['counts'].items() if k.lower() == c['name'].lower()) or 1
             if have < 2 and best.get(other) and best[other]['name'] == c['name'] and best[other].get('augments') == c.get('augments'):
@@ -5977,6 +5990,7 @@ class App(tk.Tk):
             return
         ctx['picked'][slot] = c
         gear = dict(ctx['best'], **ctx['picked'])
+        gear = healing.uncovered(dict(gear, **{slot: c}))         # (a piece another covers isn't counted: Onca Suit's legs)
         try:
             text = ctx['line'](gear)
         except Exception as e:

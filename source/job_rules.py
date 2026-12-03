@@ -1,5 +1,5 @@
 """
-GearSwap Doctor: what a job needs left alone. His report 2026-11-01: "daviants gearswap for cor ... the gun keeps unequipping".
+GearSwap Doctor: what a job needs left alone. His report 2026-11-01: "the gearswap for cor ... the gun keeps unequipping".
 
 The Doctor did that. wsdist knows a gun only takes bullets ("Do not equip an ammo incompatible with your ranged weapon"), but his sets name no gun, so it saw an empty range slot and offered Ginsen,
 Floestone and Oshasha's Treatise. Those put in the ammo slot take the gun off. So: a job that keeps something in the range slot never gets ammo that doesn't go with it.

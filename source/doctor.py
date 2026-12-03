@@ -520,6 +520,7 @@ def ws_upgrades(loaded, job, sub, owned_ids, items, index, only=None, progress=N
             if _pairs_same(cur_pair, best_pair):
                 changes.pop(p1, None)
                 changes.pop(p2, None)
+        _cover(W, changes, best, cur)
         notes = notes + _am_notes(info)
         assumed = [f"{best[sl]['Name2']}" for sl in best if best[sl]['Name2'] != best[sl]['Name'] and W.GS_SLOT.get(sl) in changes]
         if assumed:
@@ -592,6 +593,7 @@ def magic_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, ene
         if assumed:
             notes = notes + ['augment path assumed: ' + ', '.join(assumed)]
         magic.hood_fix(changes, (best.get('body') or {}).get('Name'), cur.get('head') or magic.head_in(worn))
+        _cover(W, changes, best, cur)
         gain = (dmg - now) / now * 100 if now else 0
         dtf = _dt_fields(info, req)
         dt_fix = bool(req) and not dtf.get('dt_was_met') and changes
@@ -1268,6 +1270,17 @@ def tp_checked_text(f):
     return text
 
 
+def _cover(W, changes, best, cur):
+    """A piece that covers another slot (Onca Suit: no leg gear, his report 2026-12-03; a hooded cloak: no head): that slot goes empty, or
+    GearSwap would try to wear both."""
+    for e in (best or {}).values():
+        for b in W.covers(e):
+            gs = W.GS_SLOT.get(b)
+            if gs and (cur.get(b) and cur[b].get('Name') not in (None, 'Empty') or gs in changes):
+                changes[gs] = 'empty'
+    return changes
+
+
 def _tp_entry(W, s, label, cur, best, val, now, notes, items, metric, info, req):
     """The upgrade entry for one TP set ([] when nothing better was found)."""
     out = []
@@ -1286,6 +1299,7 @@ def _tp_entry(W, s, label, cur, best, val, now, notes, items, metric, info, req)
         if _pairs_same(cp_, bp_):
             changes.pop(p1, None)
             changes.pop(p2, None)
+    _cover(W, changes, best, cur)
     if metric == 'time':
         gain = (now - val) / now * 100 if now else 0          # faster to the weapon skill
         unit = 's'

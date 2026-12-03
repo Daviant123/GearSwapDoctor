@@ -1,4 +1,4 @@
---[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 15.
+--[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 16.
 
   GearSwap Doctor copies this file to Windower\addons\GearSwap\data. Your choices are not in here: they're in your
   job file, in the "GearSwap Doctor features" block at the end of it (gsd_features = {...}). Change them in
@@ -329,8 +329,9 @@ end
 local function weapons_lock(v)
     local slots = (cfg.weapons and cfg.weapons.slots) or { 'main', 'sub', 'range' }
     -- a Bard's instrument must still swap for songs (Marsyas, Loughnashade, Gjallarhorn): one instrument for another
-    -- keeps TP, so for BRD only main and sub are ever locked, whatever the saved choice says
-    if player and player.main_job == 'BRD' then
+    -- keeps TP, so for BRD only main and sub are ever locked, whatever the saved choice says. GEO the same: every Geo- /
+    -- Indi- cast needs its handbell in the range slot (the bell is its potency); a locked range kept the bell off (his report 2026-12-01)
+    if player and (player.main_job == 'BRD' or player.main_job == 'GEO') then
         local keep = {}
         for _, s in ipairs(slots) do if s ~= 'range' and s ~= 'ammo' then keep[#keep + 1] = s end end
         slots = keep
