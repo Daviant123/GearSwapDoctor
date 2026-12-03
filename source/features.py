@@ -57,6 +57,7 @@ MELEE = {'WAR', 'MNK', 'THF', 'PLD', 'DRK', 'BST', 'SAM', 'NIN', 'DRG', 'BLU', '
 CASTERS = {'WHM', 'BLM', 'RDM', 'SCH', 'GEO', 'SMN', 'BRD', 'BLU', 'RUN', 'PLD', 'NIN', 'DRK'}
 NUKERS = {'BLM', 'RDM', 'SCH', 'GEO', 'WHM', 'BLU', 'NIN', 'DRK', 'COR', 'RUN', 'PLD', 'SMN'}
 
+MANEUVER_PICKS = ['By the puppet', 'Fire', 'Ice', 'Wind', 'Earth', 'Thunder', 'Water', 'Light', 'Dark', 'None']
 BLU_HATE = 'Sheep Song, Soporific, Geist Wall, Stinking Gas, Jettatura, Blank Gaze'
 KEYS = ['(none)'] + [m + 'F' + str(n) for m in ('', 'Ctrl+', 'Alt+') for n in range(1, 13)]
 
@@ -390,6 +391,33 @@ FEATURES = [
               ('start', 'bool', 'On as soon as the file loads', False, {}),
               ('key', 'key', 'Key to turn it on / off', '(none)', {})],
      'jobs': {'WHM', 'RDM', 'SCH', 'PLD', 'BLU', 'RUN', 'DNC'}, 'already': r'AutoCureMode|auto_heal'},
+    # (his ask 2026-12-02: "now do the same for pup and its manuevers" + "also auto using assault and summon/deux"; from the old Selindrile
+    #  PUP files: check_maneuver (defaultManeuvers for each kind of puppet), check_auto_pet (Activate, Deus Ex Automata, Deploy), check_repair)
+    {'key': 'automaneuver', 'title': 'Puppetmaster: auto maneuvers', 'group': 'Fighting',
+     'what': 'Keeps your three maneuvers up. Leave the list empty and it picks them by your puppet\'s head and frame, as your old file did '
+             '(melee: Fire, Light, Water; ranged: Wind, Fire, Light; tank: Water, Fire, Light; magic: Ice, Ice, Dark; healer: Light, Dark, '
+             'Water; nuker: Ice, Dark, Light). Or pick your own: up to 3, the same one more than once if you like (Fire, Fire, Light); '
+             '"None" leaves that one out. One at a time, never mid-action. A key (or //gs c gsd '
+             'maneuvers) turns it on / off.',
+     'opts': [('man1', 'choice', 'Maneuver 1', 'By the puppet', {'values': MANEUVER_PICKS}),
+              ('man2', 'choice', 'Maneuver 2', 'By the puppet', {'values': MANEUVER_PICKS}),
+              ('man3', 'choice', 'Maneuver 3', 'By the puppet', {'values': MANEUVER_PICKS}),
+              ('when', 'choice', 'When', 'While the puppet fights', {'values': ['While the puppet fights', 'Always (not in town)']}),
+              ('start', 'bool', 'On as soon as the file loads', False, {}),
+              ('key', 'key', 'Key to turn it on / off', '(none)', {})],
+     'jobs': {'PUP'}, 'already': r'check_maneuver|AutoMan'},
+    {'key': 'autopet', 'title': 'Puppetmaster: auto Activate / Deploy / Repair', 'group': 'Fighting',
+     'what': 'No puppet out: Activate (or Deus Ex Automata when Activate is not ready). You fight and your puppet stands: Deploy on '
+             'your target. Puppet HP low: Repair (with an Automaton Oil in your inventory). Not in town, never mid-action. A key (or '
+             '//gs c gsd puppet) turns it on / off.',
+     'opts': [('activate', 'bool', 'Activate when there is no puppet', True, {}),
+              ('deus', 'bool', '...or Deus Ex Automata', True, {}),
+              ('deploy', 'bool', 'Deploy when you fight', True, {}),
+              ('repair', 'bool', 'Repair', True, {}),
+              ('repair_hpp', 'int', "Repair when the puppet's HP is below (%)", 45, {'lo': 10, 'hi': 90, 'step': 5}),
+              ('start', 'bool', 'On as soon as the file loads', False, {}),
+              ('key', 'key', 'Key to turn it on / off', '(none)', {})],
+     'jobs': {'PUP'}, 'already': r'check_auto_pet|AutoDeploy'},
     # (his request 2026-11-27 with three Bard guides: BG Wiki "Obamiwannabuffya" - Honor March "must be sung with Marsyas"; Aria of Passion
     #  can't be sung without Loughnashade (his own report 2026-11-24); Carnwenhan's song duration +50 % only counts while it's in your hand)
     {'key': 'songs', 'title': 'Bard: the right instrument for Honor March / Aria', 'group': 'Casting',
@@ -417,7 +445,7 @@ FEATURES = [
 ]
 BY_KEY = {f['key']: f for f in FEATURES}
 GROUPS = ['Safety', 'Healing', 'Fighting', 'Modes', 'Farming', 'Casting', 'Weapon skills', 'Comfort']
-KEY_CMD = {'dt': 'dt', 'th': 'th', 'weapons': 'weapons', 'reraise': 'reraise', 'box': 'box', 'autotank': 'tank', 'autobuff': 'buff', 'autoheal': 'heal'}
+KEY_CMD = {'dt': 'dt', 'th': 'th', 'weapons': 'weapons', 'reraise': 'reraise', 'box': 'box', 'autotank': 'tank', 'autobuff': 'buff', 'autoheal': 'heal', 'automaneuver': 'maneuvers', 'autopet': 'puppet'}
 
 
 def style_of(src):

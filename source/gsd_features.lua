@@ -1,4 +1,4 @@
---[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 14.
+--[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 15.
 
   GearSwap Doctor copies this file to Windower\addons\GearSwap\data. Your choices are not in here: they're in your
   job file, in the "GearSwap Doctor features" block at the end of it (gsd_features = {...}). Change them in
@@ -13,7 +13,7 @@
 ]]
 
 local cfg = gsd_features or {}
-local G = { version = 15, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
+local G = { version = 16, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
             low_hp = false, low_mp = false, locked = {}, skip = {}, binds = {}, pending = false, t = 0,
             dt = false, rr = false, wlock = false, th_mode = 'Off', th_on = false, ammo_warned = nil }
 gsd = G
@@ -318,7 +318,8 @@ function G.box_update()
     if on('haste') and G.haste_short then parts[#parts + 1] = G.haste_short end
     if on('acc') and G.acc_short then parts[#parts + 1] = G.acc_short end
     if on('warn') and G.warn_short and G.warn_short ~= '' then parts[#parts + 1] = G.warn_short end
-    for _, a in ipairs({ { 'autotank', 'tank', 'Tank' }, { 'autobuff', 'buff', 'Buff' }, { 'autoheal', 'heal', 'Heal' } }) do
+    for _, a in ipairs({ { 'autotank', 'tank', 'Tank' }, { 'autobuff', 'buff', 'Buff' }, { 'autoheal', 'heal', 'Heal' },
+                         { 'automaneuver', 'maneuver', 'Maneuvers' }, { 'autopet', 'pet', 'Puppet' } }) do
         if on(a[1]) and G.auto then parts[#parts + 1] = a[3] .. ': ' .. (G.auto[a[2]] and 'ON' or 'off') end
     end
     if G.box.text then G.box:text('GSD  ' .. table.concat(parts, '  |  ')) end
@@ -346,6 +347,8 @@ local HELP = {
     'acc - your accuracy and Double Attack now, and what they come from',
     'warn - your real hit rate on this monster and the damage taken you are wearing',
     'tank / buff / heal [on|off] - Auto tank (Flash, Provoke...), Auto buff (your own buffs), Auto healer (cures the party)',
+    'maneuvers / puppet [on|off] - Puppetmaster: Auto maneuvers, Auto puppet (Activate / Deus Ex Automata, Deploy, Repair)',
+    'maneuvers fire fire light - the maneuvers to keep up (up to 3; auto = by the puppet, none = leave one out)',
     'sneak / invis / deo / si - that spell on yourself with Accession (si = Sneak then Invisible)', 'macro - put your macro book and page on again',
 }
 function G.command(w)
@@ -389,7 +392,9 @@ function G.command(w)
             local list = (c == 'si' and { 'sneak', 'invisible' }) or { (c == 'invis' and 'invisible') or (c == 'deo' and 'deodorize') or c }
             G.acc_cast(list)
         end
-    elseif c == 'tank' or c == 'buff' or c == 'heal' then
+    elseif (c == 'maneuvers' or c == 'maneuver') and G.set_maneuvers(w) then
+        -- (//gs c gsd maneuvers fire fire light: pick them in game, until the file is loaded again)
+    elseif c == 'tank' or c == 'buff' or c == 'heal' or c == 'maneuvers' or c == 'maneuver' or c == 'puppet' or c == 'pet' then
         G.auto_toggle(c, v)
     elseif c == 'warn' then
         local rate, n, mob = G.hit_now()
@@ -1447,7 +1452,8 @@ end
 -- Reprisal, Phalanx kept up). Normal game commands only (/ma, /ja), one at a time: never mid-action, never while you run, never in town,
 -- not while you are Invisible (unless fighting). Something that doesn't go off (not learned yet, out of range...) is left alone for a minute.
 G.auto = { tank = on('autotank') and cfg.autotank.start == true, buff = on('autobuff') and cfg.autobuff.start == true,
-           heal = on('autoheal') and cfg.autoheal.start == true }
+           heal = on('autoheal') and cfg.autoheal.start == true, maneuver = on('automaneuver') and cfg.automaneuver.start == true,
+           pet = on('autopet') and cfg.autopet.start == true }
 G.auto_next, G.auto_skip, G.auto_sent = 0, {}, nil
 local TOWNS = {}
 for _, z in ipairs({ "Southern San d'Oria", "Northern San d'Oria", "Port San d'Oria", "Chateau d'Oraguille", 'Bastok Mines', 'Bastok Markets',
@@ -1514,7 +1520,7 @@ function G.auto_ready(x, p)
     end
     if buff('amnesia') or buff('impairment') then return false end
     local have = ff.get_abilities and ff.get_abilities()
-    if type(have) == 'table' and type(have.job_abilities) == 'table' then
+    if type(have) == 'table' and type(have.job_abilities) == 'table' and e.type ~= 'PetCommand' then
         local ok = false
         for _, id in pairs(have.job_abilities) do if id == x.id then ok = true break end end
         if not ok then return false end
@@ -1538,7 +1544,8 @@ local function has_buff(x, p)
 end
 
 local function use(x, target, now)
-    send_command(('input /%s "%s" %s'):format(x.kind, x.e.en, target))
+    local cmd = (x.e.prefix == '/pet' and '/pet') or ('/' .. x.kind)       -- (maneuvers and Deploy are pet commands)
+    send_command(('input %s "%s" %s'):format(cmd, x.e.en, target))
     G.auto_next = now + (x.kind == 'ma' and ((x.e.cast_time or 2) + 1.5) or 1.5)
     G.auto_sent = { name = x.e.en, t = now }
     return true
@@ -1644,8 +1651,125 @@ function G.auto_heal(p, now)
     return false
 end
 
+-- Puppetmaster (his ask 2026-12-02: "now do the same for pup and its manuevers" + "also auto using assault and summon/deux"; the old
+-- Selindrile PUP files: check_maneuver with defaultManeuvers per pet mode, check_auto_pet (Activate, Deus Ex Automata, Deploy), check_repair)
+local MAN_BUFF = { Fire = 300, Ice = 301, Wind = 302, Earth = 303, Thunder = 304, Water = 305, Light = 306, Dark = 307 }
+-- the old file's maneuvers for each kind of puppet (only the ones it kept up: Amount 1 or 2)
+local PUP_MANEUVERS = {
+    Melee = { 'Fire', 'Light', 'Water' }, Ranged = { 'Wind', 'Fire', 'Light' }, HybridRanged = { 'Fire', 'Light', 'Water' },
+    Tank = { 'Water', 'Fire', 'Light' }, LightTank = { 'Light', 'Dark', 'Water' }, Magic = { 'Ice', 'Ice', 'Dark' },
+    Heal = { 'Light', 'Dark', 'Water' }, Nuke = { 'Ice', 'Dark', 'Light' },
+}
+local function the_pet()
+    if type(pet) == 'table' and pet.isvalid then return pet end
+    return nil
+end
+-- what kind of puppet it is, from its head and frame (the old file's get_pet_mode)
+function G.pet_mode(pt)
+    local head, frame = pt and pt.head or '', pt and pt.frame or ''
+    if frame == 'Sharpshot Frame' then
+        return (head == 'Valoredge Head' or head == 'Harlequin Head') and 'HybridRanged' or 'Ranged'
+    elseif frame == 'Valoredge Frame' then
+        return head == 'Soulsoother Head' and 'Tank' or 'Melee'
+    elseif head == 'Sharpshot Head' or head == 'Stormwaker Head' then return 'Magic'
+    elseif head == 'Spiritreaver Head' then return 'Nuke'
+    elseif frame == 'Harlequin Frame' then return head == 'Harlequin Head' and 'Melee' or 'LightTank'
+    elseif head == 'Soulsoother Head' then return 'Heal'
+    elseif head == 'Valoredge Head' then return 'Melee' end
+    return 'Magic'
+end
+-- the maneuvers wanted, as {Fire = 1, Light = 1, Water = 1}: your own list, else by the puppet
+function G.maneuvers_wanted(pt)
+    local list = {}
+    local c = cfg.automaneuver or {}
+    local own = c.list
+    -- (the three dropdowns, Maneuver 1-3: a slot left on "By the puppet" takes the puppet's own for that place; "None" leaves it out)
+    local picks, any_pick, auto = {}, false, PUP_MANEUVERS[G.pet_mode(pt)] or {}
+    for i = 1, 3 do
+        local v = c['man' .. i]
+        if type(v) == 'string' and v ~= '' then
+            any_pick = true
+            if v == 'By the puppet' then picks[#picks + 1] = auto[i]
+            elseif v ~= 'None' then picks[#picks + 1] = v end
+        end
+    end
+    if any_pick then own = picks end
+    for _, n in ipairs(list_of(own)) do
+        local e = n:gsub('%s*[Mm]aneuver%s*$', ''):gsub('^%l', string.upper)
+        if MAN_BUFF[e] then list[#list + 1] = e end
+    end
+    if #list == 0 and not any_pick then list = auto end
+    local want, order = {}, {}
+    for i = 1, math.min(#list, 3) do
+        local e = list[i]
+        if not want[e] then order[#order + 1] = e end
+        want[e] = (want[e] or 0) + 1
+    end
+    return want, order
+end
+local function maneuvers_up(p)
+    local have, total = {}, 0
+    for e, id in pairs(MAN_BUFF) do
+        local n = 0
+        for _, b in pairs(p.buffs or {}) do if b == id then n = n + 1 end end
+        if n == 0 and not p.buffs then n = tonumber(buff(e .. ' Maneuver')) or (buff(e .. ' Maneuver') and 1 or 0) end
+        have[e], total = n, total + n
+    end
+    return have, total
+end
+
+function G.auto_maneuver(p, now)
+    if not (G.auto.maneuver and on('automaneuver')) then return false end
+    local pt = the_pet()
+    if not pt then return false end
+    if (cfg.automaneuver.when or 'While the puppet fights') == 'While the puppet fights' and pt.status ~= 'Engaged' then return false end
+    local want, order = G.maneuvers_wanted(pt)
+    local have, total = maneuvers_up(p)
+    for _, e in ipairs(order) do
+        if (have[e] or 0) < want[e] then
+            local x = find(e .. ' Maneuver')
+            if x and G.auto_ready(x, p) then return use(x, '<me>', now) end
+            return false                                   -- (no charge ready: wait)
+        end
+    end
+    return false
+end
+
+local OILS = { 'Automat. Oil +3', 'Automat. Oil +2', 'Automat. Oil +1', 'Automaton Oil' }
+local function have_oil()
+    local inv = type(player) == 'table' and player.inventory
+    if type(inv) ~= 'table' then return true end           -- (GearSwap hasn't read your bags: try)
+    for _, o in ipairs(OILS) do if inv[o] then return true end end
+    return false
+end
+
+function G.auto_puppet(p, now)
+    if not (G.auto.pet and on('autopet')) then return false end
+    local c, pt = cfg.autopet, the_pet()
+    if not pt then
+        if c.activate == false then return false end
+        local x = find('Activate')
+        if x and G.auto_ready(x, p) then return use(x, '<me>', now) end
+        x = c.deus ~= false and find('Deus Ex Automata')
+        if x and G.auto_ready(x, p) then return use(x, '<me>', now) end
+        return false
+    end
+    if c.repair ~= false and (pt.hpp or 100) > 0 and (pt.hpp or 100) < (c.repair_hpp or 45) and have_oil() then
+        local x = find('Repair')
+        if x and G.auto_ready(x, p) then return use(x, '<me>', now) end
+    end
+    if c.deploy ~= false and p.status == 1 and pt.status ~= 'Engaged' then
+        local t = windower.ffxi.get_mob_by_target('t')
+        if t and t.spawn_type == 16 and (t.hpp or 0) > 0 and math.sqrt(t.distance or 9999) <= 20 then
+            local x = find('Deploy')
+            if x and G.auto_ready(x, p) then return use(x, '<t>', now) end
+        end
+    end
+    return false
+end
+
 function G.auto_tick(p, now)
-    if not (G.auto.tank or G.auto.buff or G.auto.heal) then return end
+    if not (G.auto.tank or G.auto.buff or G.auto.heal or G.auto.maneuver or G.auto.pet) then return end
     local me = windower.ffxi.get_mob_by_target('me')
     local moving = false
     if me and G.auto_pos then moving = ((me.x - G.auto_pos.x) ^ 2 + (me.y - G.auto_pos.y) ^ 2) > 0.01 end
@@ -1659,16 +1783,36 @@ function G.auto_tick(p, now)
     if TOWNS[(world and world.area) or ''] then return end
     if p.status ~= 1 and (buff('invisible') or buff('sneak')) then return end
     if G.auto_heal(p, now) then return end
+    if G.auto_puppet(p, now) then return end
+    if G.auto_maneuver(p, now) then return end
     if G.auto_tank(p, now) then return end
     G.auto_buff(p, now)
 end
 
+local ELEMENTS = { fire = 'Fire', ice = 'Ice', wind = 'Wind', earth = 'Earth', thunder = 'Thunder', water = 'Water', light = 'Light', dark = 'Dark',
+                   auto = 'By the puppet', none = 'None' }
+function G.set_maneuvers(w)
+    if not on('automaneuver') or not ELEMENTS[low(w[3])] then return false end
+    local got = {}
+    for i = 1, 3 do
+        local e = ELEMENTS[low(w[i + 2])] or 'None'
+        cfg.automaneuver['man' .. i] = e
+        got[#got + 1] = e
+    end
+    cfg.automaneuver.list = nil
+    say('maneuvers: ' .. table.concat(got, ', '))
+    return true
+end
+
 function G.auto_toggle(which, v)
-    local key = ({ tank = 'autotank', buff = 'autobuff', heal = 'autoheal' })[which]
-    if not on(key) then say('the Auto ' .. which .. ' feature is off (turn it on in GearSwap Doctor)') return end
+    which = ({ maneuvers = 'maneuver', man = 'maneuver', puppet = 'pet', pup = 'pet' })[which] or which
+    local key = ({ tank = 'autotank', buff = 'autobuff', heal = 'autoheal', maneuver = 'automaneuver', pet = 'autopet' })[which]
+    if not key then return end
+    local word = ({ maneuver = 'maneuvers', pet = 'puppet' })[which] or which
+    if not on(key) then say('the Auto ' .. word .. ' feature is off (turn it on in GearSwap Doctor)') return end
     if v == 'on' then G.auto[which] = true elseif v == 'off' then G.auto[which] = false else G.auto[which] = not G.auto[which] end
     G.auto_skip = {}
-    say(('Auto %s %s'):format(which, G.auto[which] and 'ON' or 'off'))
+    say(('Auto %s %s'):format(word, G.auto[which] and 'ON' or 'off'))
     local lib = rawget(_G, 'gsd')                       -- (the GSD-Include box shows it too)
     if type(lib) == 'table' and lib ~= G and type(lib.hud_update) == 'function' then pcall(lib.hud_update) end
 end
@@ -1856,7 +2000,7 @@ function G.install()
         pcall(G.fights_flush)
         if G.box and G.box.destroy then G.box:destroy() end
     end)
-    if on('kiting') or on('lowhp') or on('refresh') or on('th') or on('aftermath') or on('haste') or on('fights') or on('tools') or on('acc') or on('warn') or on('react') or on('autotank') or on('autobuff') or on('autoheal') then
+    if on('kiting') or on('lowhp') or on('refresh') or on('th') or on('aftermath') or on('haste') or on('fights') or on('tools') or on('acc') or on('warn') or on('react') or on('autotank') or on('autobuff') or on('autoheal') or on('automaneuver') or on('autopet') then
         windower.raw_register_event('prerender', tick)
     end
     if on('tools') then windower.raw_register_event('outgoing text', function(o) pcall(tools_text, o) end) end

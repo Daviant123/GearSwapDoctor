@@ -12,7 +12,8 @@ local ORDER = {
 local SKIP = {RestingMode = true, PhysicalDefenseMode = true, MagicalDefenseMode = true}
 -- GearSwap Doctor's Auto tank / Auto buff / Auto healer (his ask 2026-12-02: "those features should show up on this"): a line each when the
 -- feature is on in the file; a click turns it on / off (//gs c gsd tank / buff / heal)
-local FEAT = {{'autotank', 'tank', 'Auto tank'}, {'autobuff', 'buff', 'Auto buff'}, {'autoheal', 'heal', 'Auto healer'}}
+local FEAT = {{'autotank', 'tank', 'Auto tank'}, {'autobuff', 'buff', 'Auto buff'}, {'autoheal', 'heal', 'Auto healer'},
+              {'automaneuver', 'maneuver', 'Auto maneuvers'}, {'autopet', 'pet', 'Auto puppet'}}
 local function feat()
     local f = rawget(_G, 'gsd_feat')
     if type(f) == 'table' and type(f.cfg) == 'table' and type(f.auto) == 'table' then return f end
