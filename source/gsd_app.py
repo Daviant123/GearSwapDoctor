@@ -70,7 +70,7 @@ import wsdist_runner as W  # noqa: E402
 MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in game). It resists status effects - petrify, terror, '
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500}
-VERSION = '2.53.0'
+VERSION = '2.54.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -444,6 +444,11 @@ def gs_slot(key):
     return gs_loader.SLOTS.get(str(key).lower())
 
 
+MR_UNSET = 'not set (as 10)'
+MR_HELP = ("Hoxne Earring's stats follow your Mastery Rank: all stats -30 at rank 1, +0 at rank 4, +5 at rank 5, up to +30 at rank 10. "
+           "Set each character's rank so the earring is judged at what it really gives. Press Save settings to keep it.")
+
+
 def load_settings():
     d = {'tp': 1500, 'enemy': 'Apex Toad', 'subs': {}, 'daily': True, 'character': None, 'tp_sets': True, 'ws_tp': 1000,
          'tp_metric': 'time', 'buffs': 'party', 'buffs_custom': W.buff_spec('party'), 'aftermath': 'auto'}
@@ -604,6 +609,7 @@ class App(tk.Tk):
         top.pack(fill='x')
         ttk.Label(top, text='Character').pack(side='left')
         self.who = tk.StringVar(value=self.cfg.get('character') if self.cfg.get('character') in self.chars else self.chars[0])
+        self.use_mastery()
         cb = SearchCombo(top, textvariable=self.who, values=self.chars, state='readonly', width=16)
         cb.pack(side='left', padx=6)
         cb.bind('<<ComboboxSelected>>', lambda e: self.change_character())
@@ -6250,6 +6256,18 @@ class App(tk.Tk):
         upd.pack(anchor='w', pady=(4, 0))
         ttk.Checkbutton(upd, text='When it opens, look on GitHub for a newer GearSwap Doctor', variable=self.cfg_app_updates).pack(side='left')
         ttk.Button(upd, text='Check for updates now', command=self.app_update_check).pack(side='left', padx=8)
+        mr = ttk.LabelFrame(tab, text='Mastery Rank (Hoxne Earring)', padding=8)
+        mr.pack(fill='x', pady=(0, 8))
+        self.cfg_mr = {}
+        saved = self.cfg.get('mastery_rank') or {}
+        for i, c in enumerate(self.chars):
+            ttk.Label(mr, text=c).grid(row=i // 4, column=(i % 4) * 2, sticky='e', padx=(8, 2), pady=2)
+            b = SearchCombo(mr, values=[MR_UNSET] + [str(n) for n in range(1, 11)], width=15, state='readonly')
+            b.set(str(saved[c]) if c in saved else MR_UNSET)
+            b.grid(row=i // 4, column=(i % 4) * 2 + 1, sticky='w')
+            ToolTip(b, MR_HELP)
+            self.cfg_mr[c] = b
+        ttk.Label(mr, text=MR_HELP, foreground='#666', wraplength=900).grid(row=(len(self.chars) + 3) // 4, column=0, columnspan=8, sticky='w', pady=(4, 0))
         ttk.Label(other, text='Characters found: ' + ', '.join(self.chars)).pack(anchor='w', pady=(6, 0))
         ttk.Label(other, text=('Item icons: ' + ('shown (wsdist icons32 folder found)' if os.path.isdir(ICONS)
                                else 'not shown (no icons32 folder in gearcheck\\wsdist)'))).pack(anchor='w')
@@ -6446,6 +6464,8 @@ class App(tk.Tk):
         self.cfg_profile_note.config(text=note + ' Press Save; the next check-up and Gear Optimization use it.')
 
     def save_cfg(self):
+        self.cfg['mastery_rank'] = {c: int(b.get()) for c, b in self.cfg_mr.items() if b.get().isdigit()}
+        self.use_mastery()
         self.cfg['tp'] = int(self.cfg_tp.get())
         self.cfg['enemy'] = self.cfg_enemy.get() or 'Apex Toad'
         self.cfg['subs'] = {j: cb.get() for j, cb in self.cfg_subs.items()}
@@ -6494,9 +6514,14 @@ class App(tk.Tk):
 
     def change_character(self):
         self.cfg['character'] = self.who.get()
+        self.use_mastery()
         save_settings(self.cfg)
         self.loaded.clear()
         self.show_last()
+
+    def use_mastery(self):
+        """The Mastery Rank saved for this character (Settings): Hoxne Earring is judged at it."""
+        W.MASTERY_RANK = (self.cfg.get('mastery_rank') or {}).get(self.who.get())
 
     def show_last(self):
         self.report = doctor.last_report(self.who.get())

@@ -1,4 +1,4 @@
---[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 12.
+--[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 14.
 
   GearSwap Doctor copies this file to Windower\addons\GearSwap\data. Your choices are not in here: they're in your
   job file, in the "GearSwap Doctor features" block at the end of it (gsd_features = {...}). Change them in
@@ -13,7 +13,7 @@
 ]]
 
 local cfg = gsd_features or {}
-local G = { version = 13, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
+local G = { version = 15, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
             low_hp = false, low_mp = false, locked = {}, skip = {}, binds = {}, pending = false, t = 0,
             dt = false, rr = false, wlock = false, th_mode = 'Off', th_on = false, ammo_warned = nil }
 gsd = G
@@ -45,15 +45,35 @@ function G.resolve(path)
 end
 
 -- a feature's gear: its own picks ({neck=..., waist=...}) or a set of the file ('sets.TreasureHunter')
+-- (a set none of whose gear you have - a kiting set named Blood Cuisses the character didn't own, so running changed nothing, 2026-12-02 -
+-- gives way to the feature's own picks)
+local BAGS = { 'inventory', 'wardrobe', 'wardrobe2', 'wardrobe3', 'wardrobe4', 'wardrobe5', 'wardrobe6', 'wardrobe7', 'wardrobe8' }
+function G.owned(name)
+    if type(name) == 'table' then name = name.name end
+    if type(name) ~= 'string' or name == '' or name == 'empty' then return false end
+    local low_name, seen = name:lower(), false
+    for _, b in ipairs(BAGS) do
+        local bag = type(player) == 'table' and rawget(player, b) or (type(player) == 'table' and player[b])
+        if type(bag) == 'table' then
+            seen = true
+            if bag[name] then return true end
+            for k in pairs(bag) do if type(k) == 'string' and k:lower() == low_name then return true end end
+        end
+    end
+    return not seen                                    -- (GearSwap hasn't read your bags: trust the set)
+end
+local function any_owned(t)
+    for _, v in pairs(t) do if G.owned(v) then return true end end
+    return false
+end
 local function gear_of(f)
     if type(f) ~= 'table' then return nil end
-    if type(f.set) == 'string' and f.set ~= '' then
-        local s = G.resolve(f.set)
-        if s then return s end
-    end
+    local s = type(f.set) == 'string' and f.set ~= '' and G.resolve(f.set) or nil
+    if s and (any_owned(s) or not has_gear(f.gear)) then return s end
     if has_gear(f.gear) then return f.gear end
-    return nil
+    return s
 end
+G.gear_of = gear_of
 local function put(f) local g = gear_of(f) if g then equip(g) return true end return false end
 
 local MAGIC_WS = {}
@@ -298,6 +318,9 @@ function G.box_update()
     if on('haste') and G.haste_short then parts[#parts + 1] = G.haste_short end
     if on('acc') and G.acc_short then parts[#parts + 1] = G.acc_short end
     if on('warn') and G.warn_short and G.warn_short ~= '' then parts[#parts + 1] = G.warn_short end
+    for _, a in ipairs({ { 'autotank', 'tank', 'Tank' }, { 'autobuff', 'buff', 'Buff' }, { 'autoheal', 'heal', 'Heal' } }) do
+        if on(a[1]) and G.auto then parts[#parts + 1] = a[3] .. ': ' .. (G.auto[a[2]] and 'ON' or 'off') end
+    end
     if G.box.text then G.box:text('GSD  ' .. table.concat(parts, '  |  ')) end
     if G.box.show and not G.hidden then G.box:show() end
 end
@@ -322,6 +345,7 @@ local HELP = {
     'haste - how much haste you have and what is still missing',
     'acc - your accuracy and Double Attack now, and what they come from',
     'warn - your real hit rate on this monster and the damage taken you are wearing',
+    'tank / buff / heal [on|off] - Auto tank (Flash, Provoke...), Auto buff (your own buffs), Auto healer (cures the party)',
     'sneak / invis / deo / si - that spell on yourself with Accession (si = Sneak then Invisible)', 'macro - put your macro book and page on again',
 }
 function G.command(w)
@@ -365,6 +389,8 @@ function G.command(w)
             local list = (c == 'si' and { 'sneak', 'invisible' }) or { (c == 'invis' and 'invisible') or (c == 'deo' and 'deodorize') or c }
             G.acc_cast(list)
         end
+    elseif c == 'tank' or c == 'buff' or c == 'heal' then
+        G.auto_toggle(c, v)
     elseif c == 'warn' then
         local rate, n, mob = G.hit_now()
         local ok, pd, md = pcall(G.dt_now)
@@ -1416,6 +1442,237 @@ function G.tools_after(spell)
 end
 
 -- every quarter second: moving or standing, low HP / MP, a Treasure Hunter tag that landed
+-- Auto tank / Auto buff / Auto healer (his request 2026-12-02: "the old pld lua had auto tank and auto buff features, i want those features
+-- added to the doctor ... add in a healer one too"; the old one was Selindrile's PLD.lua: Flash, then the sub job's enmity moves; Crusade,
+-- Reprisal, Phalanx kept up). Normal game commands only (/ma, /ja), one at a time: never mid-action, never while you run, never in town,
+-- not while you are Invisible (unless fighting). Something that doesn't go off (not learned yet, out of range...) is left alone for a minute.
+G.auto = { tank = on('autotank') and cfg.autotank.start == true, buff = on('autobuff') and cfg.autobuff.start == true,
+           heal = on('autoheal') and cfg.autoheal.start == true }
+G.auto_next, G.auto_skip, G.auto_sent = 0, {}, nil
+local TOWNS = {}
+for _, z in ipairs({ "Southern San d'Oria", "Northern San d'Oria", "Port San d'Oria", "Chateau d'Oraguille", 'Bastok Mines', 'Bastok Markets',
+    'Port Bastok', 'Metalworks', 'Windurst Waters', 'Windurst Walls', 'Port Windurst', 'Windurst Woods', 'Heavens Tower', 'Ru\'Lude Gardens',
+    'Upper Jeuno', 'Lower Jeuno', 'Port Jeuno', 'Selbina', 'Mhaura', 'Kazham', 'Norg', 'Rabao', 'Tavnazian Safehold', 'Aht Urhgan Whitegate',
+    'Al Zahbi', 'Nashmau', 'Western Adoulin', 'Eastern Adoulin', 'Celennia Memorial Library', 'Mog Garden', 'Leafallia', 'Chocobo Circuit',
+    "Southern San d'Oria [S]", 'Bastok Markets [S]', 'Windurst Waters [S]', 'Feretory' }) do TOWNS[z] = true end
+-- how much each cure gives, about (with some cure potency): the smallest one that covers what is missing is used
+local CURE_HP = { ['Cure'] = 100, ['Cure II'] = 200, ['Cure III'] = 400, ['Cure IV'] = 750, ['Cure V'] = 1050, ['Cure VI'] = 1350,
+    ['Wild Carrot'] = 300, ['Magic Fruit'] = 600, ['Plenilune Embrace'] = 750, ['Pollen'] = 60, ['Healing Breeze'] = 250, ['White Wind'] = 500,
+    ['Curaga'] = 150, ['Curaga II'] = 350, ['Curaga III'] = 600, ['Curaga IV'] = 900, ['Curaga V'] = 1200,
+    ['Curing Waltz'] = 150, ['Curing Waltz II'] = 300, ['Curing Waltz III'] = 550, ['Curing Waltz IV'] = 800, ['Curing Waltz V'] = 1000,
+    ['Divine Waltz'] = 300, ['Divine Waltz II'] = 600 }
+
+local IDX
+local function find(name)
+    local res = gearswap and gearswap.res
+    if type(res) ~= 'table' then return nil end
+    if not IDX then
+        IDX = {}
+        for _, kind in ipairs({ { 'spells', 'ma' }, { 'job_abilities', 'ja' } }) do
+            local t = res[kind[1]]
+            if type(t) == 'table' then
+                for id, e in pairs(t) do
+                    if type(e) == 'table' and type(e.en) == 'string' and not IDX[e.en:lower()] then IDX[e.en:lower()] = { e = e, kind = kind[2], id = e.id or id } end
+                end
+            end
+        end
+    end
+    return IDX[low(name)]
+end
+G.auto_find = find
+
+local function list_of(s)
+    local out = {}
+    if type(s) == 'table' then for _, x in ipairs(s) do out[#out + 1] = x end return out end
+    for part in tostring(s or ''):gmatch('[^,]+') do
+        local n = part:match('^%s*(.-)%s*$')
+        if n ~= '' then out[#out + 1] = n end
+    end
+    return out
+end
+
+-- can it go off now: learned / the job has it at your level, enough MP, ready, not silenced (spells) or amnesia (abilities)
+function G.auto_ready(x, p)
+    if not x or G.auto_skip[x.e.en] and G.auto_skip[x.e.en] > os.clock() then return false end
+    local e, ff = x.e, windower.ffxi
+    if x.kind == 'ma' then
+        if buff('silence') or buff('mute') or buff('omerta') then return false end
+        local known = ff.get_spells and ff.get_spells()
+        if type(known) == 'table' and not known[x.id] then return false end
+        if e.type == 'BlueMagic' and ff.get_mjob_data then              -- (blue magic: only the spells you have set)
+            local set_now = false
+            local mj = (p.main_job_id == 16 and ff.get_mjob_data()) or (p.sub_job_id == 16 and ff.get_sjob_data and ff.get_sjob_data()) or nil
+            for _, id in pairs((mj and mj.spells) or {}) do if id == x.id then set_now = true break end end
+            if mj and not set_now then return false end
+        end
+        local lv = e.levels or {}
+        local m, s = lv[p.main_job_id], lv[p.sub_job_id]
+        if not ((m and (m <= (p.main_job_level or 99) or (p.main_job_level or 0) >= 99)) or (s and s <= (p.sub_job_level or 0))) then return false end
+        if (e.mp_cost or 0) > ((p.vitals and p.vitals.mp) or 0) then return false end
+        local r = ff.get_spell_recasts and ff.get_spell_recasts() or {}
+        return (r[e.recast_id or x.id] or 0) == 0
+    end
+    if buff('amnesia') or buff('impairment') then return false end
+    local have = ff.get_abilities and ff.get_abilities()
+    if type(have) == 'table' and type(have.job_abilities) == 'table' then
+        local ok = false
+        for _, id in pairs(have.job_abilities) do if id == x.id then ok = true break end end
+        if not ok then return false end
+    end
+    if (e.tp_cost or 0) > ((player and player.tp) or (p.vitals and p.vitals.tp) or 0) then return false end
+    local r = ff.get_ability_recasts and ff.get_ability_recasts() or {}
+    return (r[e.recast_id] or 0) == 0
+end
+
+-- is its buff on you already (the buff the spell / ability gives, else one with its name)
+local function has_buff(x, p)
+    local st = x.e.status
+    if st then
+        for _, b in pairs(p.buffs or {}) do if b == st then return true end end
+        local res = gearswap and gearswap.res
+        local bn = res and res.buffs and res.buffs[st] and res.buffs[st].en
+        if bn and buff(bn) then return true end
+        if p.buffs then return false end
+    end
+    return buff(x.e.en) and true or false
+end
+
+local function use(x, target, now)
+    send_command(('input /%s "%s" %s'):format(x.kind, x.e.en, target))
+    G.auto_next = now + (x.kind == 'ma' and ((x.e.cast_time or 2) + 1.5) or 1.5)
+    G.auto_sent = { name = x.e.en, t = now }
+    return true
+end
+
+-- a precast of what we sent: it went off (nothing to skip)
+function G.auto_seen(spell)
+    if G.auto_sent and spell and spell.english == G.auto_sent.name then G.auto_sent = nil end
+end
+
+-- who it can be aimed at (GearSwap's resources give a set like {Self = true, Party = true}; the raw files a number of flags)
+local TARGET_BIT = { Self = 1, Player = 2, Party = 4, Ally = 8, NPC = 16, Enemy = 32 }
+local function aims(e, who)
+    local t = e.targets
+    if type(t) == 'table' then return t[who] == true end
+    if type(t) == 'number' then return math.floor(t / TARGET_BIT[who]) % 2 == 1 end
+    return false
+end
+local function enemy(x) return aims(x.e, 'Enemy') end
+
+function G.auto_tank(p, now)
+    if not (G.auto.tank and on('autotank')) or p.status ~= 1 then return false end
+    local t = windower.ffxi.get_mob_by_target('t')
+    if not t or t.spawn_type ~= 16 or (t.hpp or 0) == 0 or math.sqrt(t.distance or 9999) > (cfg.autotank.range or 18) then return false end
+    for _, n in ipairs(list_of(cfg.autotank.list)) do
+        local x = find(n)
+        if x and G.auto_ready(x, p) and (enemy(x) or not has_buff(x, p)) then return use(x, enemy(x) and '<t>' or '<me>', now) end
+    end
+    return false
+end
+
+function G.auto_buff(p, now)
+    if not (G.auto.buff and on('autobuff')) then return false end
+    local when = cfg.autobuff.when or 'Always'
+    local fighting = p.status == 1 or (player and player.in_combat)
+    if (when == 'While fighting' and not fighting) or (when == 'While engaged' and p.status ~= 1) then return false end
+    for _, n in ipairs(list_of(cfg.autobuff.list)) do
+        local x = find(n)
+        if x and not has_buff(x, p) and G.auto_ready(x, p) then return use(x, enemy(x) and '<t>' or '<me>', now) end
+    end
+    return false
+end
+
+-- the party members who need a cure: {name, hpp, missing, mob}
+local function hurt(p)
+    local cfg_h, out = cfg.autoheal, {}
+    local party = windower.ffxi.get_party and windower.ffxi.get_party()
+    if type(party) ~= 'table' then return out end
+    local keys = { 'p0', 'p1', 'p2', 'p3', 'p4', 'p5' }
+    if cfg_h.who == 'Only me' then keys = { 'p0' }
+    elseif cfg_h.who == 'Party and alliance' then
+        for _, a in ipairs({ 'a10', 'a11', 'a12', 'a13', 'a14', 'a15', 'a20', 'a21', 'a22', 'a23', 'a24', 'a25' }) do keys[#keys + 1] = a end
+    end
+    for _, k in ipairs(keys) do
+        local m = party[k]
+        if type(m) == 'table' and m.name and (m.hpp or 0) > 0 and (m.hpp or 100) < (cfg_h.hpp or 75) and type(m.mob) == 'table'
+                and math.sqrt(m.mob.distance or 9999) <= 20.4 then
+            local hp = m.hp or 0
+            local max = (m.hpp > 0) and math.floor(hp * 100 / m.hpp) or hp
+            out[#out + 1] = { name = m.name, hpp = m.hpp, missing = math.max(max - hp, 1), mob = m.mob }
+        end
+    end
+    table.sort(out, function(a, b) return a.hpp < b.hpp end)
+    return out
+end
+
+-- the smallest usable heal that covers what is missing, else the biggest usable one
+local function pick(names, missing, p)
+    local best, biggest
+    for _, n in ipairs(list_of(names)) do
+        local x = find(n)
+        if x and G.auto_ready(x, p) then
+            local hp = CURE_HP[x.e.en] or 500
+            if hp >= missing * 0.9 and (not best or hp < best.hp) then best = { x = x, hp = hp } end
+            if not biggest or hp > biggest.hp then biggest = { x = x, hp = hp } end
+        end
+    end
+    return (best or biggest or {}).x
+end
+
+function G.auto_heal(p, now)
+    if not (G.auto.heal and on('autoheal')) then return false end
+    local list = hurt(p)
+    if #list == 0 then return false end
+    local worst = list[1]
+    local aoe = cfg.autoheal.aoe or 3
+    if aoe > 0 and #list >= aoe and worst.mob.x then
+        local near, sum = 0, 0
+        for _, m in ipairs(list) do
+            if m.mob.x and ((m.mob.x - worst.mob.x) ^ 2 + (m.mob.y - worst.mob.y) ^ 2) <= 100 then near, sum = near + 1, sum + m.missing end
+        end
+        if near >= aoe then
+            local x = pick(cfg.autoheal.curagas, sum / near, p)
+            if x then return use(x, (aims(x.e, 'Party') and worst.name) or '<me>', now) end
+        end
+    end
+    local x = pick(cfg.autoheal.cures, worst.missing, p)
+    if x then
+        local self_only = not (aims(x.e, 'Party') or aims(x.e, 'Ally') or aims(x.e, 'Player'))
+        if self_only and worst.name ~= (player and player.name) then return false end
+        return use(x, self_only and '<me>' or worst.name, now)
+    end
+    return false
+end
+
+function G.auto_tick(p, now)
+    if not (G.auto.tank or G.auto.buff or G.auto.heal) then return end
+    local me = windower.ffxi.get_mob_by_target('me')
+    local moving = false
+    if me and G.auto_pos then moving = ((me.x - G.auto_pos.x) ^ 2 + (me.y - G.auto_pos.y) ^ 2) > 0.01 end
+    G.auto_pos = me and { x = me.x, y = me.y } or nil
+    if G.auto_sent and now - G.auto_sent.t > 4 then              -- (sent, never went off: leave it for a minute)
+        G.auto_skip[G.auto_sent.name] = now + 60
+        G.auto_sent = nil
+    end
+    if now < G.auto_next or moving or (p.status ~= 0 and p.status ~= 1) then return end
+    if midaction and midaction() then return end
+    if TOWNS[(world and world.area) or ''] then return end
+    if p.status ~= 1 and (buff('invisible') or buff('sneak')) then return end
+    if G.auto_heal(p, now) then return end
+    if G.auto_tank(p, now) then return end
+    G.auto_buff(p, now)
+end
+
+function G.auto_toggle(which, v)
+    local key = ({ tank = 'autotank', buff = 'autobuff', heal = 'autoheal' })[which]
+    if not on(key) then say('the Auto ' .. which .. ' feature is off (turn it on in GearSwap Doctor)') return end
+    if v == 'on' then G.auto[which] = true elseif v == 'off' then G.auto[which] = false else G.auto[which] = not G.auto[which] end
+    G.auto_skip = {}
+    say(('Auto %s %s'):format(which, G.auto[which] and 'ON' or 'off'))
+    local lib = rawget(_G, 'gsd')                       -- (the GSD-Include box shows it too)
+    if type(lib) == 'table' and lib ~= G and type(lib.hud_update) == 'function' then pcall(lib.hud_update) end
+end
+
 local function tick()
     local now = os.clock()
     if now - G.t < 0.25 then return end
@@ -1463,6 +1720,7 @@ local function tick()
     G.acc_tick(status)
     G.warn_tick(status, p)
     G.tools_tick()
+    G.auto_tick(p, now)
     if on('fights') and now - (G.fights_t or 0) > 60 then
         G.fights_t = now
         pcall(G.fights_flush)
@@ -1568,7 +1826,7 @@ function G.install()
     if G.installed then return end
     G.installed = true
     G.th_mode = (on('th') and cfg.th.mode) or 'Off'
-    wrap('precast', G.pre, function(spell) G.heal_pre(spell) G.keep_tp(spell) G.moonshade(spell) G.obi(spell) G.song_gear(spell)
+    wrap('precast', G.pre, function(spell) G.auto_seen(spell) G.heal_pre(spell) G.keep_tp(spell) G.moonshade(spell) G.obi(spell) G.song_gear(spell)
         if spell.action_type ~= 'Magic' and spell.action_type ~= 'Ranged Attack' then G.th_tag(spell) end
         G.overlay(true) end)
     wrap('midcast', nil, function(spell) G.mid(spell) G.heal_mid(spell) G.keep_tp(spell) G.song_gear(spell)
@@ -1598,7 +1856,7 @@ function G.install()
         pcall(G.fights_flush)
         if G.box and G.box.destroy then G.box:destroy() end
     end)
-    if on('kiting') or on('lowhp') or on('refresh') or on('th') or on('aftermath') or on('haste') or on('fights') or on('tools') or on('acc') or on('warn') or on('react') then
+    if on('kiting') or on('lowhp') or on('refresh') or on('th') or on('aftermath') or on('haste') or on('fights') or on('tools') or on('acc') or on('warn') or on('react') or on('autotank') or on('autobuff') or on('autoheal') then
         windower.raw_register_event('prerender', tick)
     end
     if on('tools') then windower.raw_register_event('outgoing text', function(o) pcall(tools_text, o) end) end

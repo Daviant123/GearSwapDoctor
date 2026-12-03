@@ -273,10 +273,37 @@ def augment_stats(augments):
     return out
 
 
+# The character's Mastery Rank (Settings, his request 2026-12-01): Hoxne Earring's stats follow it. None: judged as MR10, wsdist's best.
+MASTERY_RANK = None
+# BG Wiki (Hoxne Earring, 2026-12-01): All attributes -30 / -20 / -10 / +0 at ranks 1-4, then +5 per rank to +30 at 10 (wsdist lists 5-10)
+_HOXNE_LOW = {1: -30, 2: -20, 3: -10, 4: 0}
+_BASE_STATS = ('STR', 'DEX', 'AGI', 'VIT', 'INT', 'MND', 'CHR')
+
+
+def _by_mastery(entries):
+    """A Hoxne Earring at the character's Mastery Rank, or None (not that item, or no rank set)."""
+    mrs = [e for e in entries if re.search(r' MR\d+$', e.get('Name2', ''))]
+    if not mrs or not MASTERY_RANK:
+        return None
+    rank = max(1, min(10, int(MASTERY_RANK)))
+    want = f"{mrs[0]['Name']} MR{rank:02d}"
+    hit = next((e for e in mrs if e['Name2'] == want), None)
+    if hit is not None:
+        return hit
+    e = dict(min(mrs, key=lambda x: x['Name2']))
+    e['Name2'] = want
+    for st in _BASE_STATS:
+        e[st] = _HOXNE_LOW.get(rank, 0)
+    return e
+
+
 def _pick_variant(entries, augments=None):
     """One wsdist entry for an owned item: the plain one, else the one whose augments look like the set's, else the
     highest rank listed (R25 / R30 ...). An item whose augments name only a path ("Path: A", what the game shows on a ranked Ultimate Weapon)
     is the highest rank of that path: plain Tizona is the unranked one (DMG 147), his has Path: A (Tizona R15, DMG 165) - found 2026-11-21."""
+    mr = _by_mastery(entries)
+    if mr is not None:
+        return mr
     plain = [e for e in entries if e['Name2'] == e['Name']]
     if augments and plain:
         ranked = _by_path(entries, augments)

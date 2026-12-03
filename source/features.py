@@ -57,6 +57,7 @@ MELEE = {'WAR', 'MNK', 'THF', 'PLD', 'DRK', 'BST', 'SAM', 'NIN', 'DRG', 'BLU', '
 CASTERS = {'WHM', 'BLM', 'RDM', 'SCH', 'GEO', 'SMN', 'BRD', 'BLU', 'RUN', 'PLD', 'NIN', 'DRK'}
 NUKERS = {'BLM', 'RDM', 'SCH', 'GEO', 'WHM', 'BLU', 'NIN', 'DRK', 'COR', 'RUN', 'PLD', 'SMN'}
 
+BLU_HATE = 'Sheep Song, Soporific, Geist Wall, Stinking Gas, Jettatura, Blank Gaze'
 KEYS = ['(none)'] + [m + 'F' + str(n) for m in ('', 'Ctrl+', 'Alt+') for n in range(1, 13)]
 
 
@@ -344,6 +345,51 @@ FEATURES = [
               ('engaged', 'bool', 'Only while you are fighting', False, {}),
               ('say', 'bool', 'Say in the chat what it reacted to', False, {})],
      'already': r"sets_against_actions|register_event\(\s*'action'\s*,\s*action_event"},
+    # (his request 2026-12-02: "look at the old pld lua, it had auto tank and auto buff features, i want those features added to the doctor"
+    #  + "add in a healer one too". The old one was Selindrile's PLD.lua: AutoTankMode (Flash, then the sub job's enmity moves) and
+    #  AutoBuffMode (Crusade, Reprisal, Phalanx kept up, Majesty in fights).)
+    {'key': 'autotank', 'title': 'Auto tank: keep the monster on you (Flash, Provoke...)', 'group': 'Fighting',
+     'what': 'While you fight a monster, it uses the first thing on your list that is ready - Flash, then your sub job\'s enmity moves '
+             '(Provoke; with /BLU the area-of-effect blue magic in turn - Sheep Song, Soporific, Geist Wall, Stinking Gas - then Jettatura, Blank Gaze; '
+             'Stun...) - so the monster stays on you. Blue magic counts only when it is set. Things your job / sub job can\'t use are skipped. One at a time, '
+             'never mid-action or while you run. A key (or //gs c gsd tank) turns it on / off.',
+     # (the blue magic in the old file's order: Sheep Song, Soporific, Geist Wall, Stinking Gas (area of effect), then Jettatura, Blank Gaze)
+     'opts': [('list', 'text', 'Use, in this order (comma separated)', 'Flash, Provoke, ' + BLU_HATE + ', Stun, Animated Flourish, Swordplay',
+               {'job_default': {'RUN': 'Flash, Foil, Provoke, ' + BLU_HATE + ', Stun, Animated Flourish, Swordplay',
+                                'NIN': 'Provoke, ' + BLU_HATE + ', Stun, Animated Flourish',
+                                'WAR': 'Provoke, ' + BLU_HATE + ', Stun, Animated Flourish',
+                                'BLU': BLU_HATE + ', Provoke, Stun, Animated Flourish'}}),
+              ('range', 'int', 'Monster within (yalms)', 18, {'lo': 3, 'hi': 21, 'step': 1}),
+              ('start', 'bool', 'On as soon as the file loads', False, {}),
+              ('key', 'key', 'Key to turn it on / off', '(none)', {})],
+     'jobs': {'PLD', 'RUN', 'NIN', 'WAR', 'DRK', 'BLU'}, 'already': r'AutoTankMode|check_flash'},
+    {'key': 'autobuff', 'title': 'Auto buff: keep your own buffs up', 'group': 'Casting',
+     'what': 'Casts the buffs on your list on yourself whenever one is not up (Crusade, Reprisal, Phalanx...), and job abilities like Majesty. '
+             'Not in town, not while you are Invisible / Sneaked (unless fighting), never mid-action or while you run. Ones you can\'t use yet '
+             'are skipped. A key (or //gs c gsd buff) turns it on / off.',
+     'opts': [('list', 'text', 'Keep up (comma separated)', 'Phalanx, Aquaveil, Stoneskin',
+               {'job_default': {'PLD': 'Majesty, Crusade, Reprisal, Phalanx, Enlight II', 'RUN': 'Crusade, Phalanx, Temper, Refresh, Regen IV, Aquaveil',
+                                'RDM': 'Composure, Haste II, Refresh III, Phalanx, Temper II, Aquaveil, Stoneskin', 'WHM': 'Reraise IV, Protectra V, Shellra V, Auspice, Aquaveil',
+                                'SCH': 'Reraise III, Protect V, Shell V, Aquaveil, Stoneskin', 'BLU': 'Erratic Flutter, Barrier Tusk, Occultation, Nat. Meditation',
+                                'WAR': 'Berserk, Aggressor, Warcry', 'SAM': 'Hasso', 'DRK': 'Last Resort', 'GEO': 'Aquaveil, Stoneskin', 'BLM': 'Aquaveil, Stoneskin'}}),
+              ('when', 'choice', 'When', 'Always', {'values': ['Always', 'While fighting', 'While engaged']}),
+              ('start', 'bool', 'On as soon as the file loads', False, {}),
+              ('key', 'key', 'Key to turn it on / off', '(none)', {})],
+     'already': r'AutoBuffMode|buff_spell_lists'},
+    {'key': 'autoheal', 'title': 'Auto healer: cure the party', 'group': 'Healing',
+     'what': 'When someone in your party (or only you) is below the HP you set and in range, it cures them: the smallest cure that covers '
+             'what they are missing (no Cure VI on a scratch), and a Curaga when several hurt people stand together. It heals first, '
+             'before Auto tank and Auto buff. Never mid-action or while you run. A key (or //gs c gsd heal) turns it on / off.',
+     'opts': [('hpp', 'int', 'Cure when HP is below (%)', 75, {'lo': 20, 'hi': 95, 'step': 5}),
+              ('who', 'choice', 'Who', 'Party', {'values': ['Party', 'Party and alliance', 'Only me']}),
+              ('cures', 'text', 'Cures (comma separated)', 'Cure VI, Cure V, Cure IV, Cure III, Cure II, Cure',
+               {'job_default': {'BLU': 'Plenilune Embrace, Magic Fruit, Wild Carrot, Pollen', 'DNC': 'Curing Waltz V, Curing Waltz IV, Curing Waltz III, Curing Waltz II, Curing Waltz'}}),
+              ('curagas', 'text', 'Party cures (comma separated)', 'Curaga V, Curaga IV, Curaga III, Curaga II, Curaga',
+               {'job_default': {'BLU': 'White Wind, Healing Breeze', 'DNC': 'Divine Waltz II, Divine Waltz', 'RDM': '', 'PLD': '', 'RUN': ''}}),
+              ('aoe', 'int', 'Party cure when this many are hurt (0 = never)', 3, {'lo': 0, 'hi': 6, 'step': 1}),
+              ('start', 'bool', 'On as soon as the file loads', False, {}),
+              ('key', 'key', 'Key to turn it on / off', '(none)', {})],
+     'jobs': {'WHM', 'RDM', 'SCH', 'PLD', 'BLU', 'RUN', 'DNC'}, 'already': r'AutoCureMode|auto_heal'},
     # (his request 2026-11-27 with three Bard guides: BG Wiki "Obamiwannabuffya" - Honor March "must be sung with Marsyas"; Aria of Passion
     #  can't be sung without Loughnashade (his own report 2026-11-24); Carnwenhan's song duration +50 % only counts while it's in your hand)
     {'key': 'songs', 'title': 'Bard: the right instrument for Honor March / Aria', 'group': 'Casting',
@@ -371,7 +417,7 @@ FEATURES = [
 ]
 BY_KEY = {f['key']: f for f in FEATURES}
 GROUPS = ['Safety', 'Healing', 'Fighting', 'Modes', 'Farming', 'Casting', 'Weapon skills', 'Comfort']
-KEY_CMD = {'dt': 'dt', 'th': 'th', 'weapons': 'weapons', 'reraise': 'reraise', 'box': 'box'}
+KEY_CMD = {'dt': 'dt', 'th': 'th', 'weapons': 'weapons', 'reraise': 'reraise', 'box': 'box', 'autotank': 'tank', 'autobuff': 'buff', 'autoheal': 'heal'}
 
 
 def style_of(src):

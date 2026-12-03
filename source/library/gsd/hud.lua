@@ -10,6 +10,13 @@ local ORDER = {
     {'MagicBurst', 'Magic burst'}, {'TH', 'Treasure Hunter'}, {'Kiting', 'Kiting'},
 }
 local SKIP = {RestingMode = true, PhysicalDefenseMode = true, MagicalDefenseMode = true}
+-- GearSwap Doctor's Auto tank / Auto buff / Auto healer (his ask 2026-12-02: "those features should show up on this"): a line each when the
+-- feature is on in the file; a click turns it on / off (//gs c gsd tank / buff / heal)
+local FEAT = {{'autotank', 'tank', 'Auto tank'}, {'autobuff', 'buff', 'Auto buff'}, {'autoheal', 'heal', 'Auto healer'}}
+local function feat()
+    local f = rawget(_G, 'gsd_feat')
+    if type(f) == 'table' and type(f.cfg) == 'table' and type(f.auto) == 'table' then return f end
+end
 
 local function pos_file()
     local who = player and player.name or 'unknown'
@@ -51,6 +58,13 @@ local function shown_modes()
     for k in pairs(state) do if not seen[k] then rest[#rest + 1] = k end end
     table.sort(rest)
     for _, k in ipairs(rest) do add(k) end
+    local f = feat()
+    if f then
+        for _, a in ipairs(FEAT) do
+            local c = f.cfg[a[1]]
+            if type(c) == 'table' and c.on == true then out[#out + 1] = {feat = a[2], label = a[3]} end
+        end
+    end
     return out
 end
 
@@ -66,9 +80,15 @@ end
 
 function gsd.hud_text()
     gsd.hud.lines = shown_modes()
-    local rows = {(player and player.main_job or '') .. '/' .. (player and player.sub_job or '') .. '  (click: change)'}
+    if (gsd.now_set or '') == '' and gsd.status_set and gsd.trail_name then   -- (just loaded, nothing worn by it yet: the set it would wear)
+        if pcall(gsd.status_set) then gsd.now_set = gsd.trail_name() end
+    end
+    local now = (gsd.now_set or '') ~= '' and gsd.now_set or '-'
+    if #now > 60 then now = now:sub(1, 57) .. '...' end
+    local rows = {(player and player.main_job or '') .. '/' .. (player and player.sub_job or '') .. '  (click: change)', 'Wearing: ' .. now}
     for _, l in ipairs(gsd.hud.lines) do
-        rows[#rows + 1] = string.format('%-15s %s', l.label, value_text(l.name))
+        local v = l.feat and ((feat() and feat().auto[l.feat]) and 'ON' or 'off') or value_text(l.name)
+        rows[#rows + 1] = string.format('%-15s %s', l.label, v)
     end
     return table.concat(rows, '\n')
 end
@@ -83,10 +103,10 @@ local function line_at(x, y)
     if not t or not gsd.hud.shown or not t:hover(x, y) then return nil end
     local _, top = t:pos()
     local _, h = t:extents()
-    local n = #gsd.hud.lines + 1                 -- (the title line first)
+    local n = #gsd.hud.lines + 2                 -- (the title line and the set worn first)
     if not h or h <= 0 or not top then return nil end
-    local i = math.floor((y - top) / (h / n))    -- (0: the title)
-    return gsd.hud.lines[i]
+    local i = math.floor((y - top) / (h / n))    -- (0: the title, 1: the set worn)
+    return gsd.hud.lines[i - 1]
 end
 
 local down
@@ -104,7 +124,11 @@ local function mouse(kind, x, y)
         down = nil
         if math.abs(x - d[1]) <= 3 and math.abs(y - d[2]) <= 3 then
             local l = line_at(x, y)
-            if l then
+            if l and l.feat then
+                self_command('gsd ' .. l.feat)
+                gsd.hud_update()
+                return true
+            elseif l then
                 self_command((kind == 2 and 'cycle ' or 'cycleback ') .. l.name)
                 return true
             end

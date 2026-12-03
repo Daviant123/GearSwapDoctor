@@ -10,6 +10,25 @@
 -- A set that isn't there is skipped: the one above it is used.
 
 gsd.trail = {}                     -- (the names of the last set picked: //gs c show)
+gsd.now_set = ''                   -- (the set worn now, as a name: the box shows it on top, his ask 2026-12-02)
+
+-- the trail as the set's name: sets.engaged.Acc (defense PDT), sets.precast.WS["Savage Blade"]
+function gsd.trail_name()
+    local out = ''
+    for i, k in ipairs(gsd.trail) do
+        k = tostring(k)
+        if i == 1 then out = k
+        elseif k:sub(1, 1) == '(' then out = out .. ' ' .. k
+        elseif k:match('^[%a_][%w_]*$') then out = out .. '.' .. k
+        else out = out .. '["' .. k .. '"]' end
+    end
+    return out
+end
+
+local function worn()
+    gsd.now_set = gsd.trail_name()
+    if gsd.hud_update then gsd.call(gsd.hud_update) end
+end
 
 local function step(s, key)
     if key ~= nil and type(s) == 'table' and type(s[key]) == 'table' then
@@ -104,7 +123,10 @@ local function defense(s)
 end
 
 local function kiting(s, idle)
-    if (state.Kiting.value or idle and gsd.moving and state.Kiting.auto ~= false) and sets.Kiting then return set_combine(s, sets.Kiting) end
+    if (state.Kiting.value or idle and gsd.moving and state.Kiting.auto ~= false) and sets.Kiting then
+        gsd.trail[#gsd.trail + 1] = '(kiting)'
+        return set_combine(s, sets.Kiting)
+    end
     return s
 end
 
@@ -163,6 +185,7 @@ end
 function gsd.equip_status()
     if midaction and midaction() then return end   -- (never in the middle of an action: aftercast does it)
     equip(gsd.status_set())
+    worn()
 end
 
 ------------------------------------------------------------------------------------------------ GearSwap's hooks
@@ -178,7 +201,7 @@ function precast(spell)
     gsd.shared_precast(spell, map, ev)
     if not ev.cancel then run('precast', spell, map, ev) end
     if ev.cancel then cancel_spell() return end
-    if not ev.handled then equip(gsd.precast_set(spell, map)) end
+    if not ev.handled then equip(gsd.precast_set(spell, map)) worn() end
     run('post_precast', spell, map, ev)
     gsd.shared_post_precast(spell, map)
 end
@@ -189,7 +212,7 @@ function midcast(spell)
     run('midcast', spell, map, ev)
     if not ev.handled then
         local s = gsd.midcast_set(spell, map)
-        if s then equip(s) end
+        if s then equip(s) worn() end
     end
     run('post_midcast', spell, map, ev)
     gsd.shared_post_midcast(spell, map)
@@ -199,7 +222,7 @@ function aftercast(spell)
     local map = gsd.spell_map(spell)
     local ev = {cancel = false, handled = false}
     run('aftercast', spell, map, ev)
-    if not ev.handled and not (pet_midaction and pet_midaction()) then equip(gsd.status_set()) end
+    if not ev.handled and not (pet_midaction and pet_midaction()) then equip(gsd.status_set()) worn() end
 end
 
 function pet_midcast(spell)
@@ -208,12 +231,13 @@ function pet_midcast(spell)
     run('pet_midcast', spell, map, ev)
     if not ev.handled then
         local s = gsd.pet_midcast_set(spell, map)
-        if s then equip(s) end
+        if s then equip(s) worn() end
     end
 end
 
 function pet_aftercast(spell)
     equip(gsd.status_set())
+    worn()
 end
 
 function status_change(new, old)
