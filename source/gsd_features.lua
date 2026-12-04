@@ -1,4 +1,4 @@
---[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 16.
+--[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 17.
 
   GearSwap Doctor copies this file to Windower\addons\GearSwap\data. Your choices are not in here: they're in your
   job file, in the "GearSwap Doctor features" block at the end of it (gsd_features = {...}). Change them in
@@ -13,7 +13,7 @@
 ]]
 
 local cfg = gsd_features or {}
-local G = { version = 16, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
+local G = { version = 17, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
             low_hp = false, low_mp = false, locked = {}, skip = {}, binds = {}, pending = false, t = 0,
             dt = false, rr = false, wlock = false, th_mode = 'Off', th_on = false, ammo_warned = nil }
 gsd = G
@@ -1707,6 +1707,11 @@ function G.maneuvers_wanted(pt)
         want[e] = (want[e] or 0) + 1
     end
     return want, order
+end
+-- the puppet's own maneuvers now (for the on-screen box: "Auto (Fire)")
+function G.puppet_maneuvers()
+    local pt = the_pet()
+    return pt and PUP_MANEUVERS[G.pet_mode(pt)] or nil
 end
 local function maneuvers_up(p)
     local have, total = {}, 0

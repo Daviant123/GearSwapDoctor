@@ -56,6 +56,7 @@ local HELP = {
     '  Ctrl+F8 weapons (locks them), Alt+F8 magic burst, Win+F8 Treasure Hunter',
     'Commands: //gs c modes | show | cycle <mode> | set <mode> <value> | toggle <mode> | lock | unlock | update | hud',
     '  The on-screen box: click a mode to change it (right click: back), drag it to move it; //gs c hud hides / shows it',
+    '  Click its title line ([-] / [+]) or //gs c hud min to shrink it to one line and back; PUP: click Maneuver 1-3 to pick them',
     '  Your modes are kept for next time (gsd_settings.remember_modes = false: not); gsd_settings.lockstyle = <n>: that lockstyle set',
     '  Running while idle puts sets.Kiting on by itself (gsd_settings.auto_move = false: not)',
     '  Auto: every mode starts on Auto and picks for you (misses -> Acc, hit -> DT, low HP -> defense, skillchain -> burst ...);',
@@ -89,7 +90,8 @@ function self_command(command)
         gsd.zoned()
         return
     elseif c == 'hud' then
-        gsd.hud_toggle()
+        local w = (args[2] or ''):lower()
+        if w == 'min' or w == 'small' or w == 'big' then gsd.hud_minimize(w == 'small' and 'on' or w == 'big' and 'off' or nil) else gsd.hud_toggle() end
         return
     elseif c == 'lock' then
         disable('main', 'sub')
