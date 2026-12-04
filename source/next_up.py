@@ -318,7 +318,8 @@ def path(job, sub, main, off, ws, loaded, owned_ids, items, index, enemy='Apex T
             if gain is None:
                 continue
             key = b['Name2']
-            e = found.setdefault(key, {'name': b['Name2'], 'item': b['Name'], 'uses': [], 'gain': 0, 'yours': b['Name'].lower() in mine})
+            e = found.setdefault(key, {'name': b['Name2'], 'item': b['Name'], 'uses': [], 'gain': 0, 'yours': b['Name'].lower() in mine,
+                                       'covers': [W.GS_SLOT.get(x, x) for x in W.entry_covers(b)]})   # (Onca Suit: the legs come off)
             e['uses'].append((which, W.GS_SLOT[where], (cur.get(where) or {}).get('Name2', ''), gain))
             e['gain'] += gain
     steps = sorted((e for e in found.values() if e['gain'] > 0.5), key=lambda e: -e['gain'])
@@ -347,7 +348,8 @@ def path(job, sub, main, off, ws, loaded, owned_ids, items, index, enemy='Apex T
 
 def step_text(e):
     uses = '; '.join(f"{w.lower()} {gs}" + (f' (in place of {was})' if was else '') for w, gs, was, _g in e['uses'])
-    return f"{e['name']}: {uses}"
+    off = f" ({', '.join(e['covers'])} come off: nothing can be worn there with it)" if e.get('covers') else ''
+    return f"{e['name']}: {uses}{off}"
 
 
 # ------------------------------------------------------------------ sets that aren't about damage (cures, pets)

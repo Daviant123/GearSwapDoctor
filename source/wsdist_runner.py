@@ -94,6 +94,10 @@ def _add_set_bonuses(mods):
     plain = cls.add_gear_stats
 
     def add_gear_stats(self):
+        try:                                              # (the game's rule first: Onca Suit leaves no room for leg gear - his report 2026-12-03)
+            self.gearset = uncover(self.gearset, mods['gear'].Empty)
+        except Exception:
+            pass
         plain(self)
         try:
             for stat, v in gsd_gear.set_bonus_stats(self.gearset).items():
@@ -1130,6 +1134,36 @@ def covers(e):
     """The wsdist slots a wsdist entry covers (its 'GSD blocks' number)."""
     n = int((e or {}).get('GSD blocks') or 0)
     return [s for i, s in enumerate(BLOCK_ORDER) if n & (1 << i)]
+
+
+_COVERS = {}
+
+
+def entry_covers(e):
+    """The wsdist slots a wsdist entry leaves no room for: its 'GSD blocks' number, else its name's game text (wsdist's own cloaks)."""
+    got = covers(e)
+    if got:
+        return got
+    name = (e or {}).get('Name') or ''
+    if not name or name == 'Empty':
+        return []
+    if name not in _COVERS:
+        _COVERS[name] = [b for b in blocks_of(name) or blocks_of((e or {}).get('Name2') or '')]
+    return _COVERS[name]
+
+
+def uncover(gearset, empty):
+    """The set as the game wears it (his report 2026-12-03: "there are still instances that say onca suit is being used and not blocking out
+    the other gear slots"): a slot another worn piece covers is empty, so nothing is counted twice - every score (weapon skill, TP, nukes, the
+    upgrade paths that drop one piece into a set) goes through here. The covering piece stays, as in game."""
+    gone = {b for s, e in (gearset or {}).items() for b in entry_covers(e) if b != s}
+    if not any((gearset.get(b) or {}).get('Name', 'Empty') != 'Empty' for b in gone):
+        return gearset
+    g = dict(gearset)
+    for b in gone:
+        if b in g:
+            g[b] = empty
+    return g
 
 
 def blocks_of(name):

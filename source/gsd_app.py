@@ -70,7 +70,7 @@ import wsdist_runner as W  # noqa: E402
 MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in game). It resists status effects - petrify, terror, '
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500}
-VERSION = '2.56.0'
+VERSION = '2.57.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -2755,6 +2755,8 @@ class App(tk.Tk):
             for e in p['steps']:
                 n += 1
                 use = '; '.join(f"{w.lower()} set, {gs}" + (f" ({was})" if was else '') for w, gs, was, _g in e['uses'])
+                if e.get('covers'):                             # (Onca Suit: its gain is counted with no leg gear, and the legs must come off)
+                    use += f"; {', '.join(e['covers'])} off (it leaves no room)"
                 row = t.insert('', 'end', text=str(n), values=(e['name'] + ('  (you have it)' if e['yours'] else ''), use, f"+{e['gain']:,.0f}",
                                                                e.get('how', '')))
                 self.nx_wiki[row] = e.get('wiki')
