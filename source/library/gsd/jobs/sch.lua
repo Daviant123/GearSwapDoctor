@@ -24,6 +24,51 @@ function gsd.job.spell_map(spell, map)
     return map
 end
 
+-- Reraise needs Addendum: White (his ask 2026-12-04: "if i try to cast reraise or type reraise then light arts and addendum white
+-- mage both go off to cast it"): a Reraise without it is stopped, and Light Arts (if it isn't up), Addendum: White and the Reraise go
+-- off one after the other. //gs c reraise does the same with the best Reraise you know. Normal game commands only.
+local RERAISE = {{848, 'Reraise IV'}, {142, 'Reraise III'}, {141, 'Reraise II'}, {135, 'Reraise'}}
+local last_rr = -100
+
+local function best_reraise()
+    local ok, known = pcall(windower.ffxi.get_spells)
+    local r = rawget(_G, 'res')
+    local jid = player and player.main_job_id
+    for _, s in ipairs(RERAISE) do
+        local sp = r and r.spells and r.spells[s[1]]
+        local lv = sp and sp.levels and jid and sp.levels[jid]
+        if ok and type(known) == 'table' and known[s[1]] and lv and lv <= (player.main_job_level or 99) then return s[2] end
+    end
+    return 'Reraise'
+end
+
+local function now() return os.time() end
+
+function gsd.reraise(name)
+    name = name or best_reraise()
+    if player.main_job ~= 'SCH' or gsd.buff('Addendum: White') then
+        send_command('@input /ma "' .. name .. '" <me>')
+        return
+    end
+    last_rr = now()
+    local cmd = ''
+    if not gsd.buff('Light Arts') then cmd = 'input /ja "Light Arts" <me>; wait 1.5; ' end
+    cmd = cmd .. 'input /ja "Addendum: White" <me>; wait 1.5; input /ma "' .. name .. '" <me>'
+    gsd.say(name .. ': ' .. (gsd.buff('Light Arts') and '' or 'Light Arts, ') .. 'Addendum: White first')
+    send_command('@' .. cmd)
+end
+
+function gsd.job.precast(spell, map, ev)
+    if not (spell.english or ''):find('^Reraise') or player.main_job ~= 'SCH' or gsd.buff('Addendum: White') then return end
+    if now() - last_rr < 8 then return end               -- (it was just asked for: the game says what's wrong, no loop)
+    ev.cancel = true
+    gsd.reraise(spell.english)
+end
+
+function gsd.job.command(args)
+    if (args[1] or ''):lower() == 'reraise' then gsd.reraise() return true end
+end
+
 function gsd.job.post_precast(spell, map, ev)
     if spell.action_type ~= 'Magic' then return end
     if spell.type == 'WhiteMagic' and gsd.buff('Celerity') and sets.buff.Celerity then equip(sets.buff.Celerity) end

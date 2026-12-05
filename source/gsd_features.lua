@@ -1,4 +1,4 @@
---[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 17.
+--[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 19.
 
   GearSwap Doctor copies this file to Windower\addons\GearSwap\data. Your choices are not in here: they're in your
   job file, in the "GearSwap Doctor features" block at the end of it (gsd_features = {...}). Change them in
@@ -13,7 +13,7 @@
 ]]
 
 local cfg = gsd_features or {}
-local G = { version = 17, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
+local G = { version = 19, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
             low_hp = false, low_mp = false, locked = {}, skip = {}, binds = {}, pending = false, t = 0,
             dt = false, rr = false, wlock = false, th_mode = 'Off', th_on = false, ammo_warned = nil }
 gsd = G
@@ -69,6 +69,16 @@ end
 local function gear_of(f)
     if type(f) ~= 'table' then return nil end
     local s = type(f.set) == 'string' and f.set ~= '' and G.resolve(f.set) or nil
+    -- (both: the set, with the feature's own picks on top - a PUP sets.Kiting had Hermes' Sandals and no ring, so the Shneddick
+    -- Ring picked in the Features tab never went on, his report 2026-12-04)
+    if s and has_gear(f.gear) and any_owned(s) then
+        -- (a picked piece the set already has, in any slot, is left out: a WHM sets.Kiting has the ring as ring2 and the pick as
+        -- ring1, so the one ring was asked for in both slots and went on in neither, his report 2026-12-05)
+        local both, have = {}, {}
+        for k, v in pairs(s) do both[k] = v have[low(name_of(v))] = true end
+        for k, v in pairs(f.gear) do if G.owned(v) and not have[low(name_of(v))] then both[k] = v end end
+        return both
+    end
     if s and (any_owned(s) or not has_gear(f.gear)) then return s end
     if has_gear(f.gear) then return f.gear end
     return s
