@@ -60,6 +60,7 @@ import progression  # noqa: E402
 import idle     # noqa: E402
 import job_rules  # noqa: E402
 import set_name  # noqa: E402
+import set_paste  # noqa: E402
 import updater  # noqa: E402
 import app_update  # noqa: E402
 import gsd_convert  # noqa: E402
@@ -70,7 +71,7 @@ import wsdist_runner as W  # noqa: E402
 MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in game). It resists status effects - petrify, terror, '
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500}
-VERSION = '2.60.0'
+VERSION = '2.61.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -354,7 +355,8 @@ GUIDE = """How to use GearSwap Doctor
 5. "Build a set" makes a set the way you want it: pick a weapon skill or TP set, the weapon to use (main and sub),
    and how much damage taken (DT), physical (PDT) and magic damage taken (MDT) it must have. wsdist builds the best
    set from your own gear that has them. "Put it in this set" or "Save it as a new set". Tick "Remember" and the
-   check-ups keep to those numbers for that set from then on.
+   check-ups keep to those numbers for that set from then on. "Paste a set..." fills the best set's dropdowns from a set
+   you paste (copied from a GearSwap file) or from your last //gs export in game, and scores it against wsdist's best.
 
 6. "Healing" shows every healing set of a file: what it heals now, what is wasted over a cap, and what's missing. Pick a set, the
    spell, and what it must also have (enmity, damage taken ...), then "Build the best set from my gear".
@@ -4967,6 +4969,10 @@ class App(tk.Tk):
         self.sim_apply_btn.pack(side='left', padx=8)
         self.sim_new_btn = ttk.Button(btns, text='Save it as a new set...', command=self.sim_save_new, state='disabled')
         self.sim_new_btn.pack(side='left')
+        b3 = ttk.Button(btns, text='Paste a set...', command=self.sim_paste)
+        b3.pack(side='left', padx=(8, 0))
+        ToolTip(b3, 'Fills the dropdowns of the best set from a set you paste (copied from your GearSwap file), or from your last '
+                    '//gs export in game, instead of picking each item one by one. The set is scored again with it.')
         self.sim_status = ttk.Label(btns, text='Loading wsdist ...', wraplength=420, justify='left')
         self.sim_status.pack(side='left', padx=8)
         # His request 2026-11-01: tick which slots go in, for "Put it in this set" and "Save it as a new set"
@@ -5916,7 +5922,98 @@ class App(tk.Tk):
         self._sim_rescore = {'kind': 'cands', 'best': dict(best), 'picked': {}, 'cands': getattr(self, '_sim_cands', None) or [], 'line': line}
         self._sim_offer(path, now_gear, names, {}, keep_w)
 
-    def _sim_picked(self, slot, name):
+    def sim_paste(self):
+        """A box to paste a set into (a player's ask 2026-12-07: "a text paste box where I can just copy and paste a gear set I previously have
+        ... or let it import a set that's being exported from the game, like //gs export"): its items go in the best set's dropdowns."""
+        w = tk.Toplevel(self)
+        w.title('GearSwap Doctor - paste a set')
+        w.transient(self)
+        ttk.Label(w, text='Paste a set from your GearSwap file (sets.engaged = { head="...", ... }), or load the file //gs export made in game.\n'
+                          'Its gear goes in the dropdowns of "Best from your gear" and the set is scored again. The weapons stay as picked at the top.',
+                  justify='left').pack(anchor='w', padx=8, pady=(8, 4))
+        txt = tk.Text(w, width=90, height=18, font=('Courier New', 9))
+        txt.pack(fill='both', expand=True, padx=8)
+        note = ttk.Label(w, text='', foreground='#b36b00', wraplength=640, justify='left')
+        note.pack(anchor='w', padx=8, pady=4)
+        bar = ttk.Frame(w)
+        bar.pack(fill='x', padx=8, pady=(0, 8))
+
+        def last_export():
+            f = set_paste.latest_export(doctor.GS_DATA, self.who.get())
+            if not f:
+                note.config(text='No //gs export file yet. In game, put the set on and type //gs export, then press this again.')
+                return
+            try:
+                with open(f, encoding='utf-8', errors='replace') as fh:
+                    data = fh.read()
+            except OSError as e:
+                note.config(text=f'Could not read {f}: {e}')
+                return
+            txt.delete('1.0', 'end')
+            txt.insert('1.0', data)
+            note.config(text=f'Loaded {os.path.basename(f)}.')
+
+        def use():
+            msg = self._sim_paste_apply(txt.get('1.0', 'end'))
+            note.config(text=msg)
+            if msg.startswith('Done'):
+                w.after(1500, w.destroy)
+
+        ttk.Button(bar, text='Put it in the dropdowns', style='Big.TButton', command=use).pack(side='left')
+        b = ttk.Button(bar, text='Load my last //gs export', command=last_export)
+        b.pack(side='left', padx=8)
+        ToolTip(b, 'The newest file in GearSwap\\data\\export for this character (made in game by //gs export: the gear you have on).')
+        ttk.Button(bar, text='Close', command=w.destroy).pack(side='right')
+        txt.focus_set()
+
+    def _sim_paste_name(self, name, cb):
+        """The pasted name as the dropdown writes it (case, short / long name), or None when it isn't one of his items for that slot."""
+        low = name.lower()
+        for v in cb._all:
+            if v.lower() == low:
+                return v
+        items = self.items
+        for it in (items.find(name) if items else []) or []:
+            for v in cb._all:
+                if v.lower() in (it.get('en', '').lower(), it.get('enl', '').lower()):
+                    return v
+        return None
+
+    def _sim_paste_apply(self, text):
+        """The pasted set into the best set's dropdowns, scored once. Returns the words for the box."""
+        picks = set_paste.parse(text)
+        if not picks:
+            return 'No gear found in that. Paste a set like  sets.engaged = { head="Nyame Helm", body="..." }  or load your //gs export.'
+        grid = self.sim_grid_best
+        if not self._sim_view or not grid.picks:
+            return 'First press "3. Build the best set from my gear" (or Damage or safety?), then paste: the set goes in its dropdowns.'
+        put, weapons, missing = [], [], []
+        for slot, name in picks.items():
+            cb = grid.picks.get(slot)
+            if cb is None:
+                weapons.append(SLOT_TEXT.get(slot, slot))
+                continue
+            mine = self._sim_paste_name(name, cb)
+            if mine is None:
+                cb.configure(values=[name] + list(cb._all))
+                missing.append(name)
+            cb.set(mine or name)
+            self._sim_picked(slot, mine or name, rescore=False)
+            if mine is None:
+                self._sim_tips_best[slot] = '(pasted - not found in your bags)'
+            put.append(slot)
+        if not put:
+            return 'Nothing to put in: only weapons were in it (' + ', '.join(weapons) + '). Pick the weapons at the top.'
+        self._sim_slots_changed()
+        self._sim_rescore_run()
+        words = [f'Done: {len(put)} slot(s) filled, scored again (see "With your picks").']
+        if weapons:
+            words.append('Left as picked at the top: ' + ', '.join(weapons) + '.')
+        if missing:
+            words.append('Not found in your bags: ' + ', '.join(missing) + '.')
+        return ' '.join(words)
+
+    def _sim_picked(self, slot, name, rescore=True):
         """He picked an item for a slot from the dropdown: it's in the best set (and in what Put it in / Save it as use)."""
         if name == PICK_ONE or not self._sim_view:
             return
@@ -5931,10 +6028,11 @@ class App(tk.Tk):
             changes.pop(slot, None)
         self.sim_best = (path, set_path, changes) if changes else None
         self._sim_tips_best[slot] = '(your pick)'
-        self._sim_slots_changed()
-        self._sim_rescore_pick(slot, name)
+        if rescore:
+            self._sim_slots_changed()
+        self._sim_rescore_pick(slot, name, run=rescore)
 
-    def _sim_rescore_pick(self, slot, name):
+    def _sim_rescore_pick(self, slot, name, run=True):
         """wsdist scores the best set again with his picks in it: "With your picks: ..." under the result. An item wsdist doesn't know can't be
         scored (said so in the slot)."""
         ctx = getattr(self, '_sim_rescore', None)
@@ -5956,9 +6054,19 @@ class App(tk.Tk):
             entry = W.pick_variant(ents, W._bag_augs(name, items)) if ents else None
         if entry is None:
             self._sim_tips_best[slot] = "(your pick - wsdist doesn't know it, not in the numbers)"
-            self._sim_slots_changed()
+            if run:
+                self._sim_slots_changed()
             return
         ctx['picked'][ws_slot] = entry
+        if run:
+            self._sim_rescore_run()
+
+    def _sim_rescore_run(self):
+        """wsdist scores the best set with all his picks in it (a thread); "With your picks: ..." under the result."""
+        ctx = getattr(self, '_sim_rescore', None)
+        if not ctx or ctx.get('kind') == 'cands' or not ctx.get('picked'):
+            return
+        import wsdist_runner as W
         gear = dict(ctx['best'], **ctx['picked'])
         base = self.sim_result.cget('text').split('\nWith your picks')[0]
 
