@@ -71,14 +71,14 @@ import wsdist_runner as W  # noqa: E402
 MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in game). It resists status effects - petrify, terror, '
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500}
-VERSION = '2.61.0'
+VERSION = '2.62.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
 KIND_TEXT = {'broken': 'Broken', 'unknown': 'Misspelled', 'slot': 'Wrong slot', 'job': 'Wrong job',
-             'missing': 'Not owned', 'stored': 'In storage', 'ammo': 'Takes your gun / instrument off', 'setname': 'Set never used'}
+             'missing': 'Not owned', 'stored': 'In storage', 'ammo': 'Takes your gun / instrument off', 'setname': 'Set never used', 'noset': 'Set missing'}
 KIND_COLOR = {'broken': '#f4b4b4', 'unknown': '#f4b4b4', 'slot': '#f7d79a', 'job': '#f7d79a', 'missing': '#d9d9f7',
-              'stored': '#d9e9f7', 'ammo': '#f4b4b4', 'setname': '#f4b4b4'}
+              'stored': '#d9e9f7', 'ammo': '#f4b4b4', 'setname': '#f4b4b4', 'noset': '#f7d79a'}
 GRID = [['main', 'sub', 'range', 'ammo'], ['head', 'neck', 'ear1', 'ear2'], ['body', 'hands', 'ring1', 'ring2'],
         ['back', 'waist', 'legs', 'feet']]
 SLOT_TEXT = {'main': 'Main', 'sub': 'Sub', 'range': 'Range', 'ammo': 'Ammo', 'head': 'Head', 'neck': 'Neck', 'ear1': 'Ear 1',
@@ -135,7 +135,7 @@ WPN_AUTO = '(as in the file)'
 
 # How much each kind matters, and what it means / what to do, in plain words (his request 2026-10-30: "gearswap doctor
 # gui is not very user friendly and hard to understand. add in more things to help the user make decisions")
-KIND_LEVEL = {'broken': 'must', 'unknown': 'must', 'slot': 'should', 'job': 'should', 'stored': 'should', 'missing': 'info', 'ammo': 'must', 'setname': 'must'}
+KIND_LEVEL = {'broken': 'must', 'unknown': 'must', 'slot': 'should', 'job': 'should', 'stored': 'should', 'missing': 'info', 'ammo': 'must', 'setname': 'must', 'noset': 'should'}
 LEVEL_TEXT = {'must': 'Must fix', 'should': 'Should fix', 'info': 'Just so you know'}
 LEVEL_COLOR = {'must': '#d9534f', 'should': '#e0a030', 'info': '#9a9a9a', 'good': '#4caf50'}
 LEVEL_RANK = {'must': 0, 'should': 1, 'info': 2}
@@ -148,6 +148,9 @@ KIND_HELP = {
     'ammo_brd': ("A Bard's instrument is in the range slot: any ammo takes it off when that set goes on, so songs lose it (Honor March and "
                  "Aria of Passion can't even be sung). The Doctor never puts ammo in a Bard's set.",
                  'Ammo in a Bard set: your instrument comes off. Tick it to take the ammo off (ammo="empty").'),
+    'noset': ("A job that nukes (BLM, GEO, SCH, RDM) has no Elemental Magic set, so its nukes go off in the Fast Cast gear that "
+              "starts the cast - far weaker.",
+              "Make a nuke set (INT, Magic Attack Bonus, Magic Accuracy). Build a set can fill one from your own gear."),
     'broken': ("This set or file doesn't work. GearSwap stops reading the file there, or the set is used before it's made, "
                "so the gear in it is never worn.",
                "Open the file at the line shown in Details (or ask for help with it). This one can't be fixed with a click."),
@@ -1452,7 +1455,7 @@ class App(tk.Tk):
                        'The Upgrades tab lists them all with how big each gain is.', [('Open Upgrades', lambda: self.nb.select(self.tab_upgrades))])
         # 4. should fix
         for kind, title in (('stored', "item(s) are in storage, so GearSwap can't use them"), ('slot', 'item(s) are in the wrong slot'),
-                            ('job', "item(s) can't be worn by this job")):
+                            ('job', "item(s) can't be worn by this job"), ('noset', 'nuking job(s) with no nuke set')):
             if by.get(kind):
                 names = sorted({p['item'] for f, p in by[kind]})
                 self._card('should', f"{len(by[kind])} {title}", KIND_HELP[kind][0] + ' ' + KIND_HELP[kind][1]

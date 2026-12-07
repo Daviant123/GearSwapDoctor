@@ -376,7 +376,7 @@ def unit(row, r):
     return 'points'
 
 
-PET_FOCUS = ('Blood Pact', 'Ready', 'Geocolure', 'Indicolure', 'Wyvern breath')
+PET_FOCUS = ('Blood Pact', 'Ready', 'Geocolure', 'Indicolure', 'Entrust', 'Wyvern breath')
 
 
 def is_care(row):

@@ -476,7 +476,7 @@ GROUPS = {
     'blue magic': 'Blue magic (buffs, cures, accuracy)',
     'phantom roll': 'Rolls and Quick Draw', 'quick draw': 'Rolls and Quick Draw',
     'snapshot': 'Shooting', 'ranged shots': 'Shooting',
-    'songs': 'Songs', 'geocolure': 'Geomancy', 'indicolure': 'Geomancy', 'blood pact': 'Pets', 'ready': 'Pets',
+    'songs': 'Songs', 'geocolure': 'Geomancy', 'indicolure': 'Geomancy', 'entrust': 'Geomancy', 'blood pact': 'Pets', 'ready': 'Pets',
     'utsusemi': 'Ninjutsu', 'ninjutsu': 'Ninjutsu',
 }
 

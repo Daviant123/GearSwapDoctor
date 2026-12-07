@@ -34,6 +34,25 @@ EQUIP_BAGS = {'inventory', 'wardrobe', 'wardrobe2', 'wardrobe3', 'wardrobe4', 'w
 SKIP_NAMES = {'empty', '', 'none', 'remove'}
 
 
+_SIDES = None
+
+
+def ear_sides():
+    """{item id: 'ear2' / 'ear1'}: earrings whose text is all "Right ear:" / "Left ear:" (JSE earrings: Azimuth Earring +1 gives its
+    Geomancy skill only in the right ear - his GEO sets had it in the left, 2026-12-07)."""
+    global _SIDES
+    if _SIDES is None:
+        _SIDES = {}
+        path = os.path.join(WINDOWER or '', 'res', 'item_descriptions.lua')
+        if os.path.exists(path):
+            pat = re.compile(r'\s*\[(\d+)\] = \{id=\d+,en="(Right|Left) ear:')
+            for line in open(path, encoding='utf-8', errors='replace'):
+                m = pat.match(line)
+                if m:
+                    _SIDES[int(m.group(1))] = 'ear2' if m.group(2) == 'Right' else 'ear1'
+    return _SIDES
+
+
 class Items:
     """The game's item list (Windower's res/items.lua): names -> ids, slots, jobs."""
     def __init__(self, path=None):
@@ -279,6 +298,11 @@ def check(loaded, items, bags, job=None):
             bits = SLOT_BITS.get(slot, [])
             if bits and not any(it['slots'] & (1 << b) for it in found for b in bits):
                 add('slot', name, slot, s['path'], f"can't go in the {slot} slot")
+            if slot in ('ear1', 'ear2'):
+                side = next((ear_sides()[it['id']] for it in found if it['id'] in ear_sides()), None)
+                if side and side != slot:
+                    add('slot', name, slot, s['path'], f"works only in the {'right' if side == 'ear2' else 'left'} ear ({side}): in {slot} "
+                        f"its stats do nothing - swap the two earrings")
             if job and job in JOBS and not any(it['jobs'] & (1 << JOBS[job]) for it in found):
                 add('job', name, slot, s['path'], f"{job} can't wear it")
             if bags is not None:

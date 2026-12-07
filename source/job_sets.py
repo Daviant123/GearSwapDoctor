@@ -301,6 +301,10 @@ FOCUS = {
                   'how': 'Geomancy +n (Dunna, Idris) and Geomancy / Handbell skill (Luopan potency grows with it, to 900 in all).'},
     'Indicolure': {'pts': {'geomancy': 30, 'indi_dur': 3, 'geo_skill': 2, 'bell': 2, 'conserve': 0.3}, 'show': ['geomancy', 'indi_dur', 'geo_skill'],
                    'how': 'Geomancy +n and skill like a Geo- spell, plus Indicolure duration.'},
+    # (Entrust: an Indi- spell on a party member gets no Geomancy + from gear - BG Wiki Compendium of Colure, 2026-12-07 - so skill
+    # and duration only: Gada / Solstice, not Idris)
+    'Entrust': {'pts': {'indi_dur': 3, 'geo_skill': 2, 'bell': 2, 'conserve': 0.3}, 'show': ['indi_dur', 'geo_skill', 'bell'],
+                'how': 'An Indi- spell given with Entrust: Geomancy + from gear does nothing for it, so skill (to 900) and Indicolure duration.'},
     # ninjutsu
     'Utsusemi': {'pts': {'utsu': 40, 'fast': 1, 'haste': 1, 'nin_recast': 2, 'phys': 1, 'magic': 0.5}, 'show': ['utsu', 'fast', 'phys'],
                  'how': 'Utsusemi +n (one more shadow), then recast: Fast Cast and haste.'},
@@ -606,6 +610,8 @@ def focus_for(path, job=None):
         what = rest[1]
         if what == 'doom':
             return 'Doom'
+        if what == 'entrust' and job in ('GEO', ''):
+            return 'Entrust'
         if what.startswith('composure') and job == 'RDM':          # (Composure + Lethargy pieces: longer enhancing magic on others)
             return 'Enhancing duration'
         if what in ('sneak attack', 'sneakattack', 'sa'):
@@ -924,7 +930,7 @@ def numbers(gear, focus, ctx=None):
         n['song_skill'] = SONG_SKILL_BASE + t.get('sing', 0) + instrument_skill(gear, t)
         n['song_skill_cap'] = cap
         n['song_skill_use'] = 0 if cap is None else max(0, min(n['song_skill'], cap) - SONG_SKILL_BASE)
-    if focus in ('Geocolure', 'Indicolure'):
+    if focus in ('Geocolure', 'Indicolure', 'Entrust'):
         # (BG Wiki Category:Geomancy, 2026-11-29: Geomancy +n doesn't stack - the highest piece counts; Geomancy + Handbell skill reach full
         # potency at 900 combined (746 at level 99 with no gear or merits): skill past it does nothing)
         n['geomancy'] = max([c['stats'].get('geomancy', 0) for c in gear.values() if c] + [0])
@@ -1107,10 +1113,10 @@ def advice(n, focus):
     if f == 'Songs: buff' and n.get('song_skill_cap') and n.get('song_skill', 0) > n['song_skill_cap']:
         tips.append(f"Singing + instrument skill {n['song_skill']}: {n['song_skill'] - n['song_skill_cap']} past the song's cap of "
                     f"{n['song_skill_cap']} does nothing - those slots could carry All songs + or song duration")
-    if f in ('Geocolure', 'Indicolure') and n.get('geo_total', 0) > GEO_SKILL_CAP:
+    if f in ('Geocolure', 'Indicolure', 'Entrust') and n.get('geo_total', 0) > GEO_SKILL_CAP:
         tips.append(f"Geomancy + Handbell skill {n['geo_total']}: {n['geo_total'] - GEO_SKILL_CAP} past 900 does nothing (merits add up to 32 more) - "
-                    + ("those slots could carry Indicolure duration" if f == 'Indicolure' else "those slots could carry Conserve MP or damage taken"))
-    if f in ('Geocolure', 'Indicolure') and n.get('geo_total', 0) < GEO_SKILL_CAP - 40:
+                    + ("those slots could carry Indicolure duration" if f in ('Indicolure', 'Entrust') else "those slots could carry Conserve MP or damage taken"))
+    if f in ('Geocolure', 'Indicolure', 'Entrust') and n.get('geo_total', 0) < GEO_SKILL_CAP - 40:
         tips.append(f"Geomancy + Handbell skill {n['geo_total']} of 900: Indi- and Geo- spells are weaker under it (Azimuth Hood, Bagua Tunic, "
                     "Geo. Mitaines, Lifestream Cape, Dunna, Incanter's / Melic / Deceiver's Torque, Stikini, Fulla / Gna Earring add skill)")
     if f == 'Songs: dummy' and n.get('song_dur', 0):

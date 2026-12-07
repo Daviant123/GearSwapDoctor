@@ -338,8 +338,10 @@ def totals(gear):
     4-10 %: 2 per piece; artifact armor's accuracy; Souveran's damage taken ...)."""
     t = {}
     sets = False
-    for c in gear.values():
+    for slot, c in gear.items():
         if c:
+            if c.get('side') and slot in ('ear1', 'ear2') and slot != c['side']:
+                continue                     # (a "Right ear:" earring in the left ear gives nothing: Azimuth Earring's Geomancy skill)
             add(t, c['stats'])
             sets = sets or bool(c.get('set'))
     if sets:

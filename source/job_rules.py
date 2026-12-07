@@ -126,3 +126,19 @@ def ranged_for(job, entries, items, owned_ids):
     want = kinds[gun['Type']]
     ammo = [items.by_id[i] for i in owned_ids if items.by_id.get(i) and items.by_id[i].get('ammo_type') == want]
     return gun['Name'], (sorted(a['en'] for a in ammo)[0] if ammo else None)
+
+
+# Nuking jobs whose file has no nuke set (his GEO check 2026-12-07, BG Wiki "Compendium of Colure"): MyAlt's and MyBard's GEO
+# files had sets for everything but Elemental Magic, so every nuke went off in the Fast Cast gear put on at precast.
+NUKE_JOBS = ('BLM', 'GEO', 'SCH', 'RDM')
+NUKE_WORDS = ('elemental magic', 'elementalmagic', 'hightiernuke', 'lowtiernuke', 'elementalnuke')
+
+
+def nuke_set_missing(loaded, job):
+    """True for a BLM / GEO / SCH / RDM file with midcast sets but none for Elemental Magic (a stub file with no sets is left alone)."""
+    if (job or '').upper() not in NUKE_JOBS or loaded.error:
+        return False
+    mid = [s['path'].lower().replace('"', '').replace("'", '') for s in loaded.sets if s['path'].startswith('sets.midcast')]
+    if not mid:
+        return False
+    return not any(w in p for p in mid for w in NUKE_WORDS)

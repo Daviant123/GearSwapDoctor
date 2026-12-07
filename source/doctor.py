@@ -1517,6 +1517,10 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
                                               'detail': f'is not a real name, so GearSwap never uses this set. Rename: {new[5:]}'})
             except Exception:
                 pass
+        if job_rules.nuke_set_missing(loaded, job):
+            entry['problems'].append({'kind': 'noset', 'item': 'sets.midcast["Elemental Magic"]', 'slot': '', 'sets': [], 'fix': None,
+                                      'detail': "no nuke set: every nuke goes off in the Fast Cast gear put on to start the cast. "
+                                                "Make one (INT, Magic Attack Bonus, Magic Accuracy): Build a set can fill it from your gear"})
         for p in job_rules.ammo_problems(loaded, items, job, owned_ids):
             inst = p.get('what') == 'instrument'
             entry['problems'].append({'kind': 'ammo', 'item': p['item'], 'slot': 'ammo', 'sets': p['sets'], 'fix': p['fix'], 'what': p.get('what', 'gun'),
