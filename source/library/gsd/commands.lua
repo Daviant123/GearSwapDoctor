@@ -58,6 +58,7 @@ local HELP = {
     '  The on-screen box: click a mode to change it (right click: back), drag it to move it; //gs c hud hides / shows it',
     '  Click its title line ([-] / [+]) or //gs c hud min to shrink it to one line and back; PUP: click Maneuver 1-3 to pick them',
     '  Your modes are kept for next time (gsd_settings.remember_modes = false: not); gsd_settings.lockstyle = <n>: that lockstyle set',
+    '  //gs c sublimation (on/off) | refresh (on/off) | refresh add <name> / remove <name> / list / every <seconds>: Auto Sublimation, Auto Refresh',
     '  Running while idle puts sets.Kiting on by itself (gsd_settings.auto_move = false: not)',
     '  Auto: every mode starts on Auto and picks for you (misses -> Acc, hit -> DT, low HP -> defense, skillchain -> burst ...);',
     '    a key or click picks by hand, after the last value comes Auto again (gsd_settings.auto = false: start by hand)',
@@ -116,6 +117,7 @@ function self_command(command)
         after_change(name)
         return
     end
+    if gsd.care_command and gsd.care_command(args) then return end
     if gsd.call(gsd.job.command, args) then return end
     if type(user_command) == 'function' and gsd.call(user_command, args) then return end
     if c ~= 'gsd' then gsd.say('unknown command: ' .. tostring(command) .. ' (//gs c help)') end

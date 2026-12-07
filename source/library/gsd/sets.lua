@@ -196,6 +196,7 @@ local function run(hook, spell, map, ev)
 end
 
 function precast(spell)
+    gsd.call(gsd.care_seen, spell)
     local map = gsd.spell_map(spell)
     local ev = {cancel = false, handled = false}
     gsd.shared_precast(spell, map, ev)

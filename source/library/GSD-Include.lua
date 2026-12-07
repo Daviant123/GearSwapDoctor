@@ -21,7 +21,7 @@ Written for GearSwap Doctor; set names follow the usual GearSwap style (Mote's o
 Updated by GearSwap Doctor: don't edit it - your files are the job file and the _rules file.
 ]]
 
-GSD_VERSION = 4
+GSD_VERSION = 5
 
 if type(gsd) == 'table' and gsd.install and gsd.cfg then gsd_feat, gsd = gsd, nil end   -- (the Doctor's features file was read first: it keeps its own table)
 gsd = gsd or {}
@@ -35,5 +35,6 @@ include('gsd/content.lua')
 include('gsd/hud.lua')
 include('gsd/extras.lua')
 include('gsd/auto.lua')
+include('gsd/selfcare.lua')
 
 gsd.start()

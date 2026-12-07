@@ -113,6 +113,7 @@ local function shown_modes()
     for k in pairs(state) do if not seen[k] then rest[#rest + 1] = k end end
     table.sort(rest)
     for _, k in ipairs(rest) do add(k) end
+    for _, l in ipairs(gsd.care_lines and gsd.care_lines() or {}) do out[#out + 1] = l end   -- (Sublimation / Refresh: selfcare.lua)
     local f = feat()
     if f then
         for _, a in ipairs(FEAT) do
@@ -150,7 +151,8 @@ function gsd.hud_text()
     local rows = {'[-] ' .. job .. '  (click: change)', 'Wearing: ' .. now}
     for _, l in ipairs(gsd.hud.lines) do
         local v
-        if l.man then v = man_text(l.man)
+        if l.care then v = gsd.care_text(l.care)
+        elseif l.man then v = man_text(l.man)
         elseif l.feat then v = (feat() and feat().auto[l.feat]) and 'ON' or 'off'
         else v = value_text(l.name) end
         rows[#rows + 1] = string.format('%-15s %s', l.label, v)
@@ -193,6 +195,9 @@ local function mouse(kind, x, y)
             local l = line_at(x, y)
             if l and l.title then
                 gsd.hud_minimize()
+                return true
+            elseif l and l.care then
+                gsd.care_command({l.care})
                 return true
             elseif l and l.man then
                 gsd.hud_maneuver(l.man, kind == 5)

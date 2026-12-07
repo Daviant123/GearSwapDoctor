@@ -13,7 +13,7 @@
 ]]
 
 local cfg = gsd_features or {}
-local G = { version = 19, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
+local G = { version = 21, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
             low_hp = false, low_mp = false, locked = {}, skip = {}, binds = {}, pending = false, t = 0,
             dt = false, rr = false, wlock = false, th_mode = 'Off', th_on = false, ammo_warned = nil }
 gsd = G
@@ -160,9 +160,16 @@ local function untagged(target)
     if target.spawn_type and target.spawn_type ~= 16 then return false end
     return not G.tagged[target.id]
 end
+-- the on-screen box's Treasure Hunter line (GSD-Include) set to off by hand: no TH gear from here either (his report 2026-12-05:
+-- "treasure hunter option being off doesnt stop the treasure hunter set")
+function G.th_box_off()
+    local st = rawget(_G, 'state')
+    local m = type(st) == 'table' and rawget(st, 'TH')
+    return type(m) == 'table' and getmetatable(m) ~= nil and not m.auto and m.value == false
+end
 function G.th_tag(spell, casting)
     if not on('th') then return end
-    if G.th_mode == 'Off' then return end
+    if G.th_mode == 'Off' or G.th_box_off() then return end
     local t = spell.target
     if not t or t.type ~= 'MONSTER' then return end
     if spell.type == 'WeaponSkill' and not cfg.th.tag_ws then return end
@@ -219,7 +226,7 @@ function G.overlay(casting)
     if not casting then
         G.th_on = false
         if st == 'Engaged' then G.am_put() end
-        if on('th') and st == 'Engaged' and G.th_mode ~= 'Off' then
+        if on('th') and st == 'Engaged' and G.th_mode ~= 'Off' and not G.th_box_off() then
             local t = windower.ffxi.get_mob_by_target('t')
             if G.th_mode == 'Always' or (t and t.spawn_type == 16 and not G.tagged[t.id]) then
                 if put(cfg.th) then G.th_on = true end
@@ -1797,7 +1804,13 @@ function G.auto_tick(p, now)
     if now < G.auto_next or moving or (p.status ~= 0 and p.status ~= 1) then return end
     if midaction and midaction() then return end
     if TOWNS[(world and world.area) or ''] then return end
-    if p.status ~= 1 and (buff('invisible') or buff('sneak')) then return end
+    if buff('invisible') or buff('sneak') then return end        -- (his ask 2026-12-05: never under Sneak / Invisible, fighting or not)
+    if G.moving then return end
+    local lib = rawget(_G, 'gsd')                                 -- (the GSD-Include library: running / Kiting on there too)
+    if type(lib) == 'table' and lib ~= G and type(lib.hold_auto) == 'function' then
+        local ok, why = pcall(lib.hold_auto)
+        if ok and why then return end
+    end
     if G.auto_heal(p, now) then return end
     if G.auto_puppet(p, now) then return end
     if G.auto_maneuver(p, now) then return end

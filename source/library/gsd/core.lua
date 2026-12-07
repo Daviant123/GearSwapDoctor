@@ -33,15 +33,15 @@ function Mode:options(...)
     self:_set_index(1)
     self.default = l[1]
 end
--- Auto (auto.lua): a mode that can be Auto has it as one more choice. Leaving Auto goes to the value after the one Auto had picked
--- (Auto (Normal) -> F9 -> Acc), and after the last value comes Auto again. On / off: Auto -> on -> off -> Auto.
+-- Auto (auto.lua): a mode that can be Auto has it as one more choice: Auto -> first value -> ... -> last value -> Auto
+-- (Auto -> F9 -> Normal -> Acc -> Auto; every value can be picked by hand, whatever Auto had picked). On / off: Auto -> on -> off -> Auto.
 -- While it's Auto, .value is what Auto picked for now, so everything that reads .value works as before.
 function Mode:cycle()
     if self.can_auto then
         if self.auto then
             self.auto = false
             if self.boolean then self.value = true self.current = true return true end
-            self:_set_index(self.index % #self.list + 1)
+            self:_set_index(1)
             return self.value
         end
         if (self.boolean and not self.value) or (not self.boolean and self.index == #self.list) then self.auto = true return self.value end
@@ -55,7 +55,7 @@ function Mode:cycleback()
         if self.auto then
             self.auto = false
             if self.boolean then self.value = false self.current = false return false end
-            self:_set_index((self.index - 2) % #self.list + 1)
+            self:_set_index(#self.list)
             return self.value
         end
         if (self.boolean and self.value) or (not self.boolean and self.index == 1) then self.auto = true return self.value end
@@ -201,6 +201,15 @@ for _, z in ipairs({'Bastok Markets', 'Bastok Mines', 'Port Bastok', 'Metalworks
     'Bastok Markets [S]', 'Windurst Waters [S]', "Southern San d'Oria [S]", 'Leafallia', 'Chocobo Circuit'}) do
     gsd.towns[z] = true
 end
+-- no automatic casting (Auto Sublimation / Refresh, and GearSwap Doctor's Auto tank / buff / healer / maneuvers / puppet) while you
+-- run, while Kiting is on, or under Sneak / Invisible (his ask 2026-12-05: "if the character is running or in kiting then the auto
+-- things dont cast , or if sneak and invisible are on"). Returns why, or nil.
+function gsd.hold_auto()
+    if gsd.moving then return 'running' end
+    if state and type(state.Kiting) == 'table' and state.Kiting.value then return 'kiting' end
+    if gsd.buff and (gsd.buff('Sneak') or gsd.buff('Invisible')) then return 'sneak / invisible' end
+    return nil
+end
 function gsd.in_town() return world and gsd.towns[world.area or ''] or false end
 
 ------------------------------------------------------------------------------------------------ start-up
@@ -273,6 +282,7 @@ function gsd.start()
         if gsd ~= lib then gsd_feat, gsd = gsd, lib end   -- (the features file names its own table gsd too: it's kept as gsd_feat)
     end
     gsd.call(gsd.auto_start)                        -- (Auto for every mode: auto.lua)
+    gsd.call(gsd.care_start)                        -- (Auto Sublimation / Refresh: selfcare.lua)
     gsd.call(gsd.extras_start)                      -- (your modes from last time, lockstyle, movement gear: extras.lua)
     gsd.update_haste()
     gsd.call(gsd.hud_start)                         -- (the on-screen box: hud.lua)
