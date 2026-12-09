@@ -133,6 +133,9 @@ def load_bags(character, steward_chars=None):
     """{bag: {item id: count}} from Steward's saved copy (or findAll's), or None when there isn't one."""
     folder = steward_chars or os.path.join(WINDOWER, 'addons', 'Steward', 'data', 'chars')
     path = os.path.join(folder, character + '.lua')
+    if not os.path.exists(path) and not steward_chars:
+        # (no Steward file: an xigear export he imported on My gear, 2026-12-09 - xigear_import.py writes it in Steward's form)
+        path = os.path.join(paths.DATA, 'imported_chars', character + '.lua')
     if not os.path.exists(path):
         return None if steward_chars else _findall_bags(character)
     L = lupa.LuaRuntime(unpack_returned_tuples=True)
@@ -147,6 +150,16 @@ def load_bags(character, steward_chars=None):
         out['_nation'] = NATIONS.get(int(t.nation))
     global LAST_AUGS
     global LAST_RANKED
+    global LAST_PROFILE
+    global LAST_STORED
+    try:                                       # (Steward 1.2.3+: levels, job points, merits, master levels, race, Mastery Rank, a BLU's spells)
+        LAST_PROFILE = _profile_of(t)
+    except Exception:
+        LAST_PROFILE = {}
+    try:                                       # (gear put away: Mog House bags, Satchel/Sack/Case, Porter slips - owned, but not wearable now)
+        LAST_STORED = _stored_of(t)
+    except Exception:
+        LAST_STORED = {}
     try:                                       # (the augments in the same file: wsdist_runner picks a weapon's rank by them, "Path: A" -> Tizona R15)
         LAST_AUGS = _augs_of(t)
     except Exception:
@@ -160,26 +173,93 @@ def load_bags(character, steward_chars=None):
 # always called right after load_bags for the same character, and has no character of its own.
 LAST_AUGS = {}
 LAST_RANKED = False
+LAST_PROFILE = {}
+LAST_STORED = {}
+LAST_UNREAD = set()        # (item ids whose rank Steward couldn't read)
+BAG_NAMES = {'safe': 'Mog Safe', 'safe2': 'Mog Safe 2', 'storage': 'Storage', 'locker': 'Mog Locker', 'satchel': 'Mog Satchel',
+             'sack': 'Mog Sack', 'case': 'Mog Case'}
+
+
+def _profile_of(t):
+    """{'levels', 'jp', 'merits', 'ml', 'race', 'mastery', 'blu'} from Steward's saved copy ({} for an older Steward)."""
+    pr = t.profile if t is not None else None
+    if pr is None:
+        return {}
+    def d(x):
+        return {str(k): int(v) for k, v in x.items()} if x is not None else {}
+    return {'levels': d(pr.levels), 'jp': d(pr.jp), 'merits': d(pr.merits), 'ml': d(pr.ml) if pr.ml is not None else None,
+            'race': str(pr.race) if pr.race is not None else None, 'mastery': int(pr.mastery) if pr.mastery is not None else None,
+            'blu': [int(v) for v in pr.blu.values()] if pr.blu is not None else None}
+
+
+def _stored_of(t):
+    """{item id: ['Mog Safe', 'slip 12', ...]}: where his gear that isn't in the inventory or wardrobes is."""
+    out = {}
+    if t is None:
+        return out
+    for bag, items in (t.bags.items() if t.bags is not None else []):
+        b = str(bag)
+        if b in EQUIP_BAGS or not items:
+            continue
+        for iid in items.keys():
+            out.setdefault(int(iid), []).append(BAG_NAMES.get(b, b))
+    if t.slips is not None:
+        nums = slip_numbers()
+        for sid, ids in t.slips.items():
+            for iid in ids.values():
+                out.setdefault(int(iid), []).append(f'slip {nums.get(int(sid), sid)}')
+    return out
+
+
+_SLIPS = None
+
+
+def slip_numbers():
+    """{slip item id: its number} from Windower's res/slips.lua (Storage Slip 12 -> 12)."""
+    global _SLIPS
+    if _SLIPS is None:
+        _SLIPS = {}
+        try:
+            text = open(os.path.join(WINDOWER, 'res', 'slips.lua'), encoding='utf-8').read()
+            for n, iid in re.findall(r'\[(\d+)\] = \{id=\d+,en="[^"]*",ja="[^"]*",item_id=(\d+)', text):
+                _SLIPS[int(iid)] = int(n)
+        except OSError:
+            pass
+    return _SLIPS
+
+
+def ml_for(job, default=20):
+    """His master level on this job (Steward's profile), else the default (20, what wsdist uses)."""
+    ml = (LAST_PROFILE or {}).get('ml')
+    if ml and (job or '').upper() in ml:
+        return int(ml[(job or '').upper()])
+    return default
 NATIONS = {0: "San d'Oria", 1: 'Bastok', 2: 'Windurst'}
 
 
-def _augs_of(t):
+def _augs_of(t, all_bags=False):
+    if not all_bags:
+        LAST_UNREAD.clear()
     out = {}
     if t is None or t.augs is None:
         return out
     for bag, items in t.augs.items():
-        if str(bag) not in EQUIP_BAGS or not items:
+        if (str(bag) not in EQUIP_BAGS and not all_bags) or not items:
             continue
         for iid, copies in items.items():
-            have = out.setdefault(int(iid), [])
             for c in copies.values():
                 a = [str(x) for x in c.values()]
+                if a and all(x.startswith('Raw:') for x in a):     # (Steward 1.2.3: data it couldn't read: rank unknown, not augments)
+                    if not all_bags:
+                        LAST_UNREAD.add(int(iid))
+                    continue
+                have = out.setdefault(int(iid), [])
                 if a and a not in have:
                     have.append(a)
     return out
 
 
-def load_augments(character, steward_chars=None):
+def load_augments(character, steward_chars=None, all_bags=False):
     """{item id: [[augment, ...], ...]}: the augments on his own gear in the inventory and wardrobes, as Steward saved them (Steward 1.2.0+, 2026-11-13).
     {} when the saved copy has none (an older Steward, or findAll's copy): then only the augments his GearSwap files name are known."""
     folder = steward_chars or os.path.join(WINDOWER, 'addons', 'Steward', 'data', 'chars')
@@ -191,7 +271,7 @@ def load_augments(character, steward_chars=None):
         t = lupa.LuaRuntime(unpack_returned_tuples=True).execute(open(path, encoding='utf-8').read())
     except Exception:
         return out
-    return _augs_of(t)
+    return _augs_of(t, all_bags)
 
 
 def job_of(filename):

@@ -26,10 +26,22 @@ FAMILIES = [
 ]
 
 
+def put_away(it):
+    """'You have it: Mog Safe, slip 15 - take it out', or '' (Steward's saved bags of the character read last)."""
+    where = (checks.LAST_STORED or {}).get(it.get('id'))
+    if not where:
+        return ''
+    return 'You have it: ' + ', '.join(sorted(set(where))) + (' - take it out at the Porter Moogle' if any(w.startswith('slip') for w in where)
+                                                                else ' - put it in your wardrobe')
+
+
 def how(it, job=None):
     """(where it comes from, its BG Wiki page) for an item of the game's list."""
     low, short = it['enl'].lower(), it['en'].lower()
     wiki = progression._wiki_page(it['enl'].title().replace("'S", "'s"))
+    where = put_away(it)
+    if where:                         # (his own copy, put away: Mog House bags, Satchel / Sack / Case, Porter slips - 2026-12-09)
+        return where, wiki
     for label, prefix, nm in progression.ODYSSEY:
         if low.startswith(prefix):
             return f'Odyssey: Sheol Gaol, {nm} (upgrade with its materials for ranks)', wiki

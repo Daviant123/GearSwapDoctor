@@ -11,6 +11,7 @@ sets, which spell judges each one, the abilities that go with it, and lets the w
   best_set(...) / value(...)  wsdist's best set from his gear for that spell / the set as it is
 """
 import contextlib
+import checks  # noqa: E402
 import io
 import os
 import re
@@ -372,15 +373,16 @@ def plan(job, sub, gear, weapon_sets, owned_ids, items, index, free=None):
 def _setup(job, sub, current, enemy_name, buffs, opts):
     import wsdist_runner as W
     mods = _hook()
-    stats, debuffs, _aftermath = W.buff_stats(buffs)
+    stats, debuffs, _aftermath = W.buff_stats(buffs, job)
     enemy = W._enemy(enemy_name, debuffs)
     empty = mods['gear'].Empty
     start = {slot: current.get(slot) or empty for slot in W.SLOT_MAP.values()}
     return mods, stats, enemy, empty, start
 
 
-def value(job, sub, spell, current, enemy_name='Apex Toad', ml=20, buffs=None, opts=None, info=None):
+def value(job, sub, spell, current, enemy_name='Apex Toad', ml=None, buffs=None, opts=None, info=None):
     """The average damage of one cast with this set."""
+    ml = checks.ml_for(job) if ml is None else ml     # (his master level on this job, from Steward's profile; else 20)
     import wsdist_runner as W
     opts = opts or {}
     mods, stats, enemy, empty, start = _setup(job, sub, current, enemy_name, buffs, opts)
@@ -403,9 +405,10 @@ def _spell_type(spell):
     return 'Blue Magic' if spell in _blue_names() else 'Elemental Magic'
 
 
-def best_set(job, sub, spell, owned, current, enemy_name='Apex Toad', ml=20, req=None, info=None, buffs=None, opts=None):
+def best_set(job, sub, spell, owned, current, enemy_name='Apex Toad', ml=None, req=None, info=None, buffs=None, opts=None):
     """(best {wsdist slot: entry}, its damage, the damage now): wsdist's build_set for a spell, from the gear he owns. req: the
     damage taken it must have (wsdist_runner.dt_requirement)."""
+    ml = checks.ml_for(job) if ml is None else ml     # (his master level on this job, from Steward's profile; else 20)
     import wsdist_runner as W
     opts = opts or {}
     mods, stats, enemy, empty, start = _setup(job, sub, current, enemy_name, buffs, opts)

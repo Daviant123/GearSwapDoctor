@@ -61,6 +61,7 @@ import idle     # noqa: E402
 import job_rules  # noqa: E402
 import set_name  # noqa: E402
 import set_paste  # noqa: E402
+import weapons_add  # noqa: E402
 import updater  # noqa: E402
 import app_update  # noqa: E402
 import gsd_convert  # noqa: E402
@@ -70,8 +71,9 @@ import wsdist_runner as W  # noqa: E402
 
 MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in game). It resists status effects - petrify, terror, '
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
-TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500}
-VERSION = '2.62.0'
+TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8}
+NO_PCT = ('meva', 'acc', 'th')
+VERSION = '2.65.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -601,6 +603,11 @@ class App(tk.Tk):
         self.minsize(980, 640)
         self._set_icon()
         self.cfg = load_settings()
+        try:                                      # (his wyvern bonuses for DRG - fight_extras.py)
+            import fight_extras
+            fight_extras.WYVERN = max(0, min(5, int(self.cfg.get('wyvern', 5))))
+        except Exception:
+            pass
         self.chars = characters() or ['(none found)']
         self.items = None                                # checks.Items (loaded in the background)
         self.report = None
@@ -2685,7 +2692,7 @@ class App(tk.Tk):
                 if r.get('error'):
                     t.insert('', 'end', text=r['main'], values=(r['off'] or '-', r['ws'], '', '', 'wsdist could not: ' + r['error']))
                     continue
-                t.insert('', 'end', text=r['main'], values=(r['off'] or '-', r['ws'], f"{r['dps']:,.0f}", 'yes' if r['owned'] else 'no',
+                t.insert('', 'end', text=r['main'], values=(r['off'] or '-', r['ws'], f"{r['dps']:,.0f}", self._have_col(r['owned'], r['main'], r['off']),
                                                             ('best sets from your gear' if r['built'] else "your file's sets") +
                                                             ('; ' + r['note'] if r.get('note') else '')))
             best = next((r for r in rows if not r.get('error')), None)
@@ -2723,7 +2730,7 @@ class App(tk.Tk):
                 if r.get('error'):
                     t.insert('', 'end', text=r['off'], values=('', '', '', 'wsdist could not: ' + r['error']))
                     continue
-                t.insert('', 'end', text=r['off'], values=(f"{r['dps']:,.0f}", f"+{r['tpb']}" if r['tpb'] else '-', 'yes' if r['owned'] else 'no',
+                t.insert('', 'end', text=r['off'], values=(f"{r['dps']:,.0f}", f"+{r['tpb']}" if r['tpb'] else '-', self._have_col(r['owned'], r['off']),
                                                            r.get('note', '')))
             ok = [r for r in rows if not r.get('error')]
             self.nx_status.config(text=f"Best off hand with {main} and {ws}: {ok[0]['off']}" if ok else 'No off hand to try.')
@@ -4207,6 +4214,12 @@ class App(tk.Tk):
         self.cr_weapons.column('sub', width=170)
         self.cr_weapons.pack(fill='x')
         self.cr_weapons.bind('<Button-1>', self._cr_click)
+        # (his ask 2026-12-08: add weapons to a file he already has, without deleting or replacing it)
+        self.cr_addw_btn = ttk.Button(wf, text='Add ticked weapons to my file', command=self.cr_add_weapons, state='disabled')
+        self.cr_addw_btn.pack(anchor='w', pady=(4, 0))
+        ToolTip(self.cr_addw_btn, "For a job you already have a file for: the ticked weapons are added to it as weapon sets "
+                                  "(sets.weapons.<Name>), and to the list your weapon key goes through. Nothing else in the file "
+                                  "changes, weapons it already has are skipped, and a backup is made first.")
         sf = ttk.LabelFrame(left, text='3. The sets (click a box to leave one out)', padding=4)
         sf.pack(fill='both', expand=True, pady=(4, 0))
         self.cr_sets = ttk.Treeview(sf, columns=('what',), show='tree headings', height=14, selectmode='browse')
@@ -4294,8 +4307,9 @@ class App(tk.Tk):
         self.cr_grid.show({})
         have = gs_create.existing(who, job, self._cr_folder())
         self.cr_exists = have
-        self.cr_note.config(text=(f"{who} already has {', '.join(os.path.basename(p) for p in have)} for {job}: this won't change it. Use Build a set and Jobs on that one." if have else ''))
+        self.cr_note.config(text=(f"{who} already has {', '.join(os.path.basename(p) for p in have)} for {job}: this won't replace it. To add weapons to it: tick them below, then Add ticked weapons to my file." if have else ''))
         self.cr_build_btn.config(state='disabled' if have else 'normal')
+        self.cr_addw_btn.config(state='normal' if have else 'disabled')
         ids, _bags = self._cr_ids()
         if not self.ws_ready:
             self.cr_status.config(text='wsdist is still loading - pick the job again in a moment.')
@@ -4550,6 +4564,58 @@ class App(tk.Tk):
         self.cr_conv_note.config(text=f"{name} -> {out} ({res['sets']} sets) on the GSD library. In game: //gs reload")
         messagebox.showinfo('GearSwap Doctor', f"Done: {out} ({res['sets']} sets) is on the GSD library; the old file is in "
                                                f"{os.path.basename(res['backup'])}.\n\nIn game: //gs reload")
+
+    def _have_col(self, owned, *names):
+        """'yes', 'no', or where his copy is put away ('Mog Safe', 'slip 15'): owned only counts what he can wear now."""
+        if owned:
+            return 'yes'
+        where = []
+        for n in names:
+            for it in (self.items.find(n) if n and self.items else []):
+                if it['en'].lower() == n.lower():
+                    where += (checks.LAST_STORED or {}).get(it['id'], [])
+        return 'put away: ' + ', '.join(sorted(set(where))) if where else 'no'
+
+    def cr_add_weapons(self):
+        """Create: the ticked weapons -> weapon sets in the file he already has for this job (his click, after the list of what changes)."""
+        have = [p for p in (getattr(self, 'cr_exists', None) or []) if os.path.isfile(p)]
+        if not have:
+            messagebox.showinfo('GearSwap Doctor', 'This job has no GearSwap file yet: use Build and Create to make one.')
+            return
+        job, who = self.cr_job.get(), self.who.get()
+        main_name = f'{who}_{job}.lua'.lower()
+        path = next((p for p in have if os.path.basename(p).lower() == main_name), have[0])
+        weapons = [r for r in self.cr_weapon_rows.values() if r['on']]
+        if not weapons:
+            messagebox.showinfo('GearSwap Doctor', 'Tick the weapons to add first (click the box in front of a weapon).')
+            return
+        try:
+            res = weapons_add.plan(path, weapons)
+        except Exception as e:
+            messagebox.showerror('GearSwap Doctor', f"Couldn't add them to {os.path.basename(path)}: {e}")
+            return
+        name = os.path.basename(path)
+        nl = '\n'
+        skipped = ''.join(nl + '- ' + x for x in res['skipped'])
+        if not res['text']:
+            messagebox.showinfo('GearSwap Doctor', f'Nothing to add to {name}:' + skipped)
+            return
+        ask = (f'Add these weapon sets to {name}?' + nl + nl + nl.join(f'- sets.weapons.{k}' for k in res['added'])
+               + (nl + nl + 'Already in the file (left as they are):' + skipped if skipped else '')
+               + (nl + nl + 'Also added to: ' + ', '.join(res['lists']) if res['lists'] else '')
+               + nl + nl + 'Nothing else in the file changes. A backup is made first.')
+        if not getattr(self, 'auto_confirm', False) and not messagebox.askyesno('GearSwap Doctor', ask):
+            return
+        try:
+            bak = weapons_add.write(res)
+        except Exception as e:
+            messagebox.showerror('GearSwap Doctor', f'Not done: {e}')
+            return
+        self.loaded.clear()
+        self._files_changed()
+        self.cr_status.config(text=f"Added {len(res['added'])} weapon set(s) to {name}. In game: //gs reload")
+        messagebox.showinfo('GearSwap Doctor', f"Added to {name}: {', '.join(res['added'])}." + nl + f'Backup: {bak}' + nl + nl
+                            + 'In game: //gs reload')
 
     def lib_move(self):
         """Overview: the picked file -> a copy on the library (his click; the old file is never changed)."""
@@ -4914,7 +4980,7 @@ class App(tk.Tk):
         self.sim_klima_btn = ttk.Checkbutton(mf, text='Klimaform', variable=self.sim_klima, state='disabled')
         self.sim_klima_btn.pack(side='left', padx=(4, 0))
 
-        dtf = ttk.LabelFrame(top, text='2. Damage taken it must have (% less damage)', padding=8)
+        dtf = ttk.LabelFrame(top, text='2. What it must keep (damage taken: % less damage)', padding=8)
         dtf.pack(side='left', fill='both', padx=(8, 0))
         self.sim_dt = {}
         for i, (k, label, tip) in enumerate((
@@ -4922,13 +4988,19 @@ class App(tk.Tk):
                 ('pdt', 'Physical damage taken (PDT)', 'From weapons and physical TP moves.'),
                 ('mdt', 'Magic damage taken (MDT)', 'From spells and magic TP moves.'),
                 ('meva', 'Magic Evasion (from gear)', MEVA_TIP),
-                ('sird', 'Spell interruption down', 'A PLD\'s sets: how much less often a spell is cut off while you\'re hit, with 5/5 merits (10 %). 102 = never.'))):
+                ('sird', 'Spell interruption down', 'A PLD\'s sets: how much less often a spell is cut off while you\'re hit, with 5/5 merits (10 %). 102 = never.'),
+                ('subtle', 'Subtle Blow', 'Less TP for the enemy when you hit it. Subtle Blow counts to 50 %, Subtle Blow II on top, 75 % in all. '
+                                          'The search keeps at least this much.'),
+                ('acc', 'Accuracy (main hand)', 'The search keeps at least this much accuracy (as wsdist counts it, buffs included). '
+                                                'Why? (the math) shows how much you have and how much caps the hit rate.'),
+                ('th', 'Treasure Hunter (gear)', 'Treasure Hunter from gear the set must keep (read from the item text; augments not counted). '
+                                                 'Other jobs count to +4 from gear, THF to +5.'))):
             lb = ttk.Label(dtf, text=label)
             lb.grid(row=i, column=0, sticky='w')
             ToolTip(lb, tip)
             v = tk.IntVar(value=0)
-            ttk.Spinbox(dtf, from_=0, to=TARGET_TOP.get(k, 50), increment=10 if k == 'meva' else 1, textvariable=v, width=5).grid(row=i, column=1, sticky='w', padx=4, pady=1)
-            ttk.Label(dtf, text='' if k == 'meva' else '%').grid(row=i, column=2, sticky='w')
+            ttk.Spinbox(dtf, from_=0, to=TARGET_TOP.get(k, 50), increment=10 if k in ('meva', 'acc') else 1, textvariable=v, width=5).grid(row=i, column=1, sticky='w', padx=4, pady=1)
+            ttk.Label(dtf, text='' if k in NO_PCT else '%').grid(row=i, column=2, sticky='w')
             self.sim_dt[k] = v
         self.sim_content = self.content_picker(dtf, self.sim_dt)
         self.sim_content.grid(row=9, column=0, columnspan=3, sticky='w', pady=(4, 0))
@@ -4972,6 +5044,15 @@ class App(tk.Tk):
         self.sim_apply_btn.pack(side='left', padx=8)
         self.sim_new_btn = ttk.Button(btns, text='Save it as a new set...', command=self.sim_save_new, state='disabled')
         self.sim_new_btn.pack(side='left')
+        self.sim_why_btn = ttk.Button(btns, text='Why? (the math)', command=self.sim_why, state='disabled')
+        self.sim_why_btn.pack(side='left', padx=(8, 0))
+        ToolTip(self.sim_why_btn, 'How wsdist got its answer, step by step: attack against the defense, hit rate, critical hits, fTP, '
+                                  'Dual Wield (how much more you need), rounds to the weapon skill, and each swap with what it adds.')
+        self.sim_up_btn = ttk.Button(btns, text='Best upgrade per slot', command=self.sim_upgrades, state='disabled')
+        self.sim_up_btn.pack(side='left', padx=(8, 0))
+        ToolTip(self.sim_up_btn, 'For each slot, the one piece in the game that helps this set most (the rest of the set as it is): New, '
+                                 'Rank-up (a higher rank of yours), Owned, Put away (Mog House / slips) or Buy. For a ranked piece, the lowest '
+                                 'rank that already beats what you wear. "Try in set" puts it in the best set and scores it.')
         b3 = ttk.Button(btns, text='Paste a set...', command=self.sim_paste)
         b3.pack(side='left', padx=(8, 0))
         ToolTip(b3, 'Fills the dropdowns of the best set from a set you paste (copied from your GearSwap file), or from your last '
@@ -5055,15 +5136,16 @@ class App(tk.Tk):
     def set_dt_target(self, path, set_path, t):
         allt = self.cfg.setdefault('dt_targets', {})
         f = allt.setdefault(os.path.basename(path), {})
-        if t and any(t.get(k) for k in ('dt', 'pdt', 'mdt', 'meva', 'sird', 'main', 'sub', 'spell')):
+        if t and any(t.get(k) for k in ('dt', 'pdt', 'mdt', 'meva', 'sird', 'subtle', 'acc', 'th', 'main', 'sub', 'spell')):
             f[set_path] = {k: int(t.get(k) or 0) for k in ('dt', 'pdt', 'mdt')}
             if t.get('meva'):
                 f[set_path]['meva'] = int(t['meva'])
             if t.get('spell'):                              # (a nuke set: the spell and what goes with it)
                 f[set_path]['spell'] = t['spell']
                 f[set_path]['magic'] = dict(t.get('magic') or {})
-            if t.get('sird'):
-                f[set_path]['sird'] = int(t['sird'])
+            for k in ('sird', 'subtle', 'acc', 'th'):
+                if t.get(k):
+                    f[set_path][k] = int(t[k])
             for k in ('main', 'sub'):
                 if t.get(k):
                     f[set_path][k] = t[k]
@@ -5556,6 +5638,10 @@ class App(tk.Tk):
                                       'best': dict(best), 'owned': owned, 'items': items, 'index': index, 'value': dmg, 'picked': {}}
                                      if dmg is not None else None)
                 info['asked'] = req
+                self._sim_explain = {'path': path, 'job': job, 'sub': sub, 'what': what, 'tp': tp, 'enemy': enemy, 'spec': spec, 'metric': metric,
+                                     'cur': dict(cur), 'best': dict(best) if dmg is not None else None, 'items': items, 'set': set_path}
+                self.after(0, lambda: (self.sim_why_btn.config(state='normal'), self.sim_up_btn.config(state='normal')))
+                self._sim_explain['owned'] = owned
                 self.after(0, lambda: self._sim_done(path, set_path, what, now, dmg, now_gear, best_gear, notes, tp, enemy, info, metric))
             except Exception as e:
                 self.after(0, lambda e=e: self._sim_failed(e))
@@ -5628,6 +5714,244 @@ class App(tk.Tk):
             except Exception as e:
                 self.after(0, lambda e=e: self._sim_failed(e))
         threading.Thread(target=work, daemon=True).start()
+
+    # XIGEAR_COMPARISON.md Phase 2 (2026-12-09): show the math - what xi-gear.com's "Why" panel does, from wsdist's own numbers.
+    def sim_why(self):
+        ex = getattr(self, '_sim_explain', None)
+        if not ex:
+            messagebox.showinfo('GearSwap Doctor', 'Check a set first (Check this set / Find the best set).')
+            return
+        self.sim_status.config(text='Working out the math ...')
+
+        def work():
+            try:
+                lines = self._why_lines(ex)
+            except Exception as e:
+                lines = [f'Could not work it out: {e}']
+            self.after(0, lambda: self._why_show(ex, lines))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _why_lines(self, ex):
+        import explain
+        import wsdist_runner as W
+        job, sub, what, tp, enemy, spec = ex['job'], ex['sub'], ex['what'], ex['tp'], ex['enemy'], ex['spec']
+        out = []
+        sets = [('Your set', ex['cur'])] + ([('Best set', ex['best'])] if ex.get('best') else [])
+        for title, gear in sets:
+            out.append(f'=== {title} ===')
+            if what != 'tp':
+                why = explain.why_ws(job, sub, what, gear, tp, enemy, spec)
+                for n, v, words in why['steps']:
+                    out.append(f'  {n:<20} {v:<34} {words}')
+                out.append(f'  {"Average damage":<20} {why["damage"]:,.0f}')
+            dw = explain.dual_wield(job, sub, gear, spec)
+            if dw:
+                out.append('  ' + explain.dual_wield_text(*dw))
+            if what == 'tp':
+                try:
+                    import rema
+                    ws = rema.linked_ws((gear.get('main') or {}).get('Name'))
+                except Exception:
+                    ws = None
+                ws = ws if ws in W.ws_list() else None
+                if ws:
+                    out.append(f'  With {ws} at {tp} TP: ' + explain.tp_plan(job, sub, gear, gear, ws, tp, enemy, spec)['words'])
+                else:
+                    plan = explain.tp_plan(job, sub, gear, gear, 'Savage Blade', tp, enemy, spec) if 'Savage Blade' in W.ws_list() else None
+                    if plan:
+                        out.append(f"  {plan['tp_per_round']:.0f} TP a round: {plan['rounds']} rounds from 0 to {tp} TP")
+            if gear is ex['cur']:
+                his_blu = ''
+                if job.upper() == 'BLU':
+                    import blu_traits
+                    his_blu = blu_traits.summary()
+                out.append('  ' + (his_blu or ('Blue spells: wsdist\'s usual set (Steward has not saved yours yet)' if job.upper() == 'BLU' else '')))
+                out.append(f'  Master level used: {checks.ml_for(job)}')
+                import merits
+                out.append('  ' + merits.words(job))
+                if (job or '').upper() == 'DRG':
+                    import fight_extras
+                    out.append('  ' + fight_extras.wyvern_words())
+        if ex.get('best'):
+            if what == 'tp':
+                metric = ex['metric']
+                sign = -1 if metric == 'time' else 1
+
+                def val(g):
+                    return sign * W.tp_set_value(job, sub, g, ws_tp=tp, enemy_name=enemy, metric=metric, buffs=spec)
+                unit = ' s' if metric == 'time' else ''
+            else:
+                val = explain.ws_value(job, sub, what, tp, enemy, spec)
+                sign, unit = 1, ''
+            steps = explain.swap_steps(val, ex['cur'], ex['best'])
+            if steps:
+                out.append('=== Swaps, biggest first (each adds on top of the ones above) ===')
+                for slot, old, new, gain, total in steps:
+                    out.append(f'  {W.GS_SLOT.get(slot, slot):<6} {old} -> {new}   {sign * gain:+,.2f}{unit}  -> {sign * total:,.2f}{unit}'
+                               if unit else f'  {W.GS_SLOT.get(slot, slot):<6} {old} -> {new}   {gain:+,.0f}  -> {total:,.0f}')
+        return [x for x in out if x.strip()]
+
+    # XIGEAR_COMPARISON.md Phase 3.1 / 3.2 / 3.5 (2026-12-09): the best single piece per slot, the rank where a ranked one starts to pay,
+    # and what each next rank of his ranked pieces adds.
+    def sim_upgrades(self):
+        ex = getattr(self, '_sim_explain', None)
+        if not ex:
+            messagebox.showinfo('GearSwap Doctor', 'Check a set first (Check this set / Find the best set).')
+            return
+        self.progress.config(mode='indeterminate'); self.progress.start(12)
+        self.sim_status.config(text='Trying every piece in every slot ...')
+
+        def work():
+            try:
+                res = self._upgrade_rows(ex, lambda m: self.after(0, lambda: self.sim_status.config(text='Trying every piece: ' + m)))
+            except Exception as e:
+                res = e
+            self.after(0, lambda: self._upgrades_show(ex, res))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _upgrade_rows(self, ex, progress=None):
+        """(rows, rank plan lines, base set word) for the upgrade window - no window needed (tests call it)."""
+        import upgrades
+        job, sub, what, tp, enemy, spec = ex['job'], ex['sub'], ex['what'], ex['tp'], ex['enemy'], ex['spec']
+        items = ex.get('items') or self.items or checks.Items()
+        gear = ex['cur']                    # (his set as it is in the file: what Put in my GearSwap changes)
+        val = upgrades.tp_value(job, sub, tp, enemy, spec) if what == 'tp' else upgrades.ws_value(job, sub, what, tp, enemy, spec)
+        cands = upgrades.candidates(job, items)
+        best = upgrades.best_per_slot(val, gear, cands, ex.get('owned') or {}, items, job, progress)
+        rows = []
+        for slot in upgrades.ARMOR_SLOTS:
+            b = best.get(slot)
+            if not b:
+                continue
+            e = b['entry']
+            cross = ''
+            if 'Rank' in e:
+                x = upgrades.crossover(val, gear, slot, e['Name'], upgrades.path_of(e))
+                cross = x['words'] if x else ''
+            rows.append({'slot': slot, 'entry': e, 'pct': b['pct'], 'tag': b['tag'], 'words': b['words'], 'cross': cross})
+        plan = upgrades.rank_plan_lines(upgrades.rank_plan(val, gear))
+        return rows, plan, 'your set'
+
+    def _upgrades_show(self, ex, res):
+        self.progress.stop(); self.progress.config(mode='determinate', value=0)
+        self.sim_status.config(text='')
+        if isinstance(res, Exception):
+            messagebox.showerror('GearSwap Doctor', f'Could not work out the upgrades: {res}')
+            return
+        rows, plan, base = res
+        import wsdist_runner as W
+        w = tk.Toplevel(self)
+        w.title('Best upgrade per slot - ' + ex.get('set', ''))
+        w.geometry('1100x520')
+        w.transient(self)
+        ttk.Label(w, text=f'Each line: the one piece that helps {base} most in that slot, with the rest of the set as it is '
+                          f"({'seconds to a weapon skill' if ex['what'] == 'tp' else ex['what']}, {ex['enemy']}).",
+                  wraplength=1060).pack(anchor='w', padx=10, pady=(10, 4))
+        cols = ('slot', 'piece', 'gain', 'tag', 'where')
+        tv = ttk.Treeview(w, columns=cols, show='headings', height=12)
+        for c, label, width in (('slot', 'Slot', 60), ('piece', 'Piece', 230), ('gain', 'Better by', 80), ('tag', '', 80), ('where', 'Where / rank', 620)):
+            tv.heading(c, text=label)
+            tv.column(c, width=width, anchor='w')
+        for i, r_ in enumerate(rows):
+            tv.insert('', 'end', iid=str(i), values=(W.GS_SLOT.get(r_['slot'], r_['slot']), r_['entry'].get('Name2', r_['entry']['Name']),
+                                                    f"{r_['pct']:+.1f}%", r_['tag'], r_['cross'] or r_['words']))
+        tv.pack(fill='both', expand=True, padx=10)
+        if not rows:
+            ttk.Label(w, text='Nothing in the game beats this set slot by slot.').pack(anchor='w', padx=10)
+        if plan:
+            ttk.Label(w, text='Your ranked pieces - what each next rank adds:\n' + '\n'.join(plan), justify='left').pack(anchor='w', padx=10, pady=6)
+        bf = ttk.Frame(w)
+        bf.pack(fill='x', padx=10, pady=(4, 10))
+
+        def try_it():
+            sel = tv.selection()
+            if sel:
+                r_ = rows[int(sel[0])]
+                self._try_upgrade(r_['slot'], r_['entry'])
+        tb = ttk.Button(bf, text='Try in set', command=try_it, state='normal' if getattr(self, '_sim_rescore', None) else 'disabled')
+        tb.pack(side='left')
+        ToolTip(tb, 'Puts the picked line in the best set (right) and scores it: "With your picks". Needs Find the best set first.')
+
+        def put_it():
+            sel = tv.selection()
+            if sel:
+                self._put_upgrade(ex, rows[int(sel[0])], w)
+        pb = ttk.Button(bf, text='Put in my GearSwap', command=put_it)
+        pb.pack(side='left', padx=(8, 0))
+        ToolTip(pb, 'Writes the picked piece into this set in your GearSwap file (that slot only). A backup is made first, and nothing is '
+                    'written if the file would stop loading. In game: //gs reload.')
+        ttk.Button(bf, text='Close', command=w.destroy).pack(side='right')
+        return w
+
+    def _put_upgrade(self, ex, row, win=None):
+        """Phase 4.1: one upgrade straight into his file (fixer's slots edit through _apply: backup, refused if the file breaks)."""
+        import wsdist_runner as W
+        path, set_path = ex.get('path'), ex.get('set')
+        if not path or not set_path:
+            messagebox.showinfo('GearSwap Doctor', 'Check the set again first.')
+            return False
+        gs = W.GS_SLOT.get(row['slot'], row['slot'])
+        name = doctor._gs_name(row['entry'], ex.get('items') or self.items or checks.Items())
+        now = (ex.get('cur') or {}).get(row['slot']) or {}
+        if now.get('Name') == row['entry']['Name']:      # (the file names the piece, not its rank or path: writing it changes nothing)
+            what_ = ('rank it up' if row['tag'] == 'Rank-up' else 'get that copy')
+            messagebox.showinfo('GearSwap Doctor', f"{name} is already in {gs} of {set_path}. The file names the piece, not its rank or path, "
+                                                   f"so there's nothing to write: {what_} ({row['words']}) and the set gets the gain.", parent=win or self)
+            return False
+        if row['tag'] in ('New', 'Buy') and not messagebox.askyesno(
+                'GearSwap Doctor', f"You don't have {name} yet ({row['words'] or row['tag']}).\n\nPut it in the set anyway? GearSwap skips it "
+                                   "until you get it.", parent=win or self):
+            return False
+        return self._apply({path: [('slots', set_path, {gs: doctor.gs_item(row['entry'], ex.get('items') or self.items or checks.Items())})]})
+
+    def _try_upgrade(self, ws_slot, entry):
+        ctx = getattr(self, '_sim_rescore', None)
+        if not ctx or ctx.get('kind') == 'cands':
+            messagebox.showinfo('GearSwap Doctor', 'Use Find the best set first: the piece is tried in its best set.')
+            return
+        import wsdist_runner as W
+        gs = W.GS_SLOT.get(ws_slot, ws_slot)
+        ctx['picked'][ws_slot] = entry
+        now_gear, best_gear = getattr(self, '_sim_view', ({}, {}))
+        best_gear = dict(best_gear)
+        best_gear[gs] = doctor._gs_name(entry, ctx['items'])
+        self._sim_view = (now_gear, best_gear)
+        self.sim_grid_best.show(best_gear, {gs: '#cfe3ff'}, keep_picks=True)
+        # (Phase 4.1: what he tries goes in with "Put it in this set" - fixer's slots edit, a backup first, undone if the file doesn't load)
+        last = getattr(self, '_sim_last', None)
+        if last:
+            path, set_path = last
+            changes = dict(self.sim_best[2]) if self.sim_best else {}
+            if now_gear.get(gs) != best_gear[gs]:
+                changes[gs] = best_gear[gs]
+            self.sim_best = (path, set_path, changes) if changes else self.sim_best
+            self.sim_best_gear = dict(getattr(self, 'sim_best_gear', None) or {}, **{gs: best_gear[gs]})
+            self.sim_apply_btn.config(state='normal' if self.sim_best else 'disabled')
+        self._sim_rescore_run()
+
+    def _why_show(self, ex, lines):
+        self.sim_status.config(text='')
+        w = tk.Toplevel(self)
+        w.title('Why? - ' + ex.get('set', ''))
+        w.geometry('980x560')
+        w.transient(self)
+        txt = tk.Text(w, wrap='none', font=('Consolas', 10))
+        sb = ttk.Scrollbar(w, command=txt.yview)
+        txt.config(yscrollcommand=sb.set)
+        sb.pack(side='right', fill='y')
+        txt.pack(fill='both', expand=True, padx=(10, 0), pady=10)
+        txt.insert('end', '\n'.join(lines))
+        txt.config(state='disabled')
+        bf = ttk.Frame(w)
+        bf.pack(fill='x', padx=10, pady=(0, 10))
+        if ex.get('best'):
+            pb = ttk.Button(bf, text='Put in my GearSwap', command=lambda: self.sim_apply() if self.sim_best else
+                            messagebox.showinfo('GearSwap Doctor', 'The best set is the same as yours: nothing to put in.', parent=w))
+            pb.pack(side='left')
+            ToolTip(pb, 'The same as "Put it in this set": the best set\'s ticked slots go into your file. Backup first; nothing is written '
+                        'if the file would stop loading.')
+        ttk.Button(bf, text='Close', command=w.destroy).pack(side='right')
+        return w
 
     def _sim_choices_done(self, path, set_path, what, rows, now_gear, notes, tp, enemy, info, metric):
         self.progress.stop(); self.progress.config(mode='determinate', value=0)
@@ -5827,6 +6151,10 @@ class App(tk.Tk):
             else:
                 lines.append(f'⚠ Your gear can\'t reach physical {req[0]:.0f}% / magic {req[1]:.0f}% here - this is the '
                              'closest wsdist found.')
+        for k_, d_ in (info.get('keep') or {}).items():       # (Subtle Blow / Accuracy / Treasure Hunter it had to keep - 2026-12-09)
+            mark = '✔' if d_.get('best', 0) >= d_['asked'] else '⚠'
+            lines.append(f"{mark} {k_}: your set {d_['now']:.0f} -> best {d_.get('best', 0):.0f} (asked {d_['asked']}"
+                         + ('' if d_['floor'] >= d_['asked'] else f", your gear reaches {d_['floor']:.0f}") + ')')
         lines += [] if info.get('magic') else self._real_lines(what, tpset, tp, enemy, now, now_gear)
         self.sim_result.config(text='\n'.join(lines))
         keep_w = ('main', 'sub', 'range') if not info.get('free') else ('range',)
@@ -6207,11 +6535,55 @@ class App(tk.Tk):
         self.gear_bag.set('equippable (inventory + wardrobes)')
         self.gear_bag.pack(side='left', padx=6)
         self.gear_bag.bind('<<ComboboxSelected>>', lambda e: self.fill_gear())
+        xb = ttk.Button(bar, text='Import from xigear...', command=self.import_xigear)
+        xb.pack(side='right')
+        pb = ttk.Button(bar, text='My character', command=self.show_profile)
+        pb.pack(side='right', padx=(0, 6))
+        ToolTip(pb, 'What Steward saved about this character: levels, job points, master levels, merits, race, Mastery Rank and a '
+                    "Blue Mage's set spells - and which of them the Doctor's math uses.")
+        ToolTip(xb, "For a character without Steward: the file xigear's //xigear export writes (xigear_<Name>_<date>.json). "
+                    'Its gear, slips, ranks, levels, master levels and blue spells are read; nothing is sent anywhere. '
+                    'Steward\'s own saved bags win when that character has them.')
         self.gear_info = ttk.Label(bar, text='', foreground='#666')
         self.gear_info.pack(side='left', padx=8)
         frame, self.gear_tree = self._tree(tab, ('bag', 'count', 'used'), ('Bag', 'Count', 'Used in sets'), (140, 60, 500), tree_width=300)
         self.gear_tree.heading('#0', text='Item')
         frame.pack(fill='both', expand=True)
+
+    def show_profile(self):
+        import profile_view
+        who = self.who.get()
+        try:
+            checks.load_bags(who)
+        except Exception:
+            pass
+        w = tk.Toplevel(self)
+        w.title(f'GearSwap Doctor - {who}')
+        txt = tk.Text(w, wrap='word', width=96, height=30, font=('Consolas', 10))
+        txt.pack(fill='both', expand=True, padx=10, pady=10)
+        txt.insert('end', chr(10).join(profile_view.lines(who)))
+        txt.config(state='disabled')
+        ttk.Button(w, text='Close', command=w.destroy).pack(anchor='e', padx=10, pady=(0, 10))
+        return w
+
+    def import_xigear(self):
+        """XIGEAR_COMPARISON.md 4.4 (2026-12-09): an xigear export -> the Doctor's own copy in Steward's form (xigear_import)."""
+        from tkinter import filedialog
+        import xigear_import
+        start = os.path.join(checks.WINDOWER, 'addons', 'xigear', 'data')
+        path = filedialog.askopenfilename(parent=self, title='Pick the xigear export (xigear_<Name>_<date>.json)',
+                                          initialdir=start if os.path.isdir(start) else None, filetypes=[('xigear export', '*.json')])
+        if not path:
+            return
+        try:
+            name, words = xigear_import.save(path, doctor.DATA)
+        except ValueError as e:
+            messagebox.showerror('GearSwap Doctor', str(e))
+            return
+        stew = os.path.join(checks.WINDOWER, 'addons', 'Steward', 'data', 'chars', name + '.lua')
+        messagebox.showinfo('GearSwap Doctor', f'Read {words}.' + ('\n\nSteward has saved bags for this character too: Steward\'s are used.'
+                                                                  if os.path.exists(stew) else ''))
+        self.fill_gear()
 
     def fill_gear(self):
         t = self.gear_tree
@@ -6353,6 +6725,17 @@ class App(tk.Tk):
         ttk.Label(tpf, text='TP sets keep the damage taken they have now (a DT set stays a DT set). Sets made for something else '
                             '(Subtle Blow, Accuracy...) are judged by speed only: check those before applying.', foreground='#666',
                   wraplength=900).grid(row=2, column=0, columnspan=4, sticky='w', pady=(4, 0))
+        wyf = ttk.Frame(tab)
+        wyf.pack(fill='x', pady=(8, 0))
+        ttk.Label(wyf, text='Dragoon: wyvern bonuses (0-5)').pack(side='left')
+        self.cfg_wyvern = tk.IntVar(value=int(self.cfg.get('wyvern', 5)))
+        wys = ttk.Spinbox(wyf, from_=0, to=5, increment=1, textvariable=self.cfg_wyvern, width=4)
+        wys.pack(side='left', padx=6)
+        WY_HELP = ('Every 200 exp / limit points with the wyvern out gives one bonus, up to 5 (5/5 Empathy merits: all 5 with Spirit '
+                   'Link); zoning loses them. Each: Attack +4 %, ability haste +2 %, weapon skill damage +2 %, and Double Attack +1 % '
+                   '(100 job points) or +3 % (1,200) - BG Wiki. wsdist assumes 5 and never added the attack: the Doctor does.')
+        ToolTip(wys, WY_HELP)
+        ttk.Label(wyf, text='(5 = a fully powered wyvern; the attack wsdist leaves out is counted)', foreground='#666').pack(side='left')
         subs = ttk.LabelFrame(tab, text='Sub job used for each job', padding=8)
         subs.pack(fill='x', pady=8)
         self.cfg_subs = {}
@@ -6544,7 +6927,7 @@ class App(tk.Tk):
             ttk.Checkbutton(geo, text=name, variable=b, command=lambda n=name: limit('bubbles', n)).grid(
                 row=i, column=0, columnspan=2, sticky='w')
         n = len(opts['bubbles'])
-        self.buff_bubble_bonus = bonus(geo, n, 'Geomancy +', list(range(11)), spec.get('bubble_bonus', 10))
+        self.buff_bubble_bonus = bonus(geo, n, 'Geomancy +', list(range(31)), spec.get('bubble_bonus', 10))
         self.buff_potency = bonus(geo, n + 1, 'Enemy bubble %', [100, 75, 50, 25], spec.get('bubble_potency', 50))
         ToolTip(self.buff_potency, 'Frailty and the other bubbles on the enemy are rarely at full strength. wsdist uses 50 %.')
 
@@ -6552,7 +6935,77 @@ class App(tk.Tk):
         btns.pack(fill='x')
         ttk.Button(btns, text='Use these', style='Big.TButton', command=self.save_custom_buffs).pack(side='left')
         ttk.Button(btns, text='Cancel', command=w.destroy).pack(side='left', padx=8)
+        pb = ttk.Button(btns, text='From my characters...', command=self.party_check)
+        pb.pack(side='right')
+        ToolTip(pb, "Your own Bard's Songs +, Geomancer's Geomancy + and Corsair's Rolls + from their gear (Steward's saved bags), "
+                    "instead of wsdist's usual guesses.")
         return w
+
+    # XIGEAR_COMPARISON.md 4.3 (2026-12-09): the party check across his characters
+    def party_check(self):
+        import party
+        me = self.who.get()
+        chars = characters()
+        stew = os.path.join(checks.WINDOWER, 'addons', 'Steward', 'data', 'chars')
+        mine = {os.path.splitext(f)[0] for f in os.listdir(stew)} if os.path.isdir(stew) else set()
+        rows = party.check(chars, doctor.GS_DATA, self.items or checks.Items())
+        w = tk.Toplevel(self)
+        w.title('Party check - your characters')
+        w.transient(self)
+        ttk.Label(w, text=f"Who buffs {me}? Tick the characters in the party. Their numbers come from their gear (item text and their augments).",
+                  wraplength=760).pack(anchor='w', padx=10, pady=(10, 4))
+        ticks = {}
+        for r_ in rows:
+            was = self.cfg.get('party_auto')
+            v = tk.BooleanVar(value=(r_['who'] in was) if was else (r_['who'] != me and r_['who'] in mine and r_['bags']))
+            ticks[r_['who']] = v
+            fr = ttk.Frame(w)
+            fr.pack(fill='x', padx=10)
+            ttk.Checkbutton(fr, variable=v).pack(side='left', anchor='n')
+            ttk.Label(fr, text=chr(10).join(party.lines([r_])), justify='left').pack(side='left', anchor='w')
+        if not rows:
+            ttk.Label(w, text=chr(10).join(party.lines([]))).pack(anchor='w', padx=10)
+
+        auto = tk.BooleanVar(value=bool(self.cfg.get('party_auto')))
+        ab = ttk.Checkbutton(w, text='Keep these up to date by itself: read their gear again at every check-up', variable=auto)
+        ab.pack(anchor='w', padx=10, pady=(8, 0))
+        ToolTip(ab, 'When one of them gets a new Bard / Geomancer / Corsair piece (or a better augment), the Songs + / Geomancy + / Rolls + '
+                    'numbers follow at the next check-up. Untick to keep the numbers you set by hand.')
+
+        def use():
+            picked = [r_ for r_ in rows if ticks[r_['who']].get()]
+            spec = party.party_spec(picked, {}, me)
+            for key, box in (('song_bonus', self.buff_song_bonus), ('bubble_bonus', self.buff_bubble_bonus), ('roll_bonus', self.buff_roll_bonus)):
+                if key in spec:
+                    box.set(spec[key])
+            self.cfg['party_auto'] = [r_['who'] for r_ in picked] if auto.get() else []
+            save_settings(self.cfg)
+            w.destroy()
+        bf = ttk.Frame(w)
+        bf.pack(fill='x', padx=10, pady=10)
+        ttk.Button(bf, text='Use their numbers', command=use).pack(side='left')
+        ttk.Button(bf, text='Cancel', command=w.destroy).pack(side='left', padx=8)
+        return w
+
+    def refresh_party_buffs(self, who=None):
+        """Party check, automatic (his "Keep these up to date" tick): the Custom buffs' Songs + / Geomancy + / Rolls + from the ticked
+        characters' gear as it is now. Returns the keys it changed."""
+        names = self.cfg.get('party_auto')
+        if not names:
+            return {}
+        import party
+        try:
+            rows = party.check(names, doctor.GS_DATA, self.items or checks.Items())
+        except Exception:
+            return {}
+        spec = party.party_spec(rows, {}, who or self.who.get())
+        cur = dict(self.cfg.get('buffs_custom') or {})
+        changed = {k: v for k, v in spec.items() if k in ('song_bonus', 'bubble_bonus', 'roll_bonus') and cur.get(k) != v}
+        if changed:
+            cur.update(changed)
+            self.cfg['buffs_custom'] = cur
+            save_settings(self.cfg)
+        return changed
 
     def custom_buffs_now(self):
         """What the Custom buffs window has ticked, in the form wsdist_runner.buff_stats reads."""
@@ -6601,6 +7054,12 @@ class App(tk.Tk):
         self.cfg['tp_sets'] = bool(self.cfg_tp_sets.get())
         self.cfg['tp_metric'] = next((k for k, v in TP_METRIC_TEXT.items() if v == self.cfg_tp_metric.get()), 'time')
         self.cfg['ws_tp'] = int(self.cfg_ws_tp.get())
+        try:
+            self.cfg['wyvern'] = max(0, min(5, int(self.cfg_wyvern.get())))
+        except (tk.TclError, ValueError):
+            self.cfg['wyvern'] = 5
+        import fight_extras
+        fight_extras.WYVERN = self.cfg['wyvern']
         self.cfg['buffs'] = buff_key(self.cfg_buffs.get())
         self.sim_buffs.set(self.cfg_buffs.get())
         self.cfg['aftermath'] = am_key(self.cfg_am.get())
@@ -6694,7 +7153,8 @@ class App(tk.Tk):
         np = sum(len(f['problems']) for f in r['files'])
         nu = sum(len([u for u in f['upgrades'] if 'error' not in u]) for f in r['files'])
         broken = sum(1 for f in r['files'] for p in f['problems'] if p['kind'] == 'broken')
-        self.summary.config(text=f"{self.who.get()}: {len(r['files'])} files  -  {np} problems ({broken} broken)  -  {nu} better weapon skill sets")
+        self.summary.config(text=f"{self.who.get()}: {len(r['files'])} files  -  {np} problems ({broken} broken)  -  {nu} better weapon skill sets"
+                                 + ''.join('\n' + x for x in (r.get('changes') or [])))
         for f in r['files']:
             kinds = {}
             for p in f['problems']:
@@ -6811,6 +7271,10 @@ class App(tk.Tk):
         self.busy = True
         self.check_btn.config(state='disabled')
         self.progress.config(mode='indeterminate'); self.progress.start(12)
+        try:
+            self.refresh_party_buffs()
+        except Exception:
+            pass
         who, cfg = self.who.get(), dict(self.cfg)
 
         def work():
@@ -6819,6 +7283,24 @@ class App(tk.Tk):
                                      tp_sets=cfg.get('tp_sets', True), ws_tp=cfg.get('ws_tp', 1000), tp_metric=cfg.get('tp_metric', 'time'),
                                      targets=cfg.get('dt_targets') or {}, buffs=cfg.get('buffs', 'party'), buffs_custom=cfg.get('buffs_custom'), aftermath=str(cfg.get('aftermath', 'auto')),
                                      progress=lambda m: self.after(0, lambda: self.status.config(text=m + ' ...')))
+                try:                     # (Phase 4.2: new gear and rank-ups since the last check-up, from Steward's saved bags)
+                    import watch
+                    bags = checks.load_bags(who) or {}
+                    files = []
+                    for f in rep.get('files') or []:
+                        try:
+                            files.append((f['file'], gs_loader.load(f['path'])))
+                        except Exception:
+                            pass
+                    rep['changes'] = watch.check(doctor.DATA, who, bags, self.items or checks.Items(), files,
+                                                 checks.load_augments(who, all_bags=True))      # (ranks of put-away pieces too)
+                except Exception:
+                    rep['changes'] = []
+                try:                     # (kept with the check-up: Show last / next start still lists them)
+                    with open(os.path.join(doctor.DATA, f'report_{who}.json'), 'w', encoding='utf-8') as fh:
+                        json.dump(rep, fh, indent=1)
+                except Exception:
+                    pass
                 self.after(0, lambda: self._done(rep, who))
             except Exception as e:
                 self.after(0, lambda e=e: self._failed(e, quiet))

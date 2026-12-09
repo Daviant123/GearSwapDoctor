@@ -822,6 +822,24 @@ def th_cap(job, sub):
 SNAP_GEAR_CAP = 60          # (70 % in all, 10 from 5/5 merits)
 
 
+def _geo_merits():
+    """Geomancy + Handbell skill his merits add (merits.py), 0 when they aren't known."""
+    try:
+        import merits
+        return merits.geo_skill()
+    except Exception:
+        return 0
+
+
+def snap_gear_cap():
+    """Snapshot that counts from gear: 70 % less his Snapshot merits (merits.py), 60 when they aren't known."""
+    try:
+        import merits
+        return merits.snap_gear_cap()
+    except Exception:
+        return SNAP_GEAR_CAP
+
+
 def flurry_of(path):
     """The Snapshot % a set's name says Flurry gives while it is worn: Flurry 15, Flurry II 30 (RESEARCH.md), else 0."""
     low = (path or '').lower().replace('"', '').replace('[', '.').replace(']', '')
@@ -834,7 +852,7 @@ def flurry_of(path):
 # instrument skill together until the song's cap, then only "All songs +" and the song's own +n raise it (+10 % of the base a step for
 # Minuet / Minne / March / Mambo / Madrigal / Prelude). Skill never changes duration. A Bard at 99 has 373 Singing and 373 Wind / String
 # (master levels and job point gifts add more: not counted, as pld.ENH_SKILL), so gear skill is worth something only up to the cap.
-GEO_SKILL_BASE = 373 + 373                  # (Geomancy + Handbell skill at 99, no gear or merits: BG Wiki Category:Geomancy)
+GEO_SKILL_BASE = 373 + 373                  # (Geomancy + Handbell skill at 99, no gear or merits: BG Wiki Category:Geomancy; his merits are added: _geo_merits)
 GEO_SKILL_CAP = 900                         # (full potency for every Indi- / Geo- spell)
 SONG_SKILL_BASE = 373 + 373
 SONG_SKILL_CAPS = {'Ballad': None,        # "Skill has no bearing on potency"
@@ -934,7 +952,7 @@ def numbers(gear, focus, ctx=None):
         # (BG Wiki Category:Geomancy, 2026-11-29: Geomancy +n doesn't stack - the highest piece counts; Geomancy + Handbell skill reach full
         # potency at 900 combined (746 at level 99 with no gear or merits): skill past it does nothing)
         n['geomancy'] = max([c['stats'].get('geomancy', 0) for c in gear.values() if c] + [0])
-        n['geo_total'] = GEO_SKILL_BASE + t.get('geo_skill', 0) + t.get('bell', 0)
+        n['geo_total'] = GEO_SKILL_BASE + t.get('geo_skill', 0) + t.get('bell', 0) + _geo_merits()
         over = max(0, n['geo_total'] - GEO_SKILL_CAP)
         n['geo_skill'], n['bell'] = t.get('geo_skill', 0), t.get('bell', 0)
         if over:                                     # (the points past 900 are worth nothing: taken off the bell skill first, then geo)
@@ -944,9 +962,10 @@ def numbers(gear, focus, ctx=None):
     n['ability'] = a
     n['hp'] = sum(pld.hp_of(c) for c in gear.values() if c)
     n['ds_absorb'] = round((pld.BASE_HP + n['hp']) * 0.5 * (1 + t.get('ds_pot', 0) / 100))
+    n['snap_cap'] = snap_gear_cap()
     if ctx.get('flurry'):
         n['flurry'] = ctx['flurry']
-        n['snap_cap'] = max(0, SNAP_GEAR_CAP - ctx['flurry'])
+        n['snap_cap'] = max(0, snap_gear_cap() - ctx['flurry'])
     # real results where a formula is known (real.py, PLAN.md E1): the points of the stats it stands for are dropped in value()
     import real
     if focus == 'Phalanx':
@@ -984,7 +1003,7 @@ def capped(n, focus):
     c['quick'] = min(n.get('quick', 0), healing.CAP_QUICK)
     c['sird'] = min(n.get('sird', 0), 92)
     c['th'] = min(n.get('th', 0), n.get('th_cap', 4))
-    c['snap'] = min(n.get('snap', 0), n.get('snap_cap', SNAP_GEAR_CAP))
+    c['snap'] = min(n.get('snap', 0), n.get('snap_cap', snap_gear_cap()))
     c['bp1'] = min(n.get('bp1', 0), 15)
     c['bp2'] = min(n.get('bp2', 0), 15)
     c['potency'] = min(n.get('potency', 0), healing.CAP_POTENCY)
@@ -1049,7 +1068,7 @@ def words(n, focus=None):
             out.append('song duration fixed at 15 minutes (Miracle Cheer)')
             continue
         if k == 'geo_skill' and n.get('geo_total'):
-            out.append(f"Geomancy + Handbell skill {n['geo_total']} of {GEO_SKILL_CAP} (no merits counted)")
+            out.append(f"Geomancy + Handbell skill {n['geo_total']} of {GEO_SKILL_CAP}" + (f" ({_geo_merits()} from merits)" if _geo_merits() else " (no merits known)"))
             continue
         if k == 'bell' and n.get('geo_total'):
             continue
@@ -1070,7 +1089,7 @@ def words(n, focus=None):
             out.append(f"Treasure Hunter +{v} of {n.get('th_cap', 4)} from gear")
             continue
         if k == 'snap':
-            out.append(f"Snapshot {v} % of {n.get('snap_cap', SNAP_GEAR_CAP)} from gear" + (f" (Flurry gives {n['flurry']} %)" if n.get('flurry') else ''))
+            out.append(f"Snapshot {v} % of {n.get('snap_cap', snap_gear_cap())} from gear" + (f" (Flurry gives {n['flurry']} %)" if n.get('flurry') else ''))
             continue
         if k in ('bp1', 'bp2'):
             out.append(f"{lab} -{v} of 15")
@@ -1102,9 +1121,9 @@ def advice(n, focus):
         tips.append(f"Treasure Hunter +{n.get('th', 0)} from gear: the most that counts is +{n['th_cap']}")
     if f == 'Treasure Hunter' and n.get('th', 0) > n.get('th_cap', 4):
         tips.append(f"Treasure Hunter +{n['th']}: past +{n['th_cap']} does nothing")
-    cap_ = n.get('snap_cap', SNAP_GEAR_CAP)
+    cap_ = n.get('snap_cap', snap_gear_cap())
     if f == 'Snapshot' and n.get('snap', 0) < cap_:
-        tips.append(f"Snapshot {n.get('snap', 0)} %: {cap_} % from gear is the cap (with 5/5 merits" + (f" and Flurry's {n['flurry']} %)" if n.get('flurry') else
+        tips.append(f"Snapshot {n.get('snap', 0)} %: {cap_} % from gear is the cap (with " + ("your merits" if snap_gear_cap() != SNAP_GEAR_CAP else "5/5 merits") + (f" and Flurry's {n['flurry']} %)" if n.get('flurry') else
                                                                                           "); Flurry from a RDM / GEO adds more"))
     if f == 'Snapshot' and n.get('snap', 0) > cap_:
         tips.append(f"Snapshot {n['snap']} %: past {cap_} % from gear does nothing" + (" with Flurry up: the rest could be Rapid Shot" if n.get('flurry') else ''))
@@ -1114,7 +1133,7 @@ def advice(n, focus):
         tips.append(f"Singing + instrument skill {n['song_skill']}: {n['song_skill'] - n['song_skill_cap']} past the song's cap of "
                     f"{n['song_skill_cap']} does nothing - those slots could carry All songs + or song duration")
     if f in ('Geocolure', 'Indicolure', 'Entrust') and n.get('geo_total', 0) > GEO_SKILL_CAP:
-        tips.append(f"Geomancy + Handbell skill {n['geo_total']}: {n['geo_total'] - GEO_SKILL_CAP} past 900 does nothing (merits add up to 32 more) - "
+        tips.append(f"Geomancy + Handbell skill {n['geo_total']}: {n['geo_total'] - GEO_SKILL_CAP} past 900 does nothing ({_geo_merits() or 'no'} from merits counted) - "
                     + ("those slots could carry Indicolure duration" if f in ('Indicolure', 'Entrust') else "those slots could carry Conserve MP or damage taken"))
     if f in ('Geocolure', 'Indicolure', 'Entrust') and n.get('geo_total', 0) < GEO_SKILL_CAP - 40:
         tips.append(f"Geomancy + Handbell skill {n['geo_total']} of 900: Indi- and Geo- spells are weaker under it (Azimuth Hood, Bagua Tunic, "

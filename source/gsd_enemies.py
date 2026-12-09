@@ -28,6 +28,8 @@ CONTENT = {
     'Sortie foes A-D (level 126)': (126, None, None, None, 'Sortie'),
     'Sortie foes E-H (level 137)': (137, None, None, None, 'Sortie'),
     'Sortie boss / Naakual (level 140)': (140, None, None, None, 'Sortie'),
+    # (BG Wiki Limbus, 2026-12-09: its monsters take the content level the player picks, 119-135; 135 is the top)
+    'Limbus foes (content level 135)': (135, None, None, None, 'Temenos / Apollyon'),
 }
 LOCUS = dict(LOCUS, **CONTENT)
 
@@ -48,6 +50,9 @@ PROFILES = [
      'what': 'Sortie basement foes (levels 134-139). Defense and Evasion estimated from the level.'},
     {'name': 'Sortie bosses', 'enemy': 'Sortie boss / Naakual (level 140)', 'buffs': 'party',
      'what': 'Sortie bosses: BG Wiki gives them no level, so the Naakuals\' 140 stands in. Defense and Evasion estimated.'},
+    {'name': 'Limbus (content level 135)', 'enemy': 'Limbus foes (content level 135)', 'buffs': 'party',
+     'what': 'Temenos / Apollyon: the monsters take the content level you pick at the Operator (119-135). Defense and Evasion '
+             'estimated from level 135.'},
     {'name': 'Dynamis - Divergence', 'enemy': None, 'buffs': 'party',
      'what': 'Party buffs. No level is published for its monsters, so the monster you picked stays.'},
     {'name': 'Ambuscade', 'enemy': None, 'buffs': 'party',

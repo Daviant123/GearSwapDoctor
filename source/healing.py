@@ -308,7 +308,7 @@ def job_base(job, sub):
         cwd = os.getcwd()
         os.chdir(W.WS_DIR)
         try:
-            p = mods['create_player'].create_player(job.lower(), sub.lower(), 20, gearset={s: empty for s in W.SLOT_MAP.values()},
+            p = mods['create_player'].create_player(job.lower(), sub.lower(), checks.ml_for(job), gearset={s: empty for s in W.SLOT_MAP.values()},
                                                     buffs={}, abilities={'Enemy Resist Rank': 0, '99999': False, 'Aftermath': 0,
                                                                          'Storm spell': 'None', 'Enhancing Skill': 0,
                                                                          'Verbose Swaps': False})
@@ -326,11 +326,22 @@ FAST_MAIN = {'RDM': 38, 'BLU': 0}
 FAST_SUB = {'RDM': 15}
 
 
+def _cure_merit(job):
+    """A WHM's Cure Cast Time merits (4 % each, merits.py), 0 when they aren't known or for another job."""
+    if job != 'WHM':
+        return 0
+    try:
+        import merits
+        return merits.cure_cast()
+    except Exception:
+        return 0
+
+
 def defaults(job, sub):
     mnd, vit, chr_ = job_base(job, sub)
     return {'MND': mnd, 'VIT': vit, 'CHR': chr_, 'skill': max(SKILL_MAIN.get(job, 0), SKILL_SUB.get(sub, 0)), 'jp': 0,
             'waltz_jp': 0, 'target_vit': 130, 'fast': max(FAST_MAIN.get(job, 0), FAST_SUB.get(sub, 0)), 'daywx': 0,
-            'sub_dnc': sub == 'DNC' and job != 'DNC', 'cure_merit': 0}
+            'sub_dnc': sub == 'DNC' and job != 'DNC', 'cure_merit': _cure_merit(job)}
 
 
 def totals(gear):

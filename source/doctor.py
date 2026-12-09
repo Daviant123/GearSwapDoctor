@@ -761,7 +761,7 @@ def need_of(target, sird=False):
         need['meva'] = int(target['meva'])                  # (gear Magic Evasion, no cap - 2026-11-29)
     if sird and target.get('sird'):
         import pld
-        need['sird'] = max(0, min(pld.SIRD_CAP, int(target['sird'])) - pld.SIRD_MERITS)
+        need['sird'] = max(0, min(pld.SIRD_CAP, int(target['sird'])) - pld.sird_merits())
     return need
 
 

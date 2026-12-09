@@ -7,6 +7,7 @@ augment path: "Nyame Helm R25 B"); owned items are matched by name, and for an i
 one marked in wsdist as the usual one is assumed (the report says so).
 """
 import contextlib
+import checks  # noqa: E402
 import io
 import os
 import re
@@ -145,6 +146,101 @@ def _add_overall_dps(mods):
 KEEP_ACC = 'GSD keep accuracy'
 # His Magic Evasion target for a set (2026-11-29): the same kind of floor, on the gear's Magic Evasion
 KEEP_MEVA = 'GSD keep magic evasion'
+# More of the same (XIGEAR_COMPARISON.md 3.3, 2026-12-09): Subtle Blow, Accuracy and Treasure Hunter a set must keep while it's searched
+KEEP_STATS = 'GSD keep stats'
+KEEP_WORDS = {'subtle': 'Subtle Blow', 'acc': 'Accuracy', 'th': 'Treasure Hunter'}
+_TH = None
+
+
+def th_of_name(name):
+    """Treasure Hunter in an item's own text ("Treasure Hunter"+1), by name (a copy's augments: th_of_entry)."""
+    global _TH
+    if _TH is None:
+        _TH = {}
+        try:
+            names = {}
+            for line in open(os.path.join(paths.WINDOWER or '', 'res', 'items.lua'), encoding='utf-8', errors='replace'):
+                m = re.match(r'\s*\[(\d+)\] = \{id=\d+,en="([^"]*)"(?:,ja="[^"]*")?,enl="([^"]*)"', line)
+                if m:
+                    names[int(m.group(1))] = (m.group(2).lower(), m.group(3).lower())
+            for line in open(os.path.join(paths.WINDOWER or '', 'res', 'item_descriptions.lua'), encoding='utf-8', errors='replace'):
+                m = re.match(r'\s*\[(\d+)\] = \{id=\d+,en="((?:[^"\\]|\\.)*)"', line)
+                if m and 'Treasure Hunter' in m.group(2):
+                    n = sum(int(x) for x in re.findall(r'Treasure Hunter\\?"? ?\+(\d+)', m.group(2)))
+                    for nm in names.get(int(m.group(1)), ()):
+                        _TH[nm] = max(_TH.get(nm, 0), n)
+        except OSError:
+            pass
+    return _TH.get((name or '').lower(), 0)
+
+
+def th_of_entry(e):
+    """Treasure Hunter of one piece: its own text (th_of_name) plus his copy's augments ('"Treasure Hunter"+2' on Herculean gear,
+    AUGMENTED) - 2026-12-09."""
+    if not e:
+        return 0
+    n = th_of_name(e.get('Name'))
+    for a in AUGMENTED.get(e.get('Name2')) or ():
+        m = re.search(r'Treasure Hunter\W*\+\s*(\d+)', str(a))
+        if m:
+            n += int(m.group(1))
+    return n
+
+
+def kept_stat(player, key):
+    """What a wsdist player has of a "keep" stat: Subtle Blow (I to 50, with II to 75), Accuracy (main hand), Treasure Hunter (gear)."""
+    s = player.stats
+    if key == 'Subtle Blow':
+        return min(75, min(50, s.get('Subtle Blow', 0)) + s.get('Subtle Blow II', 0))
+    if key == 'Accuracy':
+        return s.get('Accuracy1', 0)
+    if key == 'Treasure Hunter':
+        return sum(th_of_entry(g) for g in player.gearset.values() if g)
+    return s.get(key, 0)
+
+
+def _entry_keep(e, key):
+    if not e:
+        return 0
+    if key == 'Subtle Blow':
+        return e.get('Subtle Blow', 0) + e.get('Subtle Blow II', 0)
+    if key == 'Accuracy':
+        return e.get('Accuracy', 0)
+    if key == 'Treasure Hunter':
+        return th_of_entry(e)
+    return e.get(key, 0)
+
+
+def keep_start(first, check, req):
+    """The search's starting set with the Subtle Blow / Accuracy / Treasure Hunter asked put in from his options, the biggest piece
+    first (wsdist only climbs from where it starts: a set far under the target never gets there)."""
+    keep = getattr(req, 'keep', None) if req else None
+    if not keep:
+        return first
+    out = dict(first)
+    pairs = {'ring1': 'ring2', 'ring2': 'ring1', 'ear1': 'ear2', 'ear2': 'ear1'}
+    for key, want in keep.items():
+        for _ in range(len(out)):
+            have = sum(_entry_keep(e, key) for e in out.values())
+            if have >= want:
+                break
+            best = None
+            for slot, opts in check.items():
+                other = (out.get(pairs[slot]) or {}).get('Name') if slot in pairs else None
+                for e in opts:
+                    if other and e.get('Name') == other:
+                        continue
+                    gain = _entry_keep(e, key) - _entry_keep(out.get(slot), key)
+                    if gain > 0 and (best is None or gain > best[0]):
+                        best = (gain, slot, e)
+            if not best:
+                break
+            out[best[1]] = best[2]
+    return out
+
+
+def keeps_ok(player):
+    return all(kept_stat(player, k) >= v - 1e-9 for k, v in (player.abilities.get(KEEP_STATS) or {}).items())
 
 
 def _below_accuracy(player):
@@ -155,6 +251,8 @@ def _below_accuracy(player):
     gap = 0 if floor is None else floor - player.stats.get('Accuracy1', 0)
     mfloor = player.abilities.get(KEEP_MEVA)
     gap += 0 if not mfloor else max(0, mfloor - player.stats.get('Magic Evasion', 0))
+    for key, want in (player.abilities.get(KEEP_STATS) or {}).items():
+        gap += max(0, want - kept_stat(player, key)) * (10 if key == 'Treasure Hunter' else 1)
     return 0.001 * (1 + 1 / (1 + gap)) if gap > 0.01 else 0
 
 
@@ -419,9 +517,9 @@ def buff_options():
             'boost': [k for k in b.whm if k.startswith(('Boost-', 'Gain-'))], 'afterglow': list(AFTERGLOW)}
 
 
-def buff_stats(spec):
+def buff_stats(spec, job=None):
     """(buffs for create_player / build_set, debuffs for the enemy, aftermath level) from what's up. A name this wsdist
-    doesn't know (after an update) is skipped."""
+    doesn't know (after an update) is skipped. job 'BLU': his own set spells instead of wsdist's assumed set (blu_traits)."""
     spec = spec or {}
     mods = _wsdist()
     b = mods['buffs']
@@ -465,6 +563,28 @@ def buff_stats(spec):
         out['set name'] = {'Gear Haste': 26, 'JA Haste': 26, 'Magic Haste': 1}      # (over each cap: delay capped whatever the gear)
     elif level:
         out['set name'] = {'Magic Haste': level / 100 - sum(g.get('Magic Haste', 0) for g in out.values())}
+    if (job or '').upper() == 'BLU':
+        try:
+            import blu_traits
+            d = blu_traits.delta()
+        except Exception:
+            d = None
+        if d:
+            out['blu set'] = d
+    if job:
+        try:                                    # (his own merit points instead of wsdist's usual ones - merits.py, 2026-12-09)
+            import merits
+            md = merits.wsdist_delta(job)
+        except Exception:
+            md = None
+        if md:
+            out['merits'] = md
+    if (job or '').upper() == 'DRG':
+        try:                                    # (his wyvern bonuses and job points; wsdist's +20 % attack it never applied - fight_extras.py)
+            import fight_extras
+            out['wyvern'] = fight_extras.wyvern_delta()
+        except Exception:
+            pass
     am = spec.get('aftermath') or 0
     return out, debuffs, am if am == 'auto' else int(am)
 
@@ -598,10 +718,12 @@ def dt_requirement(target):
         return None
     dt, p, m = (abs(float(target.get(k) or 0)) for k in ('dt', 'pdt', 'mdt'))
     meva = max(0, int(target.get('meva') or 0))
-    if not (dt or p or m or meva):
+    keep = {KEEP_WORDS[k]: int(target.get(k) or 0) for k in KEEP_WORDS if int(target.get(k) or 0) > 0}
+    if not (dt or p or m or meva or keep):
         return None
     r = Req((-min(50.0, max(dt, p)), -min(50.0, max(dt, m))))
     r.meva = meva
+    r.keep = keep
     r.dt_asked = bool(dt or p or m)
     return r
 
@@ -705,6 +827,7 @@ def _with_meva(pm, req):
     """A requirement with only his Magic Evasion: the damage taken part is what the set keeps anyway."""
     r = Req(tuple(pm))
     r.meva, r.dt_asked = getattr(req, 'meva', 0), False
+    r.keep = getattr(req, 'keep', None)
     return r
 
 
@@ -713,6 +836,14 @@ def _keep_meva(cp, job, sub, ml, player0, first, stats, abilities, req, info=Non
     (the starting set has the most it could gather). info['meva'] = (now, asked, floor used)."""
     want = getattr(req, 'meva', 0) if req else 0
     abilities.pop(KEEP_MEVA, None)
+    abilities.pop(KEEP_STATS, None)
+    keep = getattr(req, 'keep', None) if req else None
+    if keep:                     # (Subtle Blow / Accuracy / Treasure Hunter: as asked, or the most his gear reaches when it can't)
+        start = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(first), buffs=stats, abilities=abilities)
+        floors = {k: min(v, max(kept_stat(start, k), kept_stat(player0, k))) for k, v in keep.items()}
+        abilities[KEEP_STATS] = floors
+        if info is not None:
+            info['keep'] = {k: {'now': kept_stat(player0, k), 'asked': v, 'floor': floors[k]} for k, v in keep.items()}
     if not want:
         return
     start = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(first), buffs=stats, abilities=abilities)
@@ -738,7 +869,7 @@ def dt_named(path):
     return any(p in DT_WORDS or re.fullmatch(r'(?:melee|hybrid|light|lite|full|max|mid|acc|tp|engaged)?[pm]?dt\d*(?:lite)?', p) for p in parts[1:])
 
 
-def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', metric='time', ml=20, req=None, info=None, buffs=None, ws_damage=None,
+def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', metric='time', ml=None, req=None, info=None, buffs=None, ws_damage=None,
                 path=None, keep_dt=None):
     """The best TP (engaged) set from the owned gear (wsdist's "attack round" - Melee TP set). metric 'time': the
     seconds of auto-attacks from 0 TP to ws_tp (lower is better); 'damage': damage per attack round. Returns (best
@@ -747,9 +878,10 @@ def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', me
     question 2026-11-21, "how is defending ring better than all other options for blu tp, there are no limits of dt": a plain TP set
     (sets.TP.Standard) is built for damage alone. keep_dt=None with no path: kept, as before. info (a dict) gets the damage taken: now / best /
     asked. buffs: what's up (buff_spec), none when left out."""
+    ml = checks.ml_for(job) if ml is None else ml     # (his master level on this job, from Steward's profile; else 20)
     mods = _wsdist()
     cp, ws_mod, act = mods['create_player'], mods['wsdist'], mods['actions']
-    stats, debuffs, aftermath = buff_stats(buffs)
+    stats, debuffs, aftermath = buff_stats(buffs, job)
     enemy = _enemy(enemy_name, debuffs)
     empty = mods['gear'].Empty
     start = {slot: current.get(slot) or empty for slot in SLOT_MAP.values()}
@@ -786,6 +918,7 @@ def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', me
                 first, reach = dt_start(cp, job, sub, ml, start, check, dreq or _with_meva((req_p, req_m), req), abilities, stats)
                 if dreq:
                     req_p, req_m = reach
+            first = keep_start(first, check, req)
             _keep_meva(cp, job, sub, ml, player0, first, stats, abilities, req, info)
             _keep_accuracy(cp, job, sub, ml, player0, first, stats, abilities, buffs, info)
             try:
@@ -798,6 +931,8 @@ def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', me
             dt_best = dt_of(best)
             if info is not None and info.get('meva'):
                 info['meva']['best'] = meva_of(best)
+            for k_, d_ in ((info or {}).get('keep') or {}).items():
+                d_['best'] = kept_stat(best, k_)
             if metric == 'dps' and info is not None:
                 info['time'] = (act.average_attack_round(player0, enemy, 0, ws_tp, 'Time to WS')[0],
                                 act.average_attack_round(best, enemy, 0, ws_tp, 'Time to WS')[0])
@@ -829,16 +964,17 @@ def _keep_tied(cp, act, job, sub, ml, stats, abilities, enemy, ws_tp, m, metric,
         v = _tp_value(out, metric)
         tol = 1e-6 * max(1.0, abs(val))
         pdt, mdt = dt_of(p)
-        if (v >= val - tol if higher else v <= val + tol) and pdt <= req_p + 1e-9 and mdt <= req_m + 1e-9 and meva_of(p) >= (abilities.get(KEEP_MEVA) or 0):
+        if (v >= val - tol if higher else v <= val + tol) and pdt <= req_p + 1e-9 and mdt <= req_m + 1e-9 and meva_of(p) >= (abilities.get(KEEP_MEVA) or 0)                 and keeps_ok(p):
             best, after, val = p, out, v
     return best, after
 
 
-def tp_set_value(job, sub, current, ws_tp=1000, enemy_name='Apex Toad', metric='time', ml=20, info=None, buffs=None, ws_damage=None):
+def tp_set_value(job, sub, current, ws_tp=1000, enemy_name='Apex Toad', metric='time', ml=None, info=None, buffs=None, ws_damage=None):
     """A TP set as it is: seconds to the weapon skill (or damage per round); info gets its damage taken."""
+    ml = checks.ml_for(job) if ml is None else ml     # (his master level on this job, from Steward's profile; else 20)
     mods = _wsdist()
     cp, act = mods['create_player'], mods['actions']
-    stats, debuffs, aftermath = buff_stats(buffs)
+    stats, debuffs, aftermath = buff_stats(buffs, job)
     enemy = _enemy(enemy_name, debuffs)
     empty = mods['gear'].Empty
     start = {slot: current.get(slot) or empty for slot in SLOT_MAP.values()}
@@ -859,11 +995,12 @@ def tp_set_value(job, sub, current, ws_tp=1000, enemy_name='Apex Toad', metric='
     return _tp_value(now, metric)
 
 
-def set_damage(job, sub, ws, current, tp=1500, enemy_name='Apex Toad', ml=20, info=None, buffs=None):
+def set_damage(job, sub, ws, current, tp=1500, enemy_name='Apex Toad', ml=None, info=None, buffs=None):
     """The average damage of one weapon skill with this set (wsdist's Quicklook), or raises."""
+    ml = checks.ml_for(job) if ml is None else ml     # (his master level on this job, from Steward's profile; else 20)
     mods = _wsdist()
     cp, act = mods['create_player'], mods['actions']
-    stats, debuffs, aftermath = buff_stats(buffs)
+    stats, debuffs, aftermath = buff_stats(buffs, job)
     enemy = _enemy(enemy_name, debuffs)
     empty = mods['gear'].Empty
     start = {slot: current.get(slot) or empty for slot in SLOT_MAP.values()}
@@ -881,13 +1018,14 @@ def set_damage(job, sub, ws, current, tp=1500, enemy_name='Apex Toad', ml=20, in
     return now[1][0]
 
 
-def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', ml=20, req=None, info=None, buffs=None):
+def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', ml=None, req=None, info=None, buffs=None):
     """owned: {wsdist slot: [entries]}; current: {wsdist slot: entry}. Returns (best {slot: entry}, best damage,
     current damage) or raises. req: (PDT, MDT) the new set must reach (dt_requirement), None = no damage taken asked.
     info (a dict) gets the damage taken: now / best / asked. buffs: what's up (buff_spec), none when left out."""
+    ml = checks.ml_for(job) if ml is None else ml     # (his master level on this job, from Steward's profile; else 20)
     mods = _wsdist()
     cp, ws_mod, act = mods['create_player'], mods['wsdist'], mods['actions']
-    stats, debuffs, aftermath = buff_stats(buffs)
+    stats, debuffs, aftermath = buff_stats(buffs, job)
     enemy = _enemy(enemy_name, debuffs)
     empty = mods['gear'].Empty
     start = {slot: current.get(slot) or empty for slot in SLOT_MAP.values()}
@@ -919,6 +1057,7 @@ def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', m
                 first, reach = dt_start(cp, job, sub, ml, start, check, dreq or _with_meva((0, 0), req), abilities, stats)
                 if dreq:
                     rp, rm = reach
+            first = keep_start(first, check, req)
             _keep_meva(cp, job, sub, ml, player0, first, stats, abilities, req, info)
             _keep_accuracy(cp, job, sub, ml, player0, first, stats, abilities, buffs, info)
             try:
@@ -930,6 +1069,8 @@ def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', m
             dt_best = dt_of(best)
             if info is not None and info.get('meva'):
                 info['meva']['best'] = meva_of(best)
+            for k_, d_ in ((info or {}).get('keep') or {}).items():
+                d_['best'] = kept_stat(best, k_)
     finally:
         os.chdir(cwd)
     if info is not None:
@@ -1243,6 +1384,8 @@ def _copies(iid):
     got = checks.LAST_AUGS.get(iid)
     if got:
         return got
+    if iid in getattr(checks, 'LAST_UNREAD', ()):     # (Steward 1.2.3: item data nothing could read - its rank isn't known, so not counted as 0)
+        return [None]
     if getattr(checks, 'LAST_RANKED', False):
         return [['Rank: 0']]
     return [None]

@@ -21,8 +21,17 @@ import healing
 
 BASE_HP = 2000                 # (a PLD's own HP with no gear, about; for "HP +10 %" pieces)
 ENH_SKILL = 350                # Enhancing skill with no gear: 334 + 16 from merits (the guide). Master levels add more.
-SIRD_MERITS = 10               # 5/5 "Spell Interruption Rate" merits: the guide's pick
+SIRD_MERITS = 10               # 5/5 "Spell Interruption Rate" merits: the guide's pick, when his own aren't known (sird_merits)
 SIRD_CAP = 102
+
+
+def sird_merits():
+    """Interruption down his merits give (merits.py: Steward's saved merits, 2 % each); 5/5 = 10 when they aren't known."""
+    try:
+        import merits
+        return merits.sird()
+    except Exception:
+        return SIRD_MERITS
 ENMITY_SPIKE = 170             # +200 with Crusade's +30
 ENMITY_IDLE = 70               # +100 with Crusade: the 50 % cap on hate lost when hit
 KEEP_CAP = 50
@@ -246,7 +255,7 @@ def numbers(gear, focus=None):
     pd, md = min(TOTAL_DT_CAP, pd), min(TOTAL_DT_CAP, md)      # (all of it stops at 87.5 %: with Aegis' MDT II -50 %, 37.5 % more from gear is enough)
     enmity = t.get('enmity', 0) + t.get('u_enmity', 0)
     skill = ENH_SKILL + t.get('enh_skill', 0)
-    n = {'phys': pd, 'magic': md, 'enmity': enmity, 'keep': t.get('enm_keep', 0), 'sird': t.get('sird', 0) + SIRD_MERITS,
+    n = {'phys': pd, 'magic': md, 'enmity': enmity, 'keep': t.get('enm_keep', 0), 'sird': t.get('sird', 0) + sird_merits(),
          'phalanx_gear': t.get('phalanx', 0), 'enh_skill': skill, 'phalanx': phalanx_from_skill(skill) + t.get('phalanx', 0),
          'divine': t.get('div_skill', 0), 'fast': t.get('fast', 0), 'potency': t.get('potency', 0), 'received': t.get('received', 0),
          'hp': hp, 'MND': t.get('MND', 0), 'meva': t.get('meva', 0), 'mdb': t.get('mdb', 0),
@@ -272,7 +281,7 @@ def value(gear, focus):
     w = FOCUS.get(focus) or _TANK
     n = numbers(gear, focus)
     capped = {'enmity': min(ENMITY_SPIKE, n['enmity']), 'enmity_idle': min(ENMITY_IDLE, max(0, n['enmity'])), 'keep': min(KEEP_CAP, n['keep']),
-              'sird': min(SIRD_CAP, n['sird']) - SIRD_MERITS, 'fast': min(FAST_CAP, n['fast']), 'potency': min(POTENCY_CAP, n['potency']),
+              'sird': min(SIRD_CAP, n['sird']) - sird_merits(), 'fast': min(FAST_CAP, n['fast']), 'potency': min(POTENCY_CAP, n['potency']),
               'received': min(RECEIVED_CAP, n['received']), 'meva_low': min(MEVA_TANK, n['meva'])}
     v = 0
     for k, pts in w.items():
@@ -408,10 +417,10 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
     n0 = numbers(cur, focus)
     v0 = value(cur, (focus, floor) if floor else focus)
     if 'sird' not in (need or {}) and 'sird' in FOCUS.get(focus, {}) and n0['sird'] >= SIRD_CAP:      # (it never gets cut off now: the new set mustn't either)
-        need = dict(need or {}, sird=SIRD_CAP - SIRD_MERITS)
+        need = dict(need or {}, sird=SIRD_CAP - sird_merits())
         notes.append(f'interruption kept at {SIRD_CAP} %')
     elif (need or {}).get('sird'):
-        notes.append(f"interruption down: at least {need['sird'] + SIRD_MERITS} % (yours, with 5/5 merits)")
+        notes.append(f"interruption down: at least {need['sird'] + sird_merits()} % (yours, with {sird_merits()} % from merits)")
     out = {'cur': cur, 'best': cur, 'now': v0, 'val': v0, 'n_now': n0, 'n_best': n0, 'changes': {}, 'focus': focus, 'keep': True, 'notes': notes, 'short': 0, 'idle_hp': idle_hp,
            'short_now': healing.shortfall(healing.totals(cur), need or None)}
     if build:
