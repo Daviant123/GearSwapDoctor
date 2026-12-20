@@ -29,6 +29,7 @@ local function worn()
     gsd.now_set = gsd.trail_name()
     if gsd.hud_update then gsd.call(gsd.hud_update) end
 end
+gsd.worn = worn                      -- (for a job file that equips a set itself: jobs/smn.lua)
 
 local function step(s, key)
     if key ~= nil and type(s) == 'table' and type(s[key]) == 'table' then

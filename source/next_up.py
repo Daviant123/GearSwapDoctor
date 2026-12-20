@@ -166,23 +166,35 @@ def _buffs(buffs, aftermath='auto'):
 
 
 def judge(job, sub, main, off, ws, loaded, owned_ids, items, index, enemy='Apex Toad', tp=1000, buffs=None, build=False):
-    """One setup: {ws_dmg, dps, ws_set, tp_set, level, note}. build False: his file's sets as they are (with these weapons); True: wsdist's best
-    sets from owned_ids (his gear, or every item)."""
+    """One setup: {ws_dmg, dps, ws_set, tp_set, level, note, cycle, reach}. build False: his file's sets as they are (with these weapons); True:
+    wsdist's best sets from owned_ids (his gear, or every item). dps: one whole TP-and-weapon-skill cycle (wsdist_runner.dps_cycle: the TP the
+    weapon skill gives back, the TP really reached, the 2 s after it - math audit #11); ws_dmg: the weapon skill's damage at the TP really
+    reached (cycle['tp_at']). reach: the TP his weapon skill set is built for - where tp really lands with his TP set (#21)."""
     bf = _buffs(buffs)
-    wg, _wp = ws_gear(loaded, ws)
+    wg, wp = ws_gear(loaded, ws)
     tg = _gear(loaded, tp_path(loaded)) if tp_path(loaded) else {}
     o, cur, notes, _ = W.plan_ws(job, sub, ws, with_weapons(wg, main, off), [], owned_ids if build else set(), items, index)
-    if build:
-        best, dmg, _now = W.best_ws_set(job, sub, ws, o, cur, tp=tp, enemy_name=enemy, buffs=bf)
-    else:
-        best, dmg = cur, W.set_damage(job, sub, ws, cur, tp=tp, enemy_name=enemy, buffs=bf)
     ot, ct, _n, _s = W.plan_ws(job, sub, None, with_weapons(tg, main, off), [], owned_ids if build else set(), items, index)
+    reach = tp
+    if build:
+        try:
+            reach = W.reached_tp(job, sub, ct, tp, enemy, buffs=bf)
+        except Exception:
+            reach = tp
+        best, _dmg, _now = W.best_ws_set(job, sub, ws, o, cur, tp=reach, enemy_name=enemy, buffs=bf,
+                                         path=wp)              # (its own seed; a set named for damage taken keeps 0 / 0 - #12, #18)
+    else:
+        best = cur
+    curve = W.ws_curve(job, sub, ws, best, tp=tp, enemy_name=enemy, buffs=bf)
     info = {}
     if build:
-        tbest, dps, _v = W.best_tp_set(job, sub, ot, ct, ws_tp=tp, enemy_name=enemy, metric='dps', buffs=bf, ws_damage=dmg, info=info,
+        tbest, dps, _v = W.best_tp_set(job, sub, ot, ct, ws_tp=tp, enemy_name=enemy, metric='dps', buffs=bf, ws_damage=curve, info=info,
                                        path=tp_path(loaded))
+        cyc = (info.get('cycle') or (None, None))[1]
     else:
-        tbest, dps = ct, W.tp_set_value(job, sub, ct, ws_tp=tp, enemy_name=enemy, metric='dps', buffs=bf, ws_damage=dmg, info=info)
+        tbest, dps = ct, W.tp_set_value(job, sub, ct, ws_tp=tp, enemy_name=enemy, metric='dps', buffs=bf, ws_damage=curve, info=info)
+        cyc = info.get('cycle')
+    dmg = cyc['ws_damage'] if cyc else float(curve)
     level = rema.level_for('auto', cur.get('main'))
     fam = rema.family(main)
     note = ''
@@ -191,7 +203,8 @@ def judge(job, sub, main, off, ws, loaded, owned_ids, items, index, enemy='Apex 
         note = (f'Aftermath Lv.{level} kept up' + (f' with {own}' if own and own != ws else '') if fam not in ('Relic', 'Aeonic') else 'Aftermath counted')
     if off and W.builtin_tp_bonus(off, items) and (cur.get('sub') or {}).get('TP Bonus') == 0:
         note = (note + '; ' if note else '') + f"{off}'s TP Bonus doesn't count in the off hand"
-    return {'ws_dmg': dmg, 'dps': dps, 'ws_set': best, 'tp_set': tbest, 'level': level, 'note': note, 'notes': notes}
+    return {'ws_dmg': dmg, 'dps': dps, 'ws_set': best, 'tp_set': tbest, 'level': level, 'note': note, 'notes': notes, 'cycle': cyc,
+            'curve': curve, 'reach': reach}
 
 
 def setups(job, sub, loaded, owned_ids, items, index, enemy='Apex Toad', tp=1000, buffs=None, mains=None, offs=None, rebuild=3, progress=None,
@@ -287,9 +300,11 @@ def path(job, sub, main, off, ws, loaded, owned_ids, items, index, enemy='Apex T
         progress('the best sets from every item in the game (a couple of minutes)')
     top = judge(job, sub, main, off, ws, loaded, all_ids, items, index, enemy, tp, buffs, build=True)
     base = own['dps']
-    d0 = own['ws_dmg']
-    zero = W.tp_set_value(job, sub, own['tp_set'], ws_tp=tp, enemy_name=enemy, metric='dps', buffs=bf, ws_damage=0)
-    t_ws = d0 / max(base - zero, 1e-6)                    # (seconds per weapon skill: dps = autos + damage / time)
+    curve = own['curve']
+    cyc = own['cycle'] or W.dps_cycle(0, 1, 1, tp, curve)
+    t_ws = cyc['seconds']                                 # (seconds per weapon skill: rounds + the 2 s after it - math audit #11)
+    tp_at = int(round(cyc['tp_at']))                      # (a weapon skill set piece counts at the TP really reached)
+    d0 = W.set_damage(job, sub, ws, own['ws_set'], tp=tp_at, enemy_name=enemy, buffs=bf)
     mine = {items.by_id[i]['en'].lower() for i in owned_ids if i in items.by_id}
     found = {}
     if progress:
@@ -309,8 +324,8 @@ def path(job, sub, main, off, ws, loaded, owned_ids, items, index, enemy='Apex T
                 one = dict(cur)
                 one[s] = b
                 try:
-                    g = ((W.set_damage(job, sub, ws, one, tp=tp, enemy_name=enemy, buffs=bf) - d0) / t_ws if which == 'Weapon skill' else
-                         W.tp_set_value(job, sub, one, ws_tp=tp, enemy_name=enemy, metric='dps', buffs=bf, ws_damage=d0) - base)
+                    g = ((W.set_damage(job, sub, ws, one, tp=tp_at, enemy_name=enemy, buffs=bf) - d0) / t_ws if which == 'Weapon skill' else
+                         W.tp_set_value(job, sub, one, ws_tp=tp, enemy_name=enemy, metric='dps', buffs=bf, ws_damage=curve) - base)
                 except Exception:
                     continue
                 if gain is None or g > gain:
@@ -336,7 +351,7 @@ def path(job, sub, main, off, ws, loaded, owned_ids, items, index, enemy='Apex T
                     names.append(e['name'])
         if names:
             try:
-                gg = W.tp_set_value(job, sub, g, ws_tp=tp, enemy_name=enemy, metric='dps', buffs=bf, ws_damage=d0) - base
+                gg = W.tp_set_value(job, sub, g, ws_tp=tp, enemy_name=enemy, metric='dps', buffs=bf, ws_damage=curve) - base
                 group = {'names': names, 'gain': float(gg)} if gg > 0.5 else None
             except Exception:
                 group = None

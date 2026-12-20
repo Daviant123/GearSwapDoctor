@@ -6,12 +6,15 @@ don't have to be wsdist's guesses ("Songs +7", "Geomancy +10", "Rolls +7"): they
   buff_gear(ids)       the most "All songs +", "Geomancy +" and "Phantom Roll +" one character's gear reaches (best piece per slot)
   check(...)           per character: the buff jobs they have a GearSwap file for, and those numbers
   party_spec(...)      the Custom buffs with his characters' real numbers (and their songs / bubbles), for the buffs window
+  preset_numbers(...)  the Songs + / Geomancy + of his own Bard + Geomancer / White Mage / Scholar presets (wsdist_runner.buff_spec)
 Read from Windower's item text (res\\item_descriptions.lua); plus each character's own augments from Steward (a Linos with All songs +2 counts).
+Another character's saved bags are read on the side (_saved_gear): checks.load_bags would make them the judged character's (checks.LAST_*).
 """
 import os
 import re
 
 import checks
+import lupa
 
 BUFF_JOBS = {'BRD': 'songs', 'GEO': 'bubbles', 'COR': 'rolls'}
 RX = {
@@ -85,12 +88,34 @@ def buff_gear(ids, items, job=None, augs=None):
 
 
 def _owned_ids(who):
-    bags = checks.load_bags(who) or {}
-    ids = set()
-    for b, c in bags.items():
-        if not str(b).startswith('_') and isinstance(c, dict):
-            ids |= {int(i) for i in c}
-    return ids
+    return _saved_gear(who)[0]
+
+
+def _saved_gear(who, steward_chars=None):
+    """(item ids in all his bags, {item id: [[augment, ...], ...]}) of a character, as checks.load_bags / load_augments find them (Steward's
+    saved file, else an xigear import, else findAll's copy - no augments there), but without changing checks.LAST_*: those are the
+    character whose sets are being judged (wsdist_runner reads his augments, ranks and copies from them) - 2026-12-19, #8."""
+    import paths
+    folder = steward_chars or os.path.join(checks.WINDOWER, 'addons', 'Steward', 'data', 'chars')
+    path = os.path.join(folder, who + '.lua')
+    if not os.path.exists(path) and not steward_chars:
+        path = os.path.join(paths.DATA, 'imported_chars', who + '.lua')
+    ids, augs = set(), {}
+    if os.path.exists(path):
+        try:
+            t = lupa.LuaRuntime(unpack_returned_tuples=True).execute(open(path, encoding='utf-8').read())
+        except Exception:
+            return ids, augs
+        if t is not None and t.bags is not None:
+            for _bag, content in t.bags.items():
+                if content:
+                    ids |= {int(k) for k in content.keys()}
+        augs = checks._augs_of(t, all_bags=True)        # (all_bags: it leaves checks.LAST_UNREAD alone)
+    elif not steward_chars:
+        for bag, content in (checks._findall_bags(who) or {}).items():
+            if not str(bag).startswith('_') and isinstance(content, dict):
+                ids |= {int(i) for i in content}
+    return ids, augs
 
 
 def jobs_of(who, gs_data):
@@ -117,11 +142,13 @@ def check(characters, gs_data, items=None, owned=None, owned_augs=None):
         if not jobs:
             continue
         ids = (owned or {}).get(who)
-        if ids is None:
-            ids = _owned_ids(who)
         augs = (owned_augs or {}).get(who)
+        if ids is None:
+            ids, saved = _saved_gear(who)
+            if augs is None and owned is None:
+                augs = saved
         if augs is None:
-            augs = checks.load_augments(who) if owned is None else {}
+            augs = {}
         gear = {}
         for j in jobs:
             kind = BUFF_JOBS[j]
@@ -155,3 +182,81 @@ def party_spec(rows, base, me=None):
         if totals:
             spec[key] = max(totals)
     return spec
+
+
+# ---- his own three characters as buff presets (IN3, 2026-12-19): wsdist_runner.BUFF_PRESETS 'brd_geo' / 'brd_whm' / 'brd_sch'. A White
+# Mage's Haste / Dia II and a Scholar's nothing have no gear number; the Bard's Songs + and the Geomancer's Geomancy + do.
+PRESET_KINDS = {'brd_geo': ('songs', 'bubbles'), 'brd_whm': ('songs',), 'brd_sch': ('songs',)}
+KEYS = {'songs': 'song_bonus', 'bubbles': 'bubble_bonus', 'rolls': 'roll_bonus'}
+_ITEMS = None
+_ROWS = {}
+
+
+def characters(gs_data):
+    """His characters: the names of the <Name>_<JOB>.lua GearSwap files (as the app lists them)."""
+    out = set()
+    try:
+        for f in os.listdir(gs_data):
+            who = f.split('_')[0]
+            if f.lower().endswith('.lua') and '_' in f and who[:1].isupper() and checks.job_of(f):
+                out.add(who)
+    except OSError:
+        pass
+    return sorted(out)
+
+
+def mine(gs_data):
+    """His own characters: the ones with GearSwap files that Steward saved (the party check ticks them first; findAll also keeps copies of
+    characters that only logged in on this PC once). Players without Steward: every character with GearSwap files."""
+    chars = characters(gs_data)
+    stew = os.path.join(checks.WINDOWER, 'addons', 'Steward', 'data', 'chars')
+    saved = {os.path.splitext(f)[0] for f in os.listdir(stew)} if os.path.isdir(stew) else set()
+    return [c for c in chars if c in saved] or chars
+
+
+def _rows_now(gs_data, items=None):
+    """party.check for his own characters (mine), read again only when a saved file or GearSwap file changed."""
+    global _ITEMS
+    import paths
+    chars = mine(gs_data)
+    stamp = []
+    for who in chars:
+        for p in (os.path.join(checks.WINDOWER, 'addons', 'Steward', 'data', 'chars', who + '.lua'),
+                  os.path.join(paths.DATA, 'imported_chars', who + '.lua'),
+                  os.path.join(checks.WINDOWER, 'addons', 'findAll', 'data', who + '.lua')):
+            stamp.append(os.path.getmtime(p) if os.path.exists(p) else 0)
+        stamp.append(tuple(sorted(jobs_of(who, gs_data))))
+    key = (gs_data, tuple(chars), tuple(stamp))
+    if key not in _ROWS:
+        if items is None:
+            _ITEMS = _ITEMS or checks.Items()
+            items = _ITEMS
+        _ROWS.clear()
+        _ROWS[key] = check(chars, gs_data, items)
+    return _ROWS[key]
+
+
+def preset_numbers(choice, me, gs_data=None, items=None, rows=None):
+    """{'song_bonus': n (, 'bubble_bonus': n)} for one of his own party presets (PRESET_KINDS), from his own characters' gear (mine): the
+    best of the others with that job's file and saved bags (party_spec: me, the judged character, doesn't buff himself from another job).
+    One whose gear gives none of it (his MyChar has a Bard file but no Songs + gear) isn't that party's Bard. A kind none of them has is
+    left out: the preset keeps wsdist's usual number. {} for any other choice."""
+    kinds = PRESET_KINDS.get(choice)
+    if not kinds:
+        return {}
+    if rows is None:
+        if gs_data is None:
+            import doctor
+            gs_data = doctor.GS_DATA
+        rows = _rows_now(gs_data, items)
+    out = {}
+    for k in kinds:
+        spec = party_spec([r for r in rows if r['gear'].get(k, (0,))[0] > 0], {}, me)
+        if KEYS[k] in spec:
+            out[KEYS[k]] = spec[KEYS[k]]
+    return out
+
+
+def preset_text(spec):
+    """'Songs +6, Geomancy +11' for the numbers a preset was judged with."""
+    return ', '.join(f'{WORD[k]}{spec[KEYS[k]]}' for k in ('songs', 'bubbles') if spec.get(KEYS[k]) is not None)

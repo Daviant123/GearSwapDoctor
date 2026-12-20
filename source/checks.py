@@ -130,28 +130,34 @@ def _findall_bags(character):
 
 
 def load_bags(character, steward_chars=None):
-    """{bag: {item id: count}} from Steward's saved copy (or findAll's), or None when there isn't one."""
+    """{bag: {item id: count}} from Steward's saved copy (or findAll's), or None when there isn't one.
+    LAST_PROFILE / LAST_AUGS / LAST_STORED / LAST_RANKED / LAST_UNREAD / LAST_COUNTS start empty for each character (2026-12-19, lane S's
+    #25: a character with no Steward file - findAll's copy, none, no bags in it, or a file that can't be read - kept the previous
+    character's profile, Blue Mage spells, merits, master levels, augments and ranks). LAST_RAW_AWARE too."""
+    global LAST_AUGS, LAST_RANKED, LAST_PROFILE, LAST_STORED, LAST_COUNTS, LAST_RAW_AWARE
+    LAST_PROFILE, LAST_AUGS, LAST_STORED, LAST_RANKED, LAST_COUNTS, LAST_RAW_AWARE = {}, {}, {}, False, {}, False
+    LAST_UNREAD.clear()
     folder = steward_chars or os.path.join(WINDOWER, 'addons', 'Steward', 'data', 'chars')
     path = os.path.join(folder, character + '.lua')
     if not os.path.exists(path) and not steward_chars:
         # (no Steward file: an xigear export he imported on My gear, 2026-12-09 - xigear_import.py writes it in Steward's form)
         path = os.path.join(paths.DATA, 'imported_chars', character + '.lua')
     if not os.path.exists(path):
-        return None if steward_chars else _findall_bags(character)
+        out = None if steward_chars else _findall_bags(character)
+        _count_copies(out)
+        return out
     L = lupa.LuaRuntime(unpack_returned_tuples=True)
     t = L.execute(open(path, encoding='utf-8').read())
     out = {}
     if t is None or t.bags is None:
+        _count_copies(out)
         return out
     for bag, items in t.bags.items():
         out[str(bag)] = {int(k): int(v) for k, v in items.items()} if items else {}
+    _count_copies(out)
     out['_time'] = int(t.time or 0)
     if t.nation is not None:                   # (Steward 1.2.2+: 0 San d'Oria, 1 Bastok, 2 Windurst)
         out['_nation'] = NATIONS.get(int(t.nation))
-    global LAST_AUGS
-    global LAST_RANKED
-    global LAST_PROFILE
-    global LAST_STORED
     try:                                       # (Steward 1.2.3+: levels, job points, merits, master levels, race, Mastery Rank, a BLU's spells)
         LAST_PROFILE = _profile_of(t)
     except Exception:
@@ -166,13 +172,33 @@ def load_bags(character, steward_chars=None):
         LAST_AUGS = {}
     # (Steward 1.2.1+ saves an Odyssey piece's rank: then a ranked piece with nothing saved is rank 0, not the best rank)
     LAST_RANKED = any(str(a).startswith('Rank:') for copies in LAST_AUGS.values() for c in copies for a in c)
+    # (... but only a Steward 1.2.3+ file says so for sure: 1.2.3 is the first that reads Odyssey / Unity ranks from the item's bytes and
+    # writes "Raw: ..." for data it can't read - and the first that saves the profile. 1.2.1 / 1.2.2 saved a rank only where Windower could
+    # read one (Ultimate weapons), and an xigear import has no Raw lines: there a maxed Gazu Bracelets +1 has nothing saved too - 2026-12-19)
+    LAST_RAW_AWARE = t.profile is not None and str(t.source or '') != 'xigear export'
     return out
+
+
+def _count_copies(bags):
+    """LAST_COUNTS: how many of each item he has where GearSwap can equip it (inventory + wardrobes)."""
+    global LAST_COUNTS
+    LAST_COUNTS = {}
+    for bag, content in (bags or {}).items():
+        if bag in EQUIP_BAGS:
+            for iid, n in (content or {}).items():
+                LAST_COUNTS[iid] = LAST_COUNTS.get(iid, 0) + int(n)
 
 
 # {item id: [[augment, ...], ...]} of the character whose bags were read last (load_bags). wsdist_runner.plan_ws reads it: plan_ws is
 # always called right after load_bags for the same character, and has no character of its own.
 LAST_AUGS = {}
+# {item id: copies in the inventory and wardrobes} of the same character (2026-12-18, TP1/S1: two of the same ring or earring in one set only
+# when he has two - wsdist_runner.two_ok)
+LAST_COUNTS = {}
 LAST_RANKED = False
+# the same file marks the gear whose rank it couldn't read (Steward 1.2.3+; not an older Steward or an xigear import): only then is a ranked
+# piece with nothing saved rank 0 for sure (wsdist_runner._copies)
+LAST_RAW_AWARE = False
 LAST_PROFILE = {}
 LAST_STORED = {}
 LAST_UNREAD = set()        # (item ids whose rank Steward couldn't read)

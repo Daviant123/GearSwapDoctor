@@ -9,6 +9,8 @@ Tabs
                their options; suggested ones for the job and the gear owned; written into the file with a click
   Healing      every healing set of a file (cure, Curaga, fast cast, Cursna, Regen, Waltz, being cured): what it heals now, what
                is wasted over a cap, and the best set from your gear with the enmity / damage taken it must have
+  Nuking       every nuke set of a file (Elemental Magic, magic burst, helix, BLU magical spells): the damage of a cast now,
+               magic burst damage over / under its 40 % cap, the whole helix; the best set from your gear
   Overview     each GearSwap file of the character: loads?, sets, problems, wsdist upgrades; Check now; wsdist version
   Problems     what's wrong (broken / misspelled / wrong slot / wrong job / not owned / in storage), filter by kind
   Upgrades     wsdist's better weapon skill sets, your set and the better one side by side in the equipment grid
@@ -55,6 +57,7 @@ import fixer    # noqa: E402
 import gs_loader  # noqa: E402
 import gs_create  # noqa: E402
 import healing  # noqa: E402
+import nuke  # noqa: E402
 import magic  # noqa: E402
 import progression  # noqa: E402
 import idle     # noqa: E402
@@ -71,9 +74,9 @@ import wsdist_runner as W  # noqa: E402
 
 MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in game). It resists status effects - petrify, terror, '
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
-TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8}
-NO_PCT = ('meva', 'acc', 'th')
-VERSION = '2.65.0'
+TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
+NO_PCT = ('meva', 'acc', 'th', 'macc')
+VERSION = '2.67.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -132,6 +135,12 @@ def melee_notes(f):
 
 OFF, ON = '☐', '☑'
 PICK_ONE = '(pick one)'
+TP_HELP = ('The TP your weapon skill sets are judged at. Used at 1000 TP, a weapon skill really goes off at about 1,250 on average: the '
+           'last attack round before it brings more TP than needed. New settings start at "Weapon skill at" + 250. Press Save to keep it.')
+# New settings judge TP sets by damage a second with the weapon skills in it (math audit #5, 2026-12-19): with the whole cycle counted
+# (#11), his BLU sets built that way beat the ones built for time to a weapon skill in wsdist's own fight simulation (Naegling / Almace,
+# Savage Blade: +2.9 % with party buffs, +6.2 % with none). What he saved stays as he saved it.
+TP_METRIC_DEFAULT = 'dps'
 TP_METRIC_TEXT = {'time': 'time to a weapon skill', 'damage': 'damage per attack round', 'dps': 'damage a second, with weapon skills'}
 WPN_AUTO = '(as in the file)'
 
@@ -366,6 +375,10 @@ GUIDE = """How to use GearSwap Doctor
 6. "Healing" shows every healing set of a file: what it heals now, what is wasted over a cap, and what's missing. Pick a set, the
    spell, and what it must also have (enmity, damage taken ...), then "Build the best set from my gear".
 
+6b. "Nuking" does the same for nuke sets (BLM, SCH, GEO, RDM, BLU magical spells, DRK): the damage of one cast, magic burst
+   damage (gear stops at 40 %; Burst II and the trait go past it), and for a Scholar the whole helix (the first hit, then
+   every 10 s). Storm, Klimaform, Ebullience and Dark Arts can be ticked. Missing sets (a burst set, a helix set) show ＋.
+
 7. "Add features" adds things to a GearSwap file that it may not do yet: Doom gear that goes on by itself, the
    Hachirin-no-Obi on the right day / weather, Treasure Hunter tagging, a DT key, movement speed gear when you run,
    a Moonshade swap at high TP, Warp / experience ring commands, and more. ★ marks the ones suggested for that job
@@ -384,10 +397,13 @@ Words
   Slot       where an item goes: main, sub, range, ammo, head, neck, ears, body, hands, rings, back, waist, legs, feet
   Wardrobe   the Mog Wardrobes 1-8: GearSwap equips from them and the inventory, nothing else
   Upgrade    a set wsdist found that does more damage, using only gear this character owns
-  wsdist     Kastra's FFXI damage simulator - its numbers are estimates for comparing sets (1500 TP on an Apex Toad,
-             typical party buffs, unless changed in Settings), not exact in-game damage
+  wsdist     Kastra's FFXI damage simulator - its numbers are estimates for comparing sets (weapon skill sets at the
+             TP in Settings, 1250 for new settings; an Apex Toad, typical party buffs, unless changed in Settings),
+             not exact in-game damage
   Healing    the Healing tab has the game's cure formulas: a cure set is judged by the HP it heals. Cure potency stops at 50 %,
              potency II at 30 %: gear past that is wasted. Those numbers aren't from wsdist (it has no healing)
+  Nuking     the Nuking tab uses wsdist's spell maths: Magic Attack, Magic Damage, INT and burst gear. Elemental Magic skill
+             only helps landing the spell. A helix tock counts at most 9,999
   Buffs      what's up while a set is judged (Settings, or the Buffs list in Build a set). Haste changes a TP set the most:
              the more haste you have, the less Dual Wield it needs
 """
@@ -430,6 +446,11 @@ BUFF_HELP = ('What is up while wsdist judges a set. Haste changes a TP set the m
              'Solo: food, Haste II and two Marches from trusts.\n'
              'Typical party: food, Haste II, Dia II on the enemy, Honor and Victory March, Minuet V, Blade Madrigal, '
              'Chaos and Samurai rolls.\n'
+             'My Bard + Geomancer: food, Honor and Victory March, Minuet V and IV, Indi-Fury, Geo-Frailty and Dia II.\n'
+             'My Bard + White Mage: food, the same songs, Haste and Dia II.\n'
+             'My Bard + Scholar (Sortie): food, the same songs and Haste.\n'
+             'The "My" ones use the Songs + and Geomancy + of your own characters\' gear (saved by Steward); without it, '
+             'wsdist\'s usual +7 and +10.\n'
              'Custom: tick your own.')
 
 
@@ -456,14 +477,86 @@ MR_HELP = ("Hoxne Earring's stats follow your Mastery Rank: all stats -30 at ran
            "Set each character's rank so the earring is judged at what it really gives. Press Save settings to keep it.")
 
 
+# A weapon skill used at N TP really goes off at about N + 250 (math audit #21, TP7, 2026-12-19): the attack round that crosses N brings half a
+# round's TP more on average - wsdist's fight simulation with his BLU sets: 1,170-1,290 for 1000. New settings judge weapon skill sets there.
+WS_OVERSHOOT = 250
+
+
 def load_settings():
-    d = {'tp': 1500, 'enemy': 'Apex Toad', 'subs': {}, 'daily': True, 'character': None, 'tp_sets': True, 'ws_tp': 1000,
-         'tp_metric': 'time', 'buffs': 'party', 'buffs_custom': W.buff_spec('party'), 'aftermath': 'auto'}
+    d = {'tp': 1000 + WS_OVERSHOOT, 'enemy': 'Apex Toad', 'subs': {}, 'daily': True, 'character': None, 'tp_sets': True, 'ws_tp': 1000,
+         'tp_metric': TP_METRIC_DEFAULT, 'buffs': 'party', 'buffs_custom': W.buff_spec('party'), 'aftermath': 'auto'}
+    saved = {}
     try:
-        d.update(json.load(open(SETTINGS, encoding='utf-8')))
+        saved = json.load(open(SETTINGS, encoding='utf-8'))
+        d.update(saved)
     except (OSError, ValueError):
         pass
+    if not isinstance(saved, dict) or 'tp' not in saved:       # (what he saved stays as he saved it)
+        try:
+            d['tp'] = min(3000, int(d.get('ws_tp') or 1000) + WS_OVERSHOOT)
+        except (TypeError, ValueError):
+            d['tp'] = 1000 + WS_OVERSHOOT
     return default_subs_once(d)
+
+
+def settings_tips(cfg):
+    """Settings saved before the math audit (2026-12-18/20) that keep its fixes from showing (completeness check, #21 / #5 / #8 / #9):
+    [(id, title, text)] for Start here. What he saved stays as he saved it: these only say what to change, until he changes it or
+    clicks Got it (cfg['tips_hidden'])."""
+    cfg = cfg or {}
+    hidden = set(cfg.get('tips_hidden') or ())
+    out = []
+    try:
+        ws_tp = int(cfg.get('ws_tp') or 1000)
+        tp = int(cfg.get('tp') or 0)
+    except (TypeError, ValueError):
+        ws_tp, tp = 1000, 0
+    best = min(3000, ws_tp + WS_OVERSHOOT)
+    if tp and abs(tp - best) >= 200:                       # (#21: 1500 with weapon skills at 1000 -> about 10-15 % too high)
+        out.append(('ws_tp', f'Weapon skill sets are judged at {tp:,} TP',
+                    f'You weapon skill at {ws_tp:,} TP, and the last attack round takes you to about {best:,} on average. '
+                    + ('So the damage shown is higher than you really get (about 10-15 % at 1,500). ' if tp > best else
+                       'So the damage shown is lower than you really get. ')
+                    + f'Settings: set TP to {best:,} and press Save.'))
+    if cfg.get('tp_sets', True) and cfg.get('tp_metric', TP_METRIC_DEFAULT) != 'dps':   # (#5 / #11)
+        out.append(('tp_metric', f"TP sets are judged by {TP_METRIC_TEXT.get(cfg.get('tp_metric'), cfg.get('tp_metric'))}",
+                    f"'{TP_METRIC_TEXT['dps']}' also counts the weapon skills your TP set leads to, so it picks the set that does "
+                    "the most damage over a fight. Settings: pick it under 'Judge them by' and press Save."))
+    if cfg.get('buffs', 'party') == 'party':                                            # (#8)
+        out.append(('buffs', "Sets are judged with a typical party's buffs (a Corsair, Haste II)",
+                    "Playing with your own Bard and a Geomancer, White Mage or Scholar? Settings: pick 'My Bard + Geomancer' (or "
+                    "White Mage / Scholar) under Buffs, or a place under 'Where are you going?', and press Save. Those use your "
+                    "characters' own songs and bubbles."))
+    enemy = cfg.get('enemy') or 'Apex Toad'
+    try:
+        typed = (cfg.get('enemy_meva') or {}).get(enemy)
+        meva0 = not int(typed) if typed not in (None, '') else not gsd_enemies.meva_default(enemy, every=bool(cfg.get('meva_all')))[0]
+    except Exception:
+        meva0 = False
+    if meva0:                                                                           # (#9)
+        out.append(('meva', f"Magic accuracy doesn't count against {enemy}",
+                    "wsdist gives it Magic Evasion 0: every spell lands fully, so nuke and enfeeble sets skip magic accuracy. "
+                    "Settings: tick 'Use BG Wiki's estimate for every monster', or type its Magic Evasion, and press Save."))
+    return [t for t in out if t[0] not in hidden]
+
+
+def apply_monster_settings(d):
+    """His monster / distance choices (math audit #9, #19, #23): Magic Evasion per monster, the BG Wiki estimate for every monster, the
+    high-Vengeance accuracy floor (gsd_enemies.configure), and Orpheus's Sash distances (wsdist_runner.ORPHEUS_YALMS)."""
+    gsd_enemies.configure(d)
+    oy = d.get('orpheus_yalms') or {}
+    for k, v in W.ORPHEUS_YALMS_DEFAULT.items():
+        try:
+            W.ORPHEUS_YALMS[k] = max(0, min(20, int(oy.get(k, v))))
+        except (TypeError, ValueError):
+            W.ORPHEUS_YALMS[k] = v
+
+
+MEVA_MON_HELP = ("How well the monster resists spells. wsdist uses 0 (every spell lands fully, so magic accuracy counts for nothing). Nobody "
+                 "has published the real numbers: Odyssey, Sortie and Limbus monsters get the low end of BG Wiki's estimate for their level "
+                 "(its Magic Hit Rate table). Type your own number, or leave it blank for that.")
+ORPHEUS_HELP = ("Orpheus's Sash gives +15 % when you stand right next to the monster and +1 % at 13 yalms or more (BG Wiki). Sets are judged "
+                "at these distances: melee weapon skills and blue magic, a mage's nukes, and ranged weapon skills.")
 
 
 def default_subs_once(d):
@@ -603,6 +696,10 @@ class App(tk.Tk):
         self.minsize(980, 640)
         self._set_icon()
         self.cfg = load_settings()
+        try:                                      # (#9 / #19 / #23: monsters' Magic Evasion, accuracy floor, Orpheus distances)
+            apply_monster_settings(self.cfg)
+        except Exception:
+            pass
         try:                                      # (his wyvern bonuses for DRG - fight_extras.py)
             import fight_extras
             fight_extras.WYVERN = max(0, min(5, int(self.cfg.get('wyvern', 5))))
@@ -650,6 +747,7 @@ class App(tk.Tk):
         self._features_tab()
         self._create_tab()
         self._healing_tab()
+        self._nuke_tab()
         self._progress_tab()
         self._overview_tab()
         self._problems_tab()
@@ -996,6 +1094,7 @@ class App(tk.Tk):
         self.job_feat = ttk.Label(s4, text='', wraplength=720, justify='left')
         self.job_feat.pack(side='left', fill='x', expand=True)
         ttk.Button(s4, text='Healing sets...', command=lambda: self.open_healing(self.cur_job)).pack(side='right', padx=(0, 6))
+        ttk.Button(s4, text='Nuking sets...', command=lambda: self.open_nuking(self.cur_job)).pack(side='right', padx=(0, 6))
         ttk.Button(s4, text='Choose features...', command=lambda: self.open_features(self.cur_job)).pack(side='right', padx=6)
         self.cur_job = None
         self.job_ticks = set()          # keys of the ticked rows: ('r', path, old) / ('u', path, set)
@@ -1468,6 +1567,9 @@ class App(tk.Tk):
                 self._card('should', f"{len(by[kind])} {title}", KIND_HELP[kind][0] + ' ' + KIND_HELP[kind][1]
                            + ' Items: ' + ', '.join(names[:6]) + (' ...' if len(names) > 6 else ''),
                            [('Show me', lambda k=kind: self.show_problems(k))])
+        for f in r['files']:                       # (#25) a BLU file judged with wsdist's assumed blue spells
+            if f.get('blu_note'):
+                self._card('info', f"{f['file']}: your BLU spells aren't saved", f['blu_note'], [])
         for f in r['files']:                       # a melee Bard's file: what costs her TP while she fights
             for title, lv, what, todo, _sets in melee_notes(f):
                 self._card(lv, f"{f['file']}: {title}", todo,
@@ -1476,12 +1578,21 @@ class App(tk.Tk):
         if by.get('missing'):
             self._card('info', f"{len(by['missing'])} item(s) named in your sets that you don't own", KIND_HELP['missing'][1],
                        [('Show the list', lambda: self.show_problems('missing'))])
+        for tid, title, text in settings_tips(self.cfg):     # (settings saved before the math fixes: what to change)
+            self._card('info', title, text, [('Open Settings', lambda: self.nb.select(self.tab_cfg)),
+                                             ('Got it', lambda t=tid: self.hide_tip(t))])
         if pick == 'All jobs' and r['files']:
             self._card('info', 'Or work one job at a time', 'Click a job on the left: its misspelled names, upgrades and the '
                        'things to look at, each with ticks, and "Do everything for" that job.', [])
         if not probs and not ups:
             self._card('good', 'All good', 'Every set loads, every item is real and wearable, and wsdist found nothing better '
                        'among the gear you own.', [])
+
+    def hide_tip(self, tid):
+        """Got it on a Settings tip: it stays hidden (saved), even if that setting is left as it is."""
+        self.cfg['tips_hidden'] = sorted(set(self.cfg.get('tips_hidden') or ()) | {tid})
+        save_settings({'tips_hidden': self.cfg['tips_hidden']})
+        self.fill_start()
 
     def show_problems(self, kind=None):
         """Problems tab showing only that kind (Start here's "Show me")."""
@@ -1876,7 +1987,7 @@ class App(tk.Tk):
             return
         path, job, who = self.feat_path, self.feat_job, self.who.get()
         sub = (self.cfg.get('subs') or {}).get(job, DEFAULT_SUB.get(job, 'WAR'))
-        buffs = W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto')
+        buffs = W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto', who=self.who.get())
         prefer = self.feat_am_weapon.get()
         self.feat_am_btn.config(state='disabled')
         self.feat_am_text.config(text='wsdist is working ...')
@@ -1893,7 +2004,7 @@ class App(tk.Tk):
                 index = W.gear_index()
                 todo, have = doctor.am_missing(ld, job, sub, owned_ids, items, index, prefer)
                 made = [doctor.am_build(ld, m, job, sub, owned_ids, items, index, buffs, self.cfg.get('ws_tp', 1000), self.cfg.get('enemy', 'Apex Toad'),
-                                        self.cfg.get('tp_metric', 'time')) for m in todo]
+                                        self.cfg.get('tp_metric', TP_METRIC_DEFAULT)) for m in todo]
                 self.after(0, lambda: self._feat_am_done(path, ld, made, have))
             except Exception as e:
                 self.after(0, lambda e=e: self._feat_am_failed(e))
@@ -2578,7 +2689,7 @@ class App(tk.Tk):
         self.nx_sum.config(text='')
         self.nx_write_btn.config(state='disabled')
         self.nx_basis.config(text=(f"Judged on: {self.cfg.get('enemy', 'Apex Toad')}, weapon skills at {self.cfg.get('ws_tp', 1000)} TP, "
-                                   f"{W.buff_text(self.cfg.get('buffs', 'party')) if self.ws_ready else 'party buffs'} (Settings tab). wsdist's numbers: "
+                                   f"{self._buffs_words() if self.ws_ready else 'party buffs'} (Settings tab). wsdist's numbers: "
                                    "the order is good, the exact damage isn't checked against the game yet."
                                    + (' ' + BRD_SUB_HINT if job == 'BRD' and self.nx_sub.get() not in ('NIN', 'DNC') else '')))
         if not path:
@@ -2631,7 +2742,7 @@ class App(tk.Tk):
             ws_box.set(lst[0] if lst else '')
 
     def _nx_judging(self):
-        b = W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto')
+        b = W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto', who=self.who.get())
         return self.cfg.get('enemy', 'Apex Toad'), int(self.cfg.get('ws_tp', 1000) or 1000), b
 
     def _nx_run(self, what, work, done):
@@ -2841,7 +2952,7 @@ class App(tk.Tk):
         who = self.who.get()
 
         kind = self.nx_kind.get() or 'Healing'
-        enemy, buffs = self.cfg.get('enemy', 'Apex Toad'), W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto')
+        enemy, buffs = self.cfg.get('enemy', 'Apex Toad'), W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto', who=self.who.get())
 
         def work():
             bags = checks.load_bags(who) or {}
@@ -3086,7 +3197,7 @@ class App(tk.Tk):
             st['busy'] = True
             bb.config(state='disabled')
             main, offn = weapon_name(wpn.get()), off_name(off.get())
-            buffs = W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto')
+            buffs = W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto', who=self.who.get())
             enemy, tp = self.cfg.get('enemy', 'Apex Toad'), self.cfg.get('ws_tp', 1000)
             st['enemy'], st['tp'] = enemy, tp
 
@@ -3286,7 +3397,7 @@ class App(tk.Tk):
         real.ENEMY = self.cfg.get('enemy', 'Apex Toad')       # (what a spell does is worked out against the monster he picked)
         try:
             import wsdist_runner as _W
-            real.BUFFS = _W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), str(self.cfg.get('aftermath', 'auto'))) if self.ws_ready else None
+            real.BUFFS = _W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), str(self.cfg.get('aftermath', 'auto')), who=self.who.get()) if self.ws_ready else None
         except Exception:
             real.BUFFS = None
         self.opt_ctx = gear_opt.Ctx(self._opt_ld, job, self.opt_sub.get(), cands, counts, self.items, self._heal_data, targets=targets,
@@ -3660,7 +3771,7 @@ class App(tk.Tk):
         who, sub = self.who.get(), self.opt_sub.get()
         try:
             import wsdist_runner as _W
-            spec = _W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), str(self.cfg.get('aftermath', 'auto'))) if self.ws_ready else None
+            spec = _W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), str(self.cfg.get('aftermath', 'auto')), who=self.who.get()) if self.ws_ready else None
         except Exception:
             spec = None
         self.opt_status.config(text='Reading your recorded fights ...')
@@ -3940,11 +4051,19 @@ class App(tk.Tk):
         kind = rec['kind']
         K = healing.KINDS[kind]
         job, sub = self._heal_job, self.heal_sub.get()
-        self.heal_how.config(text=K['title'] + ': ' + K['how'])
+        how = K['how']
+        spells = healing.spells_for(kind, job)          # (a Blue Mage's cures are its blue magic: Magic Fruit ... - #10, Pb)
+        if spells != list(K['spells']):
+            try:
+                import job_sets
+                how = job_sets.FOCUS['Blue magic: cures']['how']
+            except Exception:
+                pass
+        self.heal_how.config(text=K['title'] + ': ' + how)
         h = healing.hints(rec['path'], job)
         saved = ((self.cfg.get('heal_targets') or {}).get(os.path.basename(self._heal_path)) or {}).get(rec['path']) or {}
         spell = saved.get('spell') or healing.spell_for_set(kind, rec['path'], job, sub)
-        self.heal_spell.configure(values=K['spells'], state='readonly' if K['spells'] else 'disabled')
+        self.heal_spell.configure(values=spells, state='readonly' if spells else 'disabled')
         self.heal_spell.set(spell or '')
         days = list(healing.DAYWX)
         self.heal_day.set(saved.get('day') or next((d for d in days if healing.DAYWX[d] == h['daywx']), days[0]))
@@ -4153,6 +4272,510 @@ class App(tk.Tk):
         new_path = rec['path'] + ('.' + name if re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', name) else '["' + name.replace('"', '') + '"]')
         if self._apply({self._heal_path: [('add', rec['path'], new_path, dict(r['gear']))]}) is not False:
             self._heal_after_apply()
+
+    # ------------------------------------------------------------------ Nuking
+    # His request 2026-12-09: "make a new gear tab for nuking gear specifically similar to healing" (elemental magic, blue magic,
+    # helix spells). nuke.py says which sets are nuke sets and what their numbers are; the damage is magic.py's (wsdist's spell
+    # maths, the Doctor's own magical blue magic). The same steps as Healing: the set, what it's judged on, what it must also have.
+    def _nuke_tab(self):
+        tab = ttk.Frame(self.nb, padding=8)
+        self.tab_nuke = tab
+        self.nb.add(tab, text='★ Nuking')
+        top = ttk.Frame(tab)
+        top.pack(fill='x')
+        one = ttk.LabelFrame(top, text='1. The nuke set', padding=6)
+        one.pack(side='left', fill='both', expand=True)
+        bar = ttk.Frame(one)
+        bar.pack(fill='x')
+        ttk.Label(bar, text='File').pack(side='left')
+        self.nuke_file = SearchCombo(bar, state='readonly', width=26)
+        self.nuke_file.pack(side='left', padx=4)
+        self.nuke_file.bind('<<ComboboxSelected>>', lambda e: self.nuke_load())
+        ttk.Label(bar, text='Sub job').pack(side='left', padx=(8, 0))
+        self.nuke_sub = SearchCombo(bar, values=JOBS, state='readonly', width=5)
+        self.nuke_sub.pack(side='left', padx=4)
+        self.nuke_sub.bind('<<ComboboxSelected>>', lambda e: self.nuke_load(keep_sub=True))
+        fr = ttk.Frame(one)
+        fr.pack(fill='both', expand=True, pady=(4, 0))
+        t = ttk.Treeview(fr, columns=('now', 'note'), show='tree headings', selectmode='browse', height=8)
+        t.heading('#0', text='Set')
+        t.column('#0', width=210)
+        t.heading('now', text='Now (a cast)')
+        t.column('now', width=95)
+        t.heading('note', text='')
+        t.column('note', width=150)
+        t.tag_configure('miss', foreground='#b36b00')
+        t.tag_configure('over', foreground='#c0392b')
+        sb = ttk.Scrollbar(fr, orient='vertical', command=t.yview)
+        t.configure(yscrollcommand=sb.set)
+        t.pack(side='left', fill='both', expand=True)
+        sb.pack(side='right', fill='y')
+        t.bind('<<TreeviewSelect>>', lambda e: self.nuke_show())
+        self.nuke_tree = t
+
+        two = ttk.LabelFrame(top, text='2. What it is judged on', padding=6)
+        two.pack(side='left', fill='both', padx=(8, 0))
+        self.nuke_how = ttk.Label(two, text='', wraplength=300, justify='left', foreground='#555')
+        self.nuke_how.grid(row=0, column=0, columnspan=4, sticky='w')
+        ttk.Label(two, text='Spell').grid(row=1, column=0, sticky='w', pady=(4, 0))
+        self.nuke_spell = SearchCombo(two, state='readonly', width=18)
+        self.nuke_spell.grid(row=1, column=1, columnspan=3, sticky='w', padx=4, pady=(4, 0))
+        self.nuke_spell.bind('<<ComboboxSelected>>', lambda e: self._nuke_now())
+        self.nuke_burst = tk.BooleanVar(value=False)
+        cb = ttk.Checkbutton(two, text='Magic burst', variable=self.nuke_burst, command=self._nuke_now)
+        cb.grid(row=2, column=0, columnspan=2, sticky='w')
+        ToolTip(cb, 'Cast into a skillchain: +35 % and more. Magic Burst Damage gear stops at +40 %; Burst Damage II, the job trait '
+                    'and job points go past it.')
+        ttk.Label(two, text='Enemy').grid(row=3, column=0, sticky='w')
+        self.nuke_enemy = SearchCombo(two, values=self.enemy_list, width=26, state='readonly')
+        self.nuke_enemy.set(self.cfg.get('enemy') or (self.enemy_list or [''])[0])
+        self.nuke_enemy.grid(row=3, column=1, columnspan=3, sticky='w', padx=4, pady=1)
+        self.nuke_enemy.bind('<<ComboboxSelected>>', lambda e: self._nuke_now())
+        ttk.Label(two, text='Buffs').grid(row=4, column=0, sticky='w')
+        self.nuke_buffs = self._buffs_box(two)
+        self.nuke_buffs.grid(row=4, column=1, columnspan=3, sticky='w', padx=4, pady=1)
+        self.nuke_buffs.bind('<<ComboboxSelected>>', lambda e: self._nuke_now(), add='+')
+        ToolTip(self.nuke_buffs, BUFF_HELP)
+        sch = ttk.LabelFrame(two, text='Scholar', padding=4)
+        sch.grid(row=5, column=0, columnspan=4, sticky='we', pady=(4, 0))
+        ttk.Label(sch, text='Storm').grid(row=0, column=0, sticky='w')
+        self.nuke_storm = SearchCombo(sch, values=magic.STORMS, state='readonly', width=16)
+        self.nuke_storm.set('None')
+        self.nuke_storm.grid(row=0, column=1, columnspan=2, sticky='w', padx=4)
+        self.nuke_storm.bind('<<ComboboxSelected>>', lambda e: self._nuke_now())
+        self.nuke_klim, self.nuke_ebul, self.nuke_dark = tk.BooleanVar(), tk.BooleanVar(), tk.BooleanVar(value=True)
+        self.nuke_sch_boxes = []
+        for i, (v, label, tip) in enumerate(((self.nuke_klim, 'Klimaform', 'Magic Accuracy +15; with Arbatel Loafers, more damage in '
+                                                                            'matching weather.'),
+                                             (self.nuke_ebul, 'Ebullience', '+20 % on the next black magic (Arbatel Bonnet +3: +41 %).'),
+                                             (self.nuke_dark, 'Dark Arts', 'A helix lasts 168 s (18 more hits) with Dark Arts at 99, 90 s '
+                                                                           'without.'))):
+            b = ttk.Checkbutton(sch, text=label, variable=v, command=self._nuke_now)
+            b.grid(row=1, column=i, sticky='w', padx=(0, 6))
+            ToolTip(b, tip)
+            self.nuke_sch_boxes.append(b)
+        self.nuke_sch_boxes.append(self.nuke_storm)
+
+        three = ttk.LabelFrame(top, text='3. It must also have', padding=6)
+        three.pack(side='left', fill='both', padx=(8, 0))
+        self.nuke_need = {}
+        for i, (k, label, tip) in enumerate((
+                ('dt', 'Damage taken (DT) %', 'Counts for both physical and magic. 50 at most.'),
+                ('pdt', 'Physical (PDT) %', 'From weapons and physical TP moves.'),
+                ('mdt', 'Magic (MDT) %', 'From spells and magic TP moves.'))):
+            lb = ttk.Label(three, text=label)
+            lb.grid(row=i, column=0, sticky='w')
+            ToolTip(lb, tip)
+            v = tk.IntVar(value=0)
+            ttk.Spinbox(three, from_=0, to=50, textvariable=v, width=5).grid(row=i, column=1, sticky='w', padx=4, pady=1)
+            self.nuke_need[k] = v
+        self.nuke_keep = tk.BooleanVar(value=False)
+        kb = ttk.Checkbutton(three, text='Keep my weapons', variable=self.nuke_keep)
+        kb.grid(row=4, column=0, columnspan=2, sticky='w', pady=(4, 0))
+        ToolTip(kb, 'A mage (BLM, SCH, GEO, WHM) may change staff and grip for a nuke; a BLU or RDM keeps its weapons (TP).')
+
+        btns = ttk.Frame(tab)
+        btns.pack(fill='x', pady=6)
+        b = ttk.Button(btns, text='4. Build the best set from my gear', style='Big.TButton', command=self.nuke_build)
+        b.pack(side='left')
+        ToolTip(b, 'wsdist tries your gear (inventory and wardrobes) for this spell. Nothing changes in the file until you put it in.')
+        self.nuke_put_btn = ttk.Button(btns, text='Put it in this set', command=self.nuke_put, state='disabled')
+        self.nuke_put_btn.pack(side='left', padx=8)
+        self.nuke_new_btn = ttk.Button(btns, text='Save it as a new set...', command=self.nuke_save_new, state='disabled')
+        self.nuke_new_btn.pack(side='left')
+        self.nuke_status = ttk.Label(btns, text='', wraplength=560, justify='left')
+        self.nuke_status.pack(side='left', padx=8)
+        res = ttk.LabelFrame(tab, text='Results', padding=6)
+        res.pack(fill='both', expand=True)
+        self.nuke_head = ttk.Label(res, text='', font=('Courier New', 11))
+        self.nuke_head.pack(anchor='w')
+        cols = ttk.Frame(res)
+        cols.pack(fill='both', expand=True)
+        left, right = ttk.Frame(cols), ttk.Frame(cols)
+        left.pack(side='left', fill='both', expand=True, padx=(0, 4))
+        right.pack(side='left', fill='both', expand=True)
+        self.nuke_grid_now = GearGrid(left, 'The set now', lambda: self.items)
+        self.nuke_grid_now.pack(fill='x')
+        self.nuke_now_text = ttk.Label(left, text='', justify='left', wraplength=560)
+        self.nuke_now_text.pack(anchor='w', pady=(4, 0))
+        self.nuke_grid_best = GearGrid(right, 'Best from your gear', lambda: self.items)
+        self.nuke_grid_best.pack(fill='x')
+        self.nuke_best_text = ttk.Label(right, text='', justify='left', wraplength=560)
+        self.nuke_best_text.pack(anchor='w', pady=(4, 0))
+        self.nuke_rows, self.nuke_paths, self.nuke_cur, self.nuke_result = {}, {}, None, None
+        self._nuke_dirty = True
+        self._nuke_job = self._nuke_path = None
+        self.nb.bind('<<NotebookTabChanged>>', lambda e: self.nuke_load() if self._nuke_dirty and
+                     str(self.nb.select()) == str(self.tab_nuke) else None, add='+')
+
+    def nuke_fill_files(self):
+        self.nuke_paths = {os.path.basename(f): f for f in doctor.files_for(self.who.get())}
+        names = list(self.nuke_paths)
+        self.nuke_file.configure(values=names)
+        if self.nuke_file.get() not in names:
+            first = [n for n in names if checks.job_of(n) in nuke.WANTED]
+            self.nuke_file.set((first or names or [''])[0])
+        self._nuke_dirty = True
+        if str(self.nb.select()) == str(self.tab_nuke):
+            self.nuke_load()
+
+    def open_nuking(self, job):
+        files = self._files_of(job)
+        if files and os.path.basename(files[0]['path']) in self.nuke_paths:
+            self.nuke_file.set(os.path.basename(files[0]['path']))
+            self._nuke_dirty = True
+        self.nb.select(self.tab_nuke)
+        if self._nuke_dirty:
+            self.nuke_load()
+
+    def _nuke_ctx(self):
+        """(job, sub, enemy, buffs, opts, spell) as the boxes say now."""
+        job, sub = self._nuke_job, self.nuke_sub.get()
+        spell = self.nuke_spell.get() or nuke.default_spell(job, (self.nuke_cur or {}).get('key', 'nuke'))
+        opts = {'burst': bool(self.nuke_burst.get()), 'storm': 'None', 'ebullience': False, 'klimaform': False}
+        if job == 'SCH':
+            opts.update(storm=self.nuke_storm.get() or 'None', ebullience=bool(self.nuke_ebul.get()), klimaform=bool(self.nuke_klim.get()))
+        key = buff_key(self.nuke_buffs.get())
+        buffs = W.buff_spec(key, self.cfg.get('buffs_custom'), 'auto', who=self.who.get())
+        return job, sub, self.nuke_enemy.get() or 'Apex Toad', buffs, opts, spell
+
+    def _nuke_owned(self):
+        """The ids of everything in his inventory and wardrobes (his real copies: ranks, augments)."""
+        owned_ids = set()
+        for b_, c in (checks.load_bags(self.who.get()) or {}).items():
+            if not b_.startswith('_') and b_ in checks.EQUIP_BAGS:
+                owned_ids |= set(c)
+        return owned_ids
+
+    def _nuke_plan(self, gear, owned_ids=None, free=False):
+        """magic.plan for a set of this file; the set as it is uses his own copies (owned_ids), so the list, the set now and a
+        build all show the same number."""
+        ld = self.loaded_file(self._nuke_path)
+        weapons = [(s['path'], s['gear']) for s in ld.sets if s['path'].startswith('sets.weapons')]
+        if owned_ids is None:
+            owned_ids = self._nuke_owned()
+        return magic.plan(self._nuke_job, self.nuke_sub.get(), gear, weapons, owned_ids, self.items, W.gear_index(), free=free)
+
+    def nuke_load(self, keep_sub=False):
+        self._nuke_dirty = False
+        t = self.nuke_tree
+        t.delete(*t.get_children())
+        self.nuke_rows, self.nuke_result, self.nuke_cur = {}, None, None
+        name = self.nuke_file.get()
+        path = self.nuke_paths.get(name)
+        if not path:
+            self.nuke_status.config(text='No GearSwap files for this character.')
+            return
+        if not updater.installed():
+            self.nuke_status.config(text='wsdist has to be downloaded first (Settings > Download wsdist now): the spell maths are wsdist\'s.')
+            return
+        job = checks.job_of(name) or 'BLM'
+        if not keep_sub:
+            self.nuke_sub.set(self.cfg['subs'].get(job, 'SCH' if job in ('BLM', 'GEO') else 'RDM' if job in ('SCH', 'BLU') else DEFAULT_SUB.get(job, 'RDM')))
+        self._nuke_job, self._nuke_path = job, path
+        if self.items is None:
+            self.items = checks.Items()
+        ld = self.loaded_file(path)
+        saved_all = (self.cfg.get('nuke_targets') or {}).get(name) or {}
+        buffs = W.buff_spec(buff_key(self.nuke_buffs.get()), self.cfg.get('buffs_custom'), 'auto', who=self.who.get())
+        first = None
+        for s in nuke.find_sets(ld, job):
+            sv = saved_all.get(s['path']) or {}
+            spell = sv.get('spell') or s['spell']
+            opts = sv.get('opts') or magic.default_options(job, spell, s['burst'])
+            try:
+                cur = self._nuke_plan(s['gear'])[1]
+                enemy = sv.get('enemy') if sv.get('enemy') in (self.enemy_list or []) else (self.nuke_enemy.get() or 'Apex Toad')
+                v = magic.value(job, self.nuke_sub.get(), spell, cur, enemy_name=enemy, buffs=buffs, opts=opts)
+                st = nuke.stats(job, self.nuke_sub.get(), cur, spell, opts, buffs)
+                now, note = f'{v:,.0f}', nuke.short_note(st, s['key'])
+            except Exception as e:                         # (one odd set doesn't stop the list)
+                now, note = '?', f'could not judge it: {e}'[:60]
+            label = s['path'][len('sets.'):] + (' (on its nuke set)' if s['under'] else '')
+            row = t.insert('', 'end', text=label, values=(now, note), tags=('over',) if 'wasted' in note else ())
+            self.nuke_rows[row] = dict(s, new=False)
+            first = first or row
+        for k, words, p in nuke.missing_sets(ld, job):
+            row = t.insert('', 'end', text='＋ ' + p[len('sets.'):], values=('none yet', words), tags=('miss',))
+            self.nuke_rows[row] = {'path': p, 'key': k, 'spell': nuke.default_spell(job, k), 'burst': k in ('burst', 'blueburst'),
+                                   'gear': {}, 'own': {}, 'under': None, 'new': True}
+            first = first or row
+        self.nuke_status.config(text='' if first else f'No nuke sets in {name}, and {job} doesn\'t usually nuke.')
+        if first:
+            t.selection_set(first)
+            t.see(first)
+            self.nuke_show()
+        else:
+            self.nuke_head.config(text='')
+            self.nuke_grid_now.show({})
+            self.nuke_grid_best.show({})
+
+    def nuke_show(self):
+        sel = self.nuke_tree.selection()
+        rec = self.nuke_rows.get(sel[0]) if sel else None
+        if not rec:
+            return
+        self.nuke_cur = rec
+        job = self._nuke_job
+        self.nuke_how.config(text=nuke.HOW[rec['key']] + (f"\n(Worn on top of {rec['under']}: judged as worn.)" if rec['under'] else ''))
+        saved = ((self.cfg.get('nuke_targets') or {}).get(os.path.basename(self._nuke_path)) or {}).get(rec['path']) or {}
+        spells = nuke.spells_for(job, rec['key'])
+        spell = saved.get('spell') or rec['spell']
+        self.nuke_spell.configure(values=spells)
+        self.nuke_spell.set(spell if spell in spells or spell in magic.BLUE else (spells or [''])[0])
+        opts = saved.get('opts') or magic.default_options(job, spell, rec['burst'])
+        self.nuke_burst.set(bool(opts.get('burst')))
+        self.nuke_storm.set(opts.get('storm') or 'None')
+        self.nuke_klim.set(bool(opts.get('klimaform')))
+        self.nuke_ebul.set(bool(opts.get('ebullience')))
+        self.nuke_dark.set(saved.get('dark', True))
+        for w_ in self.nuke_sch_boxes:
+            w_.configure(state=('readonly' if w_ is self.nuke_storm else 'normal') if job == 'SCH' else 'disabled')
+        if saved.get('enemy') in (self.enemy_list or []):
+            self.nuke_enemy.set(saved['enemy'])
+        need = saved.get('need') or {}
+        for k, v in self.nuke_need.items():
+            v.set(int(need.get(k, 0)))
+        self.nuke_keep.set(saved.get('keep', not magic.free_weapons(job)))
+        self._nuke_now()
+
+    def _nuke_words(self, job, sub, gear, spell, opts, enemy, buffs, value):
+        hx = None
+        if spell in magic.HELIX:
+            hx = nuke.helix_total(job, sub, gear, spell, opts, enemy, buffs, dark_arts=bool(self.nuke_dark.get()))
+        st = nuke.stats(job, sub, gear, spell, opts, buffs, enemy=enemy)
+        return nuke.describe(st, job, spell, opts, value, hx, enemy=enemy), st
+
+    def _nuke_names(self, gear):
+        return {W.GS_SLOT[s_]: doctor._gs_name(e, self.items) for s_, e in gear.items() if e and e.get('Name') != 'Empty'}
+
+    def _nuke_now(self):
+        """The set as it is, with the boxes as they are now."""
+        rec = self.nuke_cur
+        if not rec:
+            return
+        self.nuke_result = None
+        self.nuke_put_btn.config(state='disabled')
+        self.nuke_new_btn.config(state='disabled')
+        self.nuke_best_text.config(text='')
+        self.nuke_grid_best.show({})
+        if rec['new']:
+            self.nuke_head.config(text='(this set is not in the file yet: build it from your gear)')
+            self.nuke_grid_now.show({})
+            self.nuke_now_text.config(text='')
+            return
+        job, sub, enemy, buffs, opts, spell = self._nuke_ctx()
+        try:
+            cur = self._nuke_plan(rec['gear'])[1]
+            v = magic.value(job, sub, spell, cur, enemy_name=enemy, buffs=buffs, opts=opts)
+            lines, _st = self._nuke_words(job, sub, cur, spell, opts, enemy, buffs, v)
+        except Exception as e:
+            self.nuke_status.config(text=f'Could not judge it: {e}')
+            return
+        self.nuke_head.config(text=f"{magic.words(spell, opts)}: {v:,.0f}")
+        self.nuke_grid_now.show(self._nuke_names(cur))
+        self.nuke_now_text.config(text='\n'.join(lines))
+
+    def nuke_build(self, wait=False):
+        rec = self.nuke_cur
+        if not rec:
+            messagebox.showinfo('GearSwap Doctor', 'Pick a set on the left first.')
+            return
+        job, sub, enemy, buffs, opts, spell = self._nuke_ctx()
+        need = {k: v for k, v in self._heal_values(self.nuke_need).items() if v}
+        keep = bool(self.nuke_keep.get())
+        allt = self.cfg.setdefault('nuke_targets', {})
+        allt.setdefault(os.path.basename(self._nuke_path), {})[rec['path']] = {
+            'spell': spell, 'opts': opts, 'enemy': enemy, 'need': need, 'keep': keep, 'dark': bool(self.nuke_dark.get())}
+        save_settings({'nuke_targets': allt})
+        owned_ids = self._nuke_owned()
+        if not owned_ids:
+            self.nuke_status.config(text='No saved bags for this character yet: Check now makes the list (from Steward or findAll).')
+            return
+        self.nuke_status.config(text='wsdist is trying your gear ...')
+        self.progress.config(mode='indeterminate'); self.progress.start(12)
+
+        def work():
+            try:
+                free = magic.free_weapons(job) and not keep
+                owned, cur, notes = self._nuke_plan(rec['gear'], owned_ids, free=free)
+                req = W.dt_requirement(need)
+                info = {}
+                try:                                     # (#19: as the check-up and Sim tab - his file's obi feature puts these on itself)
+                    drop = doctor.obi_drop(self.loaded_file(self._nuke_path), job, spell=spell)
+                except Exception:
+                    drop = ()
+                best, dmg, now = magic.best_set(job, sub, spell, owned, cur, enemy_name=enemy, req=req, info=info, buffs=buffs, opts=opts,
+                                                path=rec.get('path'), exclude=drop)
+                if drop:
+                    cur = doctor.refilled_cur(cur, info)
+                    notes = [doctor.obi_note(drop, info.get('refilled'))] + list(notes or [])
+                best = {s_: e for s_, e in best.items() if e and e.get('Name') != 'Empty'}
+                ctx = {'rec': rec, 'cur': cur, 'best': best, 'owned': owned, 'notes': notes, 'job': job, 'sub': sub, 'enemy': enemy,
+                       'buffs': buffs, 'opts': opts, 'spell': spell, 'need': need, 'keep': keep, 'info': info, 'now': now}
+                done = lambda: self._nuke_done(ctx)  # noqa: E731
+            except Exception as e:
+                done = lambda e=e: self._nuke_failed(e)  # noqa: E731
+            done() if wait else self.after(0, done)
+        if wait:
+            work()
+        else:
+            threading.Thread(target=work, daemon=True).start()
+
+    def _nuke_failed(self, e):
+        self.progress.stop(); self.progress.config(mode='determinate', value=0)
+        self.nuke_status.config(text=f'Could not build it: {e}')
+
+    def _nuke_changes(self, ctx):
+        """{gs slot: what goes in the file} for every slot the best set changes (the hood rule: a hooded cloak takes the head)."""
+        cur, best, keep = ctx['cur'], ctx['best'], ctx['keep']
+        ch = {}
+        for s_, e in best.items():
+            gs = W.GS_SLOT[s_]
+            if keep and gs in ('main', 'sub'):
+                continue
+            c = cur.get(s_)
+            if ctx['rec']['new'] or not c or c.get('Name2') != e.get('Name2'):
+                ch[gs] = doctor.gs_item(e, self.items)
+        body = best.get('body', {}).get('Name')
+        if body in magic.HOODED and (cur.get('head') or magic.head_in(ctx['rec'].get('own'))):
+            ch['head'] = 'empty'
+        main = best.get('main') or {}
+        if 'main' in ch and not keep and main.get('Skill Type') in ('Club', 'Dagger', 'Sword', 'Axe', 'Katana') and 'sub' not in ch \
+                and any(str(k).lower() == 'sub' for k in (ctx['rec'].get('gear') or {})):
+            ch['sub'] = 'empty'                   # (a one-handed weapon: the set's grip comes off)
+        return ch
+
+    def _nuke_done(self, ctx):
+        self.progress.stop(); self.progress.config(mode='determinate', value=0)
+        self._nuke_ctx_last = ctx
+        self._nuke_show_result(ctx, first=True)
+        self._nuke_offer()
+
+    def _nuke_show_result(self, ctx, first=False):
+        rec, cur, best = ctx['rec'], ctx['cur'], ctx['best']
+        job, sub, spell, opts, enemy, buffs = ctx['job'], ctx['sub'], ctx['spell'], ctx['opts'], ctx['enemy'], ctx['buffs']
+        v1 = magic.value(job, sub, spell, best, enemy_name=enemy, buffs=buffs, opts=opts)
+        v0 = ctx['now'] if not rec['new'] else None
+        ch = self._nuke_changes(ctx)
+        marks_now = {s_: '#fbe3c4' for s_ in ch}
+        if not rec['new']:
+            self.nuke_grid_now.show(self._nuke_names(cur), marks_now)
+            self.nuke_now_text.config(text='\n'.join(self._nuke_words(job, sub, cur, spell, opts, enemy, buffs, v0)[0]))
+        names = self._nuke_names(best)
+        if ch.get('head') == 'empty':
+            names.pop('head', None)
+        self.nuke_grid_best.show(names, {s_: '#c8efc0' for s_ in ch}, keep_picks=not first)
+        self.nuke_best_text.config(text='\n'.join(self._nuke_words(job, sub, best, spell, opts, enemy, buffs, v1)[0]))
+        label = magic.words(spell, opts)
+        what = 'best' if first else 'with your picks'
+        if v0:
+            pct = (v1 - v0) / v0 * 100 if v0 else 0
+            self.nuke_head.config(text=f'{label}:  your set {v0:,.0f}   ->   {what} {v1:,.0f}  ({pct:+.1f}%)')
+        else:
+            self.nuke_head.config(text=f'{label}:  {what} {v1:,.0f}')
+        words = []
+        info = ctx['info']
+        if ctx['need'] and info.get('best'):
+            has = info['best']
+            words.append(f"Damage taken: physical {-has[0]:g} %, magic {-has[1]:g} %.")
+        if not ch:
+            words.append('Your set is already the best your gear can do for this.')
+        if ctx['notes']:
+            words.append('Note: ' + '; '.join(ctx['notes'][:3]) + '.')
+        if rec.get('under'):
+            words.append(f"Only the changed slots go in {rec['path']}; {rec['under']} stays as it is.")
+        if rec['new']:
+            sty = features.style_of(open(self._nuke_path, encoding='utf-8', errors='replace').read())
+            if sty == 'plain':
+                words.append('Your file has its own rules: it may not use a new set until its rules name it.')
+        self.nuke_status.config(text=' '.join(words))
+        self.nuke_result = {'rec': rec, 'changes': ch, 'gear': {W.GS_SLOT[s_]: doctor.gs_item(e, self.items) for s_, e in best.items()
+                                                                 if not (ctx['keep'] and W.GS_SLOT[s_] in ('main', 'sub'))}}
+        if ch.get('head') == 'empty':
+            self.nuke_result['gear']['head'] = 'empty'
+        self.nuke_put_btn.config(text='Add this set to the file' if rec['new'] else 'Put it in this set',
+                                 state='normal' if (ch or rec['new']) and self.nuke_result['gear'] else 'disabled')
+        self.nuke_new_btn.config(state='normal' if self.nuke_result['gear'] and not rec['new'] else 'disabled')
+
+    def _nuke_offer(self):
+        """A dropdown in every slot of the best set (as on Healing): the gear he owns that fits, best for this spell first."""
+        ctx = self._nuke_ctx_last
+        best = ctx['best']
+        job, sub, spell, opts, enemy, buffs = ctx['job'], ctx['sub'], ctx['spell'], ctx['opts'], ctx['enemy'], ctx['buffs']
+        for row in GRID:
+            for gs in row:
+                s_ = W.SLOT_MAP.get(gs)
+                if not s_ or gs == 'range' or (ctx['keep'] and gs in ('main', 'sub')):
+                    continue
+                opts_ = ctx['owned'].get(s_) or []
+                seen, scored = set(), []
+                for e in opts_:
+                    if e['Name2'] in seen:
+                        continue
+                    seen.add(e['Name2'])
+                    try:
+                        v = magic.value(job, sub, spell, dict(best, **{s_: e}), enemy_name=enemy, buffs=buffs, opts=opts)
+                    except Exception:
+                        v = 0
+                    scored.append((-v, e['Name2']))
+                choices = [n for _v, n in sorted(scored)][:40]
+                cur = best[s_]['Name2'] if best.get(s_) else ''
+                if cur and cur not in choices:
+                    choices = [cur] + choices
+                if choices:
+                    self.nuke_grid_best.pick(gs, ([] if cur else [PICK_ONE]) + choices, cur or PICK_ONE, self._nuke_picked)
+
+    def _nuke_picked(self, gs, name):
+        ctx = getattr(self, '_nuke_ctx_last', None)
+        if name == PICK_ONE or not ctx:
+            return
+        s_ = W.SLOT_MAP.get(gs)
+        e = next((x for x in ctx['owned'].get(s_) or [] if x['Name2'] == name), None)
+        if e is None:
+            return
+        ctx['best'][s_] = e
+        pair = {'ring1': 'ring2', 'ring2': 'ring1', 'ear1': 'ear2', 'ear2': 'ear1'}.get(s_)
+        if pair and ctx['best'].get(pair, {}).get('Name2') == name:          # (one copy can't be in both ears / rings)
+            ctx['best'].pop(pair)
+            if self.nuke_grid_best.picks.get(W.GS_SLOT[pair]):
+                self.nuke_grid_best.picks[W.GS_SLOT[pair]].set(PICK_ONE)
+        self._nuke_show_result(ctx)
+
+    def _nuke_after_apply(self):
+        self.loaded.pop(self._nuke_path, None)
+        self._nuke_dirty = True
+        self.nuke_load(keep_sub=True)
+
+    def nuke_put(self):
+        r = self.nuke_result
+        if not r:
+            return
+        rec = r['rec']
+        if rec['new']:
+            anchors = [s['path'] for s in self.loaded_file(self._nuke_path).sets]
+            edit = ('new', rec['path'], dict(r['gear']), anchors)
+        else:
+            edit = ('slots', rec['path'], dict(r['changes']))
+        if self._apply({self._nuke_path: [edit]}) is not False:
+            self._nuke_after_apply()
+
+    def nuke_save_new(self):
+        r = self.nuke_result
+        if not r:
+            return
+        rec = r['rec']
+        from tkinter import simpledialog
+        name = simpledialog.askstring('GearSwap Doctor - save as a new set',
+                                      f"A name for the new set. It goes right after {rec['path']} in the file:\n\n"
+                                      f"    {rec['path']}.<name>\n\nFor example Resistant, DT, Occult. (GearSwap only uses it when your "
+                                      "file's rules ask for it.)", initialvalue='DT', parent=self)
+        if not name:
+            return
+        name = name.strip()
+        new_path = rec['path'] + ('.' + name if re.match(r'^[A-Za-z_][A-Za-z0-9_]*$', name) else '["' + name.replace('"', '') + '"]')
+        if self._apply({self._nuke_path: [('add', rec['path'], new_path, dict(r['gear']))]}) is not False:
+            self._nuke_after_apply()
 
     # ------------------------------------------------------------------ Create a GearSwap
     # His request 2026-10-31: "add a create gearswap ... that will create a brand new gearswap if one does not exist with recommended sets based on current inventory.
@@ -4377,7 +5000,7 @@ class App(tk.Tk):
         first = weapons[0] if weapons else {}
         self.cr_build_btn.config(state='disabled')
         self.progress.config(mode='determinate', value=0, maximum=max(1, len(recs)))
-        buffs = W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto')
+        buffs = W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto', who=self.who.get())
         enemy = self.cfg.get('enemy', 'Apex Toad')
 
         def work():
@@ -4994,12 +5617,14 @@ class App(tk.Tk):
                 ('acc', 'Accuracy (main hand)', 'The search keeps at least this much accuracy (as wsdist counts it, buffs included). '
                                                 'Why? (the math) shows how much you have and how much caps the hit rate.'),
                 ('th', 'Treasure Hunter (gear)', 'Treasure Hunter from gear the set must keep (read from the item text; augments not counted). '
-                                                 'Other jobs count to +4 from gear, THF to +5.'))):
+                                                 'Other jobs count to +4 from gear, THF to +5.'),
+                ('macc', 'Magic accuracy (nukes)', 'A nuke set keeps at least this much magic accuracy for its spell (gear, skill, INT, burst: as '
+                                                   'wsdist counts it), or the most your gear reaches. The notes show how often it lands.'))):
             lb = ttk.Label(dtf, text=label)
             lb.grid(row=i, column=0, sticky='w')
             ToolTip(lb, tip)
             v = tk.IntVar(value=0)
-            ttk.Spinbox(dtf, from_=0, to=TARGET_TOP.get(k, 50), increment=10 if k in ('meva', 'acc') else 1, textvariable=v, width=5).grid(row=i, column=1, sticky='w', padx=4, pady=1)
+            ttk.Spinbox(dtf, from_=0, to=TARGET_TOP.get(k, 50), increment=10 if k in ('meva', 'acc', 'macc') else 1, textvariable=v, width=5).grid(row=i, column=1, sticky='w', padx=4, pady=1)
             ttk.Label(dtf, text='' if k in NO_PCT else '%').grid(row=i, column=2, sticky='w')
             self.sim_dt[k] = v
         self.sim_content = self.content_picker(dtf, self.sim_dt)
@@ -5136,14 +5761,14 @@ class App(tk.Tk):
     def set_dt_target(self, path, set_path, t):
         allt = self.cfg.setdefault('dt_targets', {})
         f = allt.setdefault(os.path.basename(path), {})
-        if t and any(t.get(k) for k in ('dt', 'pdt', 'mdt', 'meva', 'sird', 'subtle', 'acc', 'th', 'main', 'sub', 'spell')):
+        if t and any(t.get(k) for k in ('dt', 'pdt', 'mdt', 'meva', 'sird', 'subtle', 'acc', 'th', 'macc', 'main', 'sub', 'spell')):
             f[set_path] = {k: int(t.get(k) or 0) for k in ('dt', 'pdt', 'mdt')}
             if t.get('meva'):
                 f[set_path]['meva'] = int(t['meva'])
             if t.get('spell'):                              # (a nuke set: the spell and what goes with it)
                 f[set_path]['spell'] = t['spell']
                 f[set_path]['magic'] = dict(t.get('magic') or {})
-            for k in ('sird', 'subtle', 'acc', 'th'):
+            for k in ('sird', 'subtle', 'acc', 'th', 'macc'):
                 if t.get(k):
                     f[set_path][k] = int(t[k])
             for k in ('main', 'sub'):
@@ -5581,7 +6206,7 @@ class App(tk.Tk):
         if find_best and self.sim_remember.get():
             self.set_dt_target(path, set_path, target)
         who = self.who.get()
-        metric = self.cfg.get('tp_metric', 'time')
+        metric = self.cfg.get('tp_metric', TP_METRIC_DEFAULT)
         buff_key, buffs = self.sim_buff_choice()
         self.sim_status.config(text='wsdist is working ... (a damage taken target takes longer)' if any(target.values())
                                else 'wsdist is working ...')
@@ -5601,7 +6226,7 @@ class App(tk.Tk):
                 gear = doctor.with_weapons(next(s['gear'] for s in ld.sets if s['path'] == set_path), target)
                 weapons = [(s['path'], s['gear']) for s in ld.sets if s['path'].startswith('sets.weapons')]
                 req = W.dt_requirement(target)
-                info = {'buffs': W.buff_text(buff_key)}
+                info = {'buffs': W.buff_text(buff_key, buffs)}
                 wsd = None
                 names = set_name.FileInfo(ld, index)
                 if doctor.is_tp_set(set_path):
@@ -5629,9 +6254,17 @@ class App(tk.Tk):
                     else:
                         now, dmg = W.tp_set_value(job, sub, cur, ws_tp=tp, enemy_name=enemy, metric=metric, info=info, buffs=spec, ws_damage=wsd), None
                 elif find_best:
-                    best, dmg, now = W.best_ws_set(job, sub, what, owned, cur, tp=tp, enemy_name=enemy, req=req, info=info, buffs=spec)
+                    drop = doctor.obi_drop(ld, job, ws=what)                             # (#19: his file's obi feature)
+                    best, dmg, now = W.best_ws_set(job, sub, what, owned, cur, tp=tp, enemy_name=enemy, req=req, info=info, buffs=spec,
+                                                   path=set_path, exclude=drop)
+                    if info.get('refilled'):                     # ('now' was judged with his best other waist in its place)
+                        cur = doctor.refilled_cur(cur, info)
+                        now_gear = {W.GS_SLOT[s_]: doctor._gs_name(e, items) for s_, e in cur.items() if e and e.get('Name') != 'Empty'}
+                    notes = notes + ([doctor.obi_note(drop, info.get('refilled'))] if drop else [])
                 else:
                     now, dmg = W.set_damage(job, sub, what, cur, tp=tp, enemy_name=enemy, info=info, buffs=spec), None
+                if what == 'tp' and dmg is not None and doctor.hit_note(info, enemy):
+                    notes = notes + [doctor.hit_note(info, enemy)]                     # (#23: accuracy still counts)
                 if dmg is not None:
                     best_gear = {W.GS_SLOT[s_]: doctor._gs_name(e, items) for s_, e in best.items() if e and e['Name'] != 'Empty'}
                 self._sim_rescore = ({'job': job, 'sub': sub, 'what': what, 'tp': tp, 'enemy': enemy, 'metric': metric, 'spec': spec, 'wsd': wsd,
@@ -5639,7 +6272,8 @@ class App(tk.Tk):
                                      if dmg is not None else None)
                 info['asked'] = req
                 self._sim_explain = {'path': path, 'job': job, 'sub': sub, 'what': what, 'tp': tp, 'enemy': enemy, 'spec': spec, 'metric': metric,
-                                     'cur': dict(cur), 'best': dict(best) if dmg is not None else None, 'items': items, 'set': set_path}
+                                     'cur': dict(cur), 'best': dict(best) if dmg is not None else None, 'items': items, 'set': set_path,
+                                     'wsd': wsd}
                 self.after(0, lambda: (self.sim_why_btn.config(state='normal'), self.sim_up_btn.config(state='normal')))
                 self._sim_explain['owned'] = owned
                 self.after(0, lambda: self._sim_done(path, set_path, what, now, dmg, now_gear, best_gear, notes, tp, enemy, info, metric))
@@ -5668,7 +6302,7 @@ class App(tk.Tk):
         sub, tp, enemy = self.sim_sub.get(), int(self.sim_tp.get()), self.sim_enemy.get()
         target = {k_: v for k_, v in self._sim_target().items() if k_ in ('main', 'sub')}       # (his weapons, not his damage taken numbers)
         who = self.who.get()
-        metric = self.cfg.get('tp_metric', 'time')
+        metric = self.cfg.get('tp_metric', TP_METRIC_DEFAULT)
         buff_key, buffs = self.sim_buff_choice()
         self.sim_status.config(text='wsdist is working: four builds ...')
         self.progress.config(mode='indeterminate'); self.progress.start(12)
@@ -5709,7 +6343,7 @@ class App(tk.Tk):
                 now_gear = {W.GS_SLOT[s_]: doctor._gs_name(e, items) for s_, e in cur.items() if e and e.get('Name') != 'Empty'}
                 for r_ in rows:
                     r_['gear'] = {W.GS_SLOT[s_]: doctor._gs_name(e, items) for s_, e in r_['best'].items() if e and e['Name'] != 'Empty'}
-                info = {'buffs': W.buff_text(buff_key)}
+                info = {'buffs': W.buff_text(buff_key, buffs)}
                 self.after(0, lambda: self._sim_choices_done(path, set_path, what, rows, now_gear, notes, tp, enemy, info, metric))
             except Exception as e:
                 self.after(0, lambda e=e: self._sim_failed(e))
@@ -5747,6 +6381,13 @@ class App(tk.Tk):
             dw = explain.dual_wield(job, sub, gear, spec)
             if dw:
                 out.append('  ' + explain.dual_wield_text(*dw))
+            try:                                    # (#23: is the set accuracy-bound against this monster?)
+                import gsd_enemies
+                out.append('  Main hand ' + W.hit_words(W.set_hit(job, sub, gear, enemy, buffs=spec), enemy in gsd_enemies.CONTENT))
+                if what == 'tp' and gsd_enemies.acc_floor(enemy):
+                    out.append(f'  {enemy}: TP sets keep at least {gsd_enemies.acc_floor(enemy):,} accuracy (an estimate - Settings)')
+            except Exception:
+                pass
             if what == 'tp':
                 try:
                     import rema
@@ -5754,18 +6395,25 @@ class App(tk.Tk):
                 except Exception:
                     ws = None
                 ws = ws if ws in W.ws_list() else None
-                if ws:
-                    out.append(f'  With {ws} at {tp} TP: ' + explain.tp_plan(job, sub, gear, gear, ws, tp, enemy, spec)['words'])
+                wsd = ex.get('wsd')                # (his weapon skill set for this weapon, from his file - math audit #22)
+                if getattr(wsd, 'gear', None) and getattr(wsd, 'ws', None):
+                    ws_gear = dict(wsd.gear, main=gear.get('main') or wsd.gear.get('main'), sub=gear.get('sub') or wsd.gear.get('sub'))
+                    out.append(f'  With {wsd.ws} (your set for it) used at {tp} TP: '
+                               + explain.tp_plan(job, sub, gear, ws_gear, wsd.ws, tp, enemy, spec)['words'])
+                elif ws:
+                    out.append(f'  With {ws} at {tp} TP (no set for it in your file: this set on): '
+                               + explain.tp_plan(job, sub, gear, gear, ws, tp, enemy, spec)['words'])
                 else:
                     plan = explain.tp_plan(job, sub, gear, gear, 'Savage Blade', tp, enemy, spec) if 'Savage Blade' in W.ws_list() else None
-                    if plan:
-                        out.append(f"  {plan['tp_per_round']:.0f} TP a round: {plan['rounds']} rounds from 0 to {tp} TP")
+                    if plan and plan['tp_per_round'] > 0:
+                        out.append(f"  {plan['tp_per_round']:.0f} TP a round: about {tp / plan['tp_per_round']:.1f} rounds from 0 to {tp} TP")
             if gear is ex['cur']:
                 his_blu = ''
                 if job.upper() == 'BLU':
                     import blu_traits
                     his_blu = blu_traits.summary()
-                out.append('  ' + (his_blu or ('Blue spells: wsdist\'s usual set (Steward has not saved yours yet)' if job.upper() == 'BLU' else '')))
+                    his_blu = his_blu or blu_traits.NOT_READ_NOTE         # (#25: one wording, with the fix)
+                out.append('  ' + his_blu)
                 out.append(f'  Master level used: {checks.ml_for(job)}')
                 import merits
                 out.append('  ' + merits.words(job))
@@ -6020,17 +6668,22 @@ class App(tk.Tk):
                 if under:
                     notes = notes + [f'judged as worn: on top of {under}']
                 req = W.dt_requirement(target)
-                info = {'buffs': W.buff_text(buff_key), 'magic': magic.words(spell, opts)}
+                info = {'buffs': W.buff_text(buff_key, buffs), 'magic': magic.words(spell, opts)}
                 now_gear = {W.GS_SLOT[s_]: doctor._gs_name(e, items) for s_, e in cur.items() if e and e.get('Name') != 'Empty'}
                 best_gear = None
                 if find_best:
-                    best, dmg, now = magic.best_set(job, sub, spell, owned, cur, enemy_name=enemy, req=req, info=info, buffs=buffs, opts=opts)
+                    best, dmg, now = magic.best_set(job, sub, spell, owned, cur, enemy_name=enemy, req=req, info=info, buffs=buffs, opts=opts,
+                                                    path=set_path, exclude=doctor.obi_drop(ld, job, spell=spell))
+                    if info.get('refilled'):                     # (#19: 'now' was judged with his best other waist in its place)
+                        cur = doctor.refilled_cur(cur, info)
+                        now_gear = {W.GS_SLOT[s_]: doctor._gs_name(e, items) for s_, e in cur.items() if e and e.get('Name') != 'Empty'}
                     best_gear = {W.GS_SLOT[s_]: doctor._gs_name(e, items) for s_, e in best.items() if e and e['Name'] != 'Empty'}
                     if best_gear.get('body') in magic.HOODED:
                         info['hood'] = True
                         info['head_in_set'] = magic.head_in(worn)
                 else:
                     now, dmg = magic.value(job, sub, spell, cur, enemy_name=enemy, buffs=buffs, opts=opts, info=info), None
+                notes = notes + doctor.magic_notes(info, enemy, best if dmg is not None else cur, cur, job != 'BLU')   # (#9 / #19)
                 info['asked'] = req
                 info['free'] = free
                 done = lambda: self._sim_done(path, set_path, spell, now, dmg, now_gear, best_gear, notes, 0, enemy, info, 'damage')  # noqa: E731
@@ -6676,7 +7329,7 @@ class App(tk.Tk):
 
     # ------------------------------------------------------------------ Settings
     def _settings_tab(self):
-        tab = ttk.Frame(self.nb, padding=12)
+        tab = self.tab_cfg = ttk.Frame(self.nb, padding=12)
         self.nb.add(tab, text='Settings')
         ws = ttk.LabelFrame(tab, text='wsdist in the check-ups', padding=8)
         ws.pack(fill='x')
@@ -6692,7 +7345,9 @@ class App(tk.Tk):
         self.cfg_profile_note.grid(row=1, column=2, columnspan=2, rowspan=2, sticky='nw', padx=(24, 0))
         ttk.Label(ws, text='TP').grid(row=0, column=0, sticky='w')
         self.cfg_tp = tk.IntVar(value=self.cfg['tp'])
-        ttk.Spinbox(ws, from_=1000, to=3000, increment=100, textvariable=self.cfg_tp, width=6).grid(row=0, column=1, sticky='w', padx=6)
+        tp_box = ttk.Spinbox(ws, from_=1000, to=3000, increment=50, textvariable=self.cfg_tp, width=6)
+        tp_box.grid(row=0, column=1, sticky='w', padx=6)
+        ToolTip(tp_box, TP_HELP)
         ttk.Label(ws, text='Enemy').grid(row=1, column=0, sticky='w')
         self.cfg_enemy = SearchCombo(ws, values=self.enemy_list, width=28, state='readonly')
         self.cfg_enemy.set(self.cfg['enemy'])
@@ -6717,13 +7372,15 @@ class App(tk.Tk):
         ttk.Checkbutton(tpf, text='Also check TP sets (sets.engaged / sets.TP) for faster ones from your gear', variable=self.cfg_tp_sets).grid(row=0, column=0, columnspan=4, sticky='w')
         ttk.Label(tpf, text='Judge them by').grid(row=1, column=0, sticky='w', pady=(4, 0))
         self.cfg_tp_metric = SearchCombo(tpf, values=list(TP_METRIC_TEXT.values()), state='readonly', width=30)
-        self.cfg_tp_metric.set(TP_METRIC_TEXT.get(self.cfg.get('tp_metric'), TP_METRIC_TEXT['time']))
+        self.cfg_tp_metric.set(TP_METRIC_TEXT.get(self.cfg.get('tp_metric'), TP_METRIC_TEXT[TP_METRIC_DEFAULT]))
         self.cfg_tp_metric.grid(row=1, column=1, sticky='w', padx=6, pady=(4, 0))
         ttk.Label(tpf, text='Weapon skill at').grid(row=1, column=2, sticky='w', padx=(12, 0), pady=(4, 0))
         self.cfg_ws_tp = tk.IntVar(value=self.cfg.get('ws_tp', 1000))
         ttk.Spinbox(tpf, from_=1000, to=3000, increment=100, textvariable=self.cfg_ws_tp, width=6).grid(row=1, column=3, sticky='w', padx=6, pady=(4, 0))
         ttk.Label(tpf, text='TP sets keep the damage taken they have now (a DT set stays a DT set). Sets made for something else '
-                            '(Subtle Blow, Accuracy...) are judged by speed only: check those before applying.', foreground='#666',
+                            '(Subtle Blow, Accuracy...) are judged by speed only: check those before applying. A weapon skill used at '
+                            f'{self.cfg.get("ws_tp", 1000)} TP really goes off at about {int(self.cfg.get("ws_tp", 1000) or 1000) + WS_OVERSHOOT} '
+                            'on average (the last round brings extra TP): weapon skill sets are best judged there (TP, above).', foreground='#666',
                   wraplength=900).grid(row=2, column=0, columnspan=4, sticky='w', pady=(4, 0))
         wyf = ttk.Frame(tab)
         wyf.pack(fill='x', pady=(8, 0))
@@ -6736,6 +7393,40 @@ class App(tk.Tk):
                    '(100 job points) or +3 % (1,200) - BG Wiki. wsdist assumes 5 and never added the attack: the Doctor does.')
         ToolTip(wys, WY_HELP)
         ttk.Label(wyf, text='(5 = a fully powered wyvern; the attack wsdist leaves out is counted)', foreground='#666').pack(side='left')
+        mon = ttk.LabelFrame(tab, text='Monsters and distances (estimates)', padding=8)
+        mon.pack(fill='x', pady=(8, 0))
+        lb = ttk.Label(mon, text="Picked monster's Magic Evasion")
+        lb.grid(row=0, column=0, sticky='w')
+        ToolTip(lb, MEVA_MON_HELP)
+        self.cfg_meva = tk.StringVar(value='')
+        me = ttk.Entry(mon, textvariable=self.cfg_meva, width=7)
+        me.grid(row=0, column=1, sticky='w', padx=6)
+        ToolTip(me, MEVA_MON_HELP)
+        self.cfg_meva_note = ttk.Label(mon, text='', foreground='#666')
+        self.cfg_meva_note.grid(row=0, column=2, columnspan=4, sticky='w')
+        self.cfg_meva_all = tk.BooleanVar(value=bool(self.cfg.get('meva_all')))
+        ttk.Checkbutton(mon, text="Use BG Wiki's estimate for every monster (Apex and Locus too, not only Odyssey / Sortie / Limbus)",
+                        variable=self.cfg_meva_all, command=self._meva_show).grid(row=1, column=0, columnspan=6, sticky='w')
+        ttk.Label(mon, text='High-Vengeance Odyssey: TP sets keep accuracy').grid(row=2, column=0, sticky='w')
+        self.cfg_odyssey_acc = tk.IntVar(value=gsd_enemies.acc_floor(gsd_enemies.HIGH_VENGEANCE))
+        ttk.Spinbox(mon, from_=0, to=2500, increment=10, textvariable=self.cfg_odyssey_acc, width=6).grid(row=2, column=1, sticky='w', padx=6)
+        ttk.Label(mon, text=f"(an estimate: its Evasion is taken as {gsd_enemies.HV_EVA:,}; 1,670 caps two-handed weapons at 95 %, "
+                            f"one-handed ones cap at 99 % with {gsd_enemies.HV_EVA + gsd_enemies.CAP_OVER_EVA['one-handed']:,})",
+                  foreground='#666').grid(row=2, column=2, columnspan=4, sticky='w')
+        lb = ttk.Label(mon, text="Orpheus's Sash: yalms away - melee / Blue Mage")
+        lb.grid(row=3, column=0, sticky='w')
+        ToolTip(lb, ORPHEUS_HELP)
+        self.cfg_orph_melee = tk.IntVar(value=W.ORPHEUS_YALMS['melee'])
+        ttk.Spinbox(mon, from_=0, to=20, increment=1, textvariable=self.cfg_orph_melee, width=4).grid(row=3, column=1, sticky='w', padx=6)
+        ttk.Label(mon, text='mage nukes').grid(row=3, column=2, sticky='e')
+        self.cfg_orph_nuke = tk.IntVar(value=W.ORPHEUS_YALMS['nuke'])
+        ttk.Spinbox(mon, from_=0, to=20, increment=1, textvariable=self.cfg_orph_nuke, width=4).grid(row=3, column=3, sticky='w', padx=6)
+        ttk.Label(mon, text='ranged weapon skills').grid(row=3, column=4, sticky='e')
+        self.cfg_orph_ranged = tk.IntVar(value=W.ORPHEUS_YALMS['ranged'])
+        ttk.Spinbox(mon, from_=0, to=20, increment=1, textvariable=self.cfg_orph_ranged, width=4).grid(row=3, column=5, sticky='w', padx=6)
+        ttk.Label(mon, text=ORPHEUS_HELP, foreground='#666', wraplength=900).grid(row=4, column=0, columnspan=6, sticky='w', pady=(4, 0))
+        self.cfg_enemy.bind('<<ComboboxSelected>>', lambda e: self._meva_show(), add='+')
+        self._meva_show()
         subs = ttk.LabelFrame(tab, text='Sub job used for each job', padding=8)
         subs.pack(fill='x', pady=8)
         self.cfg_subs = {}
@@ -6826,10 +7517,16 @@ class App(tk.Tk):
         box.set(W.AM_CHOICES.get(str(self.cfg.get('aftermath', 'auto')), W.AM_CHOICES['auto']))
         return box
 
+    def _buffs_words(self):
+        """The Settings buffs in words, with his own characters' numbers for a "My Bard + ..." choice: 'your Bard + Geomancer buffs
+        (Songs +6, Geomancy +11)'."""
+        key = self.cfg.get('buffs', 'party')
+        return W.buff_text(key, W.buff_spec(key, self.cfg.get('buffs_custom'), None, who=self.who.get()))
+
     def sim_buff_choice(self):
         """The Build a set dropdowns: (the Buffs choice, what's up)."""
         key = buff_key(self.sim_buffs.get())
-        return key, W.buff_spec(key, self.cfg.get('buffs_custom'), am_key(self.sim_am.get()))
+        return key, W.buff_spec(key, self.cfg.get('buffs_custom'), am_key(self.sim_am.get()), who=self.who.get())
 
     def open_custom_buffs(self):
         """The Custom buffs: wsdist's own lists, as tick boxes. Saved in the settings, used by Settings and Build a set."""
@@ -7029,6 +7726,20 @@ class App(tk.Tk):
         save_settings(self.cfg)
         self.buff_win.destroy()
 
+    def _meva_show(self):
+        """The Magic Evasion box for the monster picked in Settings: his number, and what blank means."""
+        name = self.cfg_enemy.get()
+        typed = self.__dict__.setdefault('_meva_typed', {})
+        prev = getattr(self, '_meva_name', None)
+        if prev is not None and prev != name:             # (what he typed for the last monster is kept until Save)
+            typed[prev] = self.cfg_meva.get()
+        self._meva_name = name
+        mine = typed[name] if name in typed else (self.cfg.get('enemy_meva') or {}).get(name)
+        self.cfg_meva.set('' if mine is None else str(mine))
+        v, how = gsd_enemies.meva_default(name, every=bool(self.cfg_meva_all.get()))
+        self.cfg_meva_note.config(text=f"blank = {v:,} (estimate: low end of BG Wiki's table for its level)" if how == 'estimate' else
+                                  "blank = 0 (wsdist's way: every spell lands, magic accuracy isn't counted)")
+
     def pick_profile(self):
         p = gsd_enemies.profile(self.cfg_profile.get())
         if not p:
@@ -7042,6 +7753,7 @@ class App(tk.Tk):
             self.cfg_enemy.set(p['enemy'])
         self.cfg_buffs.set(W.BUFF_CHOICES[p['buffs']])
         self.cfg_profile_note.config(text=note + ' Press Save; the next check-up and Gear Optimization use it.')
+        self._meva_show()
 
     def save_cfg(self):
         self.cfg['mastery_rank'] = {c: int(b.get()) for c, b in self.cfg_mr.items() if b.get().isdigit()}
@@ -7052,7 +7764,7 @@ class App(tk.Tk):
         self.cfg['daily'] = bool(self.cfg_daily.get())
         self.cfg['app_updates'] = bool(self.cfg_app_updates.get())
         self.cfg['tp_sets'] = bool(self.cfg_tp_sets.get())
-        self.cfg['tp_metric'] = next((k for k, v in TP_METRIC_TEXT.items() if v == self.cfg_tp_metric.get()), 'time')
+        self.cfg['tp_metric'] = next((k for k, v in TP_METRIC_TEXT.items() if v == self.cfg_tp_metric.get()), TP_METRIC_DEFAULT)
         self.cfg['ws_tp'] = int(self.cfg_ws_tp.get())
         try:
             self.cfg['wyvern'] = max(0, min(5, int(self.cfg_wyvern.get())))
@@ -7064,7 +7776,28 @@ class App(tk.Tk):
         self.sim_buffs.set(self.cfg_buffs.get())
         self.cfg['aftermath'] = am_key(self.cfg_am.get())
         self.sim_am.set(self.cfg_am.get())
+        em = dict(self.cfg.get('enemy_meva') or {})            # (#9 / #19 / #23)
+        typed = dict(getattr(self, '_meva_typed', None) or {})  # (numbers typed for other monsters before this one was picked)
+        typed[self.cfg['enemy']] = self.cfg_meva.get()
+        for name_, txt in typed.items():
+            txt = str(txt).strip().replace(',', '')
+            if txt.isdigit():
+                em[name_] = int(txt)
+            else:
+                em.pop(name_, None)
+        self._meva_typed = {}
+        self.cfg['enemy_meva'] = em
+        self.cfg['meva_all'] = bool(self.cfg_meva_all.get())
+        try:
+            self.cfg['acc_floor'] = dict(self.cfg.get('acc_floor') or {}, **{gsd_enemies.HIGH_VENGEANCE: max(0, int(self.cfg_odyssey_acc.get()))})
+            self.cfg['orpheus_yalms'] = {'melee': int(self.cfg_orph_melee.get()), 'nuke': int(self.cfg_orph_nuke.get()),
+                                         'ranged': int(self.cfg_orph_ranged.get())}
+        except (tk.TclError, ValueError):
+            pass
+        apply_monster_settings(self.cfg)
         save_settings(self.cfg)
+        if getattr(self, 'report', None):                  # (Start here's Settings tips follow what he just saved)
+            self.fill_start()
         messagebox.showinfo('GearSwap Doctor', 'Saved. The next Check now uses them.')
 
     # ------------------------------------------------------------------ report
@@ -7128,6 +7861,7 @@ class App(tk.Tk):
         self.fill_jobs()
         self.feat_fill_files()
         self.heal_fill_files()
+        self.nuke_fill_files()
         self.opt_fill_files()
         self.nx_fill_files()
         self.prog_fill_jobs()
@@ -7279,8 +8013,8 @@ class App(tk.Tk):
 
         def work():
             try:
-                rep = doctor.checkup(who, wsdist=updater.installed(), sub=cfg.get('subs') or {}, tp=cfg.get('tp', 1500), enemy=cfg.get('enemy', 'Apex Toad'),
-                                     tp_sets=cfg.get('tp_sets', True), ws_tp=cfg.get('ws_tp', 1000), tp_metric=cfg.get('tp_metric', 'time'),
+                rep = doctor.checkup(who, wsdist=updater.installed(), sub=cfg.get('subs') or {}, tp=cfg.get('tp', 1000 + WS_OVERSHOOT), enemy=cfg.get('enemy', 'Apex Toad'),
+                                     tp_sets=cfg.get('tp_sets', True), ws_tp=cfg.get('ws_tp', 1000), tp_metric=cfg.get('tp_metric', TP_METRIC_DEFAULT),
                                      targets=cfg.get('dt_targets') or {}, buffs=cfg.get('buffs', 'party'), buffs_custom=cfg.get('buffs_custom'), aftermath=str(cfg.get('aftermath', 'auto')),
                                      progress=lambda m: self.after(0, lambda: self.status.config(text=m + ' ...')))
                 try:                     # (Phase 4.2: new gear and rank-ups since the last check-up, from Steward's saved bags)

@@ -15,8 +15,11 @@ The points are my judgement from the guides' orders (BG Wiki's spell / ability p
   Phantom Roll     only the highest "Phantom Roll +n" counts (BG Wiki); then duration; Lanun Tricorne's "effects +50" = the job-bonus chance
   Blood Pact delay I and II stop at -15 each (BG Wiki)
   Magic burst      gear stops at 40 % (MBB II goes past it)
-  Enhancing        duration first; Stoneskin, Temper, Enspells, Barspells and Phalanx get stronger with skill (capped at 500 for most)
+  Enhancing        duration first; Temper, Enspells, Barspells and Phalanx get stronger with skill (capped at 500 for most)
+  Stoneskin        skill + 3 x MND - 190, at most 350 (a main-job RDM / WHM / SCH is there with no gear); Stoneskin+ gear goes past it, to 475
+  Recast           gear haste (26 %) cuts it in full, Fast Cast by half its value (40 % at most): the game multiplies the two
 """
+import math
 import os
 import re
 
@@ -34,7 +37,7 @@ RX = [(k, re.compile(rx)) for k, rx in [
     ('cast_enf', r'Enfeebling magic (?:spell)?casting time ?-(\d+)'), ('cast_utsu', r'"?Utsusemi"? (?:spell)?casting time ?-(\d+)'),
     ('cast_ss', r'"?Stoneskin"? (?:spell)?casting time ?-(\d+)'), ('cast_geo', r'Geomancy (?:spell)?casting time ?-(\d+)'),
     ('enh_dur2', r'Enh\. Mag\. eff\. dur\. ?\+(\d+)'), ('refresh_pot', r'"Refresh" potency ?\+(\d+)'), ('ss', r'"Stoneskin" ?\+(\d+)'),
-    ('crit_dmg', r'Critical hit damage ?\+(\d+)'), ('bp_dmg', r'"Blood Pact" damage ?\+(\d+)'), ('ready_delay', r'"Ready" (?:ability )?delay ?-(\d+)|Ready recast ?-(\d+)'),
+    ('crit_dmg', r'Critical hit damage ?\+(\d+)'), ('ready_delay', r'"Ready" (?:ability )?delay ?-(\d+)|Ready recast ?-(\d+)'),
     ('ready_tp', r'"Ready" TP Bonus ?\+(\d+)'), ('song_recast', r'Song recast delay ?-(\d+)'), ('nin_recast', r'Ninjutsu recast delay ?-(\d+)'),
     ('utsu', r'"Utsusemi" ?\+(\d+)'), ('step_acc', r'"Steps?" accuracy ?\+(\d+)'), ('jump_tp', r'Jumps? TP Bonus ?\+(\d+)|"Jump" TP Bonus ?\+(\d+)'),
     ('ds_pot', r'"Dread Spikes" (?:potency|absorption|effect) ?\+(\d+)%'), ('absorbtp', r'"Absorb-TP" (?:effect|absorbed) ?\+(\d+)'),
@@ -88,6 +91,8 @@ WYVERN_HP = 1640               # (a level 99 wyvern's HP, about: what 1 HP is wo
 
 # "Enhances Fast Cast effect" with no number: BG Wiki's values where they differ from the 2 % counted for the rest
 FAST_NAMED = {'witful belt': 3, 'swith cape': 3, 'swith cape +1': 4}
+# 'Enhances "Stoneskin" effect' with no number: the HP each adds past the cap (BG Wiki Stoneskin, read 2026-12-18; Nodens Gorget's text says +30)
+SS_NAMED = {'stone gorget': 30, 'stone mufflers': 30, 'siegel sash': 20, 'haven hose': 20, 'earthcry earring': 10, 'shedir seraweels': 35}
 
 
 def norm(s):
@@ -185,8 +190,10 @@ FOCUS = {
                               'how': 'Fast Cast + blue magic casting time, one cap of 80 %.'},
     'Fast cast: geomancy': {'pts': {'fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_geo',),
                             'how': 'Fast Cast + geomancy casting time, one cap of 80 %.'},
+    # (recast sets: Fast Cast and gear haste are scored together as the recast they cut, recast_cut; 'haste' is the points for 1 % of it)
     'Spell recast': {'pts': {'fast': 4, 'haste': 4, 'sird': 0.5, 'conserve': 0.3, 'phys': 0.5, 'magic': 0.5}, 'show': ['fast', 'haste', 'phys'],
-                     'how': 'Fast Cast and gear haste both cut the recast (gear haste stops at 25 %); then damage taken.'},
+                     'how': 'Recast: gear haste cuts it by its full value (26 % at most), Fast Cast by half (it doesn\'t speed the cast in this set); '
+                            'then damage taken.'},
     'Spell, not interrupted': {'pts': {'sird': 6, 'phys': 2, 'magic': 2, 'enmity': 0.5, 'HP': 0.02}, 'show': ['sird', 'phys'],
                                'how': 'Spell interruption down (102 % with 5/5 merits means never), then damage taken.'},
     # enhancing (BG Wiki Enhancing_Magic: duration gear multiplies; most skill-based spells stop at 500 skill)
@@ -198,8 +205,11 @@ FOCUS = {
                   'how': 'Enhancing magic skill (the resistance grows with it), then duration.'},
     'Refresh (cast)': {'pts': {'refresh_pot': 40, 'enh_dur': 8, 'enh_skill': 0.2, 'fast': 0.3}, 'show': ['refresh_pot', 'enh_dur'],
                        'how': 'Refresh potency gear first (each +1 is 1 more MP a tick), then enhancing duration.'},
-    'Stoneskin': {'pts': {'ss': 2, 'enh_skill': 1, 'MND': 2, 'enh_dur': 0.3, 'sird': 0.5, 'conserve': 0.2}, 'show': ['ss', 'enh_skill', 'MND'],
-                  'how': 'Stoneskin +n gear, MND (x3 for the cap) and Enhancing skill; it stops at 350 HP absorbed.'},
+    # (scored as the HP it absorbs, stoneskin(): 'ss' is the points for 1 HP; skill and MND count only below the 350 cap)
+    'Stoneskin': {'pts': {'ss': 2, 'enh_skill': 1, 'MND': 2, 'sird': 1.5, 'phys': 0.5, 'magic': 0.5, 'enh_dur': 0.3, 'conserve': 0.2},
+                  'show': ['ss', 'sird', 'phys'],
+                  'how': 'HP it absorbs: skill + 3 x MND - 190 stops at 350 (a RDM, WHM or SCH is there with no gear); Stoneskin+ gear goes past it '
+                         '(475 at most). Then interruption down and damage taken.'},
     'Aquaveil': {'pts': {'aquaveil': 40, 'sird': 5, 'enh_dur': 2, 'enh_skill': 0.2}, 'show': ['aquaveil', 'sird'],
                  'how': 'Aquaveil gear (an extra interruption it blocks), then spell interruption down and duration.'},
     'Phalanx': {'pts': {'phalanx': 30, 'enh_skill': 1, 'enh_dur': 2, 'phys': 0.5, 'magic': 0.5}, 'show': ['phalanx', 'enh_skill', 'enh_dur'],
@@ -223,7 +233,7 @@ FOCUS = {
     'Absorb': {'pts': {'macc': 3, 'dark_skill': 1.5, 'absorb_dur': 2, 'absorb_pot': 2, 'INT': 0.4, 'macc_skill': 2}, 'show': ['macc', 'dark_skill', 'absorb_dur'],
                'how': 'Absorb spells: magic accuracy (a resist takes nothing), Dark skill, Absorb duration.'},
     'Stun': {'pts': {'macc': 3, 'dark_skill': 1.5, 'INT': 0.3, 'fast': 1, 'haste': 1, 'macc_skill': 2}, 'show': ['macc', 'dark_skill', 'fast'],
-             'how': 'Stun: magic accuracy and Dark skill; Fast Cast and haste make it ready again sooner.'},
+             'how': 'Stun: magic accuracy and Dark skill; gear haste and Fast Cast (at half) make it ready again sooner.'},
     'Dread Spikes': {'pts': {'ds_absorb': 0.05, 'phys': 1, 'magic': 0.5, 'fast': 0.1}, 'show': ['ds_absorb', 'hp', 'ds_pot'],
                      'how': 'Dread Spikes absorbs up to your max HP when cast x 0.5 x (1 + Dread Spikes potency): Heathen\'s Cuirass +3 +55 %, '
                             'Crepuscular Scythe +50 % (BG Wiki). Max HP and potency first.'},
@@ -279,7 +289,7 @@ FOCUS = {
                          'how': 'Blood Pact delay I and II: -15 each at most (BG Wiki).'},
     'Blood Pact: physical': {'pts': {'ava_att': 2, 'ava_acc': 1.5, 'ava_lvl': 40, 'ava_da': 6, 'ava_crit': 4, 'bp_dmg': 3, 'smn_skill': 0.3}, 'show': ['ava_att', 'ava_acc', 'bp_dmg'],
                              'how': 'Avatar: attack, accuracy, level, double attack, crits; Blood Pact damage.'},
-    'Blood Pact: magic': {'pts': {'ava_matk': 3, 'ava_macc': 1.5, 'ava_lvl': 40, 'bp_dmg': 3, 'smn_skill': 0.3}, 'show': ['ava_matk', 'ava_macc', 'bp_dmg'],
+    'Blood Pact: magic': {'pts': {'ava_matk': 3, 'ava_macc': 1.5, 'ava_lvl': 40, 'bp_dmg': 7.5, 'smn_skill': 0.3}, 'show': ['ava_matk', 'ava_macc', 'bp_dmg'],
                           'how': 'Avatar: Magic Atk. Bonus, magic accuracy, level; Blood Pact damage.'},
     'Blood Pact: accuracy': {'pts': {'ava_macc': 3, 'smn_skill': 2, 'ava_lvl': 40}, 'show': ['ava_macc', 'smn_skill'],
                              'how': 'Avatar enfeebling pacts: the avatar\'s magic accuracy and Summoning skill.'},
@@ -307,7 +317,7 @@ FOCUS = {
                 'how': 'An Indi- spell given with Entrust: Geomancy + from gear does nothing for it, so skill (to 900) and Indicolure duration.'},
     # ninjutsu
     'Utsusemi': {'pts': {'utsu': 40, 'fast': 1, 'haste': 1, 'nin_recast': 2, 'phys': 1, 'magic': 0.5}, 'show': ['utsu', 'fast', 'phys'],
-                 'how': 'Utsusemi +n (one more shadow), then recast: Fast Cast and haste.'},
+                 'how': 'Utsusemi +n (one more shadow), then recast: gear haste, and Fast Cast at half its value.'},
     'Ninjutsu enfeeble': {'pts': {'macc': 2.5, 'nin_skill': 2, 'INT': 0.3, 'macc_skill': 2}, 'show': ['macc', 'nin_skill'],
                           'how': 'Kurayami, Hojo, Aisha, Yurin, Jubaku: magic accuracy and Ninjutsu skill.'},
     'Ninjutsu damage': {'pts': {'matk': 3, 'nin_dmg': 1.5, 'mdmg': 1.5, 'INT': 1, 'macc': 1, 'nin_skill': 1}, 'show': ['matk', 'nin_dmg', 'macc'],
@@ -321,12 +331,17 @@ FOCUS = {
                           'how': 'Diamondhide, Metallic Body, Occultation, Magic Barrier, Barrier Tusk ...: Blue magic skill makes them stronger.'},
     'Blue magic: White Wind': {'pts': {'hp': 0.06, 'potency': 3, 'MND': 0.2, 'enmity_down': 0.5, 'phys': 0.3, 'magic': 0.3}, 'show': ['hp', 'potency'],
                                'how': 'White Wind heals by your max HP (party, AoE): HP first, then Cure potency.'},
-    'Blue magic: cures': {'pts': {'potency': 8, 'MND': 1, 'VIT': 0.3, 'blue_skill': 0.5, 'enmity_down': 0.5, 'received': 0}, 'show': ['potency', 'MND'],
-                          'how': 'Cure potency (to 50 %), MND, then Blue magic skill (Magic Fruit, Wild Carrot, Healing Breeze, White Wind ...).'},
+    # (Magic Fruit, Wild Carrot ...: healing.py's blue magic formula, below with the cures. Restoral is the one blue cure that uses Blue magic
+    #  skill (BG Wiki Restoral: 2 skill = 1 HP, 1 MND = 1.5 HP, 1 VIT = 0.5 HP; no full formula, so points in those ratios), and only on yourself)
+    'Blue magic: Restoral': {'pts': {'potency': 6, 'received': 6, 'MND': 1, 'VIT': 0.33, 'blue_skill': 0.33, 'enmity_down': 0.3},
+                             'show': ['potency', 'received', 'MND', 'blue_skill'],
+                             'how': 'Restoral (on yourself): Cure potency to 50 %, Cure received to 30 %, then MND; Blue magic skill counts here '
+                                    '(2 skill = 1 HP), unlike the other blue cures.'},
     'Blue magic: accuracy': {'pts': {'macc': 3, 'blue_skill': 1.5, 'MND': 0.3, 'INT': 0.3, 'CHR': 0.2, 'macc_skill': 2}, 'show': ['macc', 'blue_skill'],
                              'how': 'Sleep, Stun and other enfeebling blue magic: magic accuracy and Blue magic skill.'},
     'Blue magic: buffs': {'pts': {'conserve': 1, 'fast': 1, 'haste': 1, 'blue_skill': 0.3, 'phys': 1, 'magic': 1}, 'show': ['fast', 'phys'],
-                          'how': 'Buff spells (Cocoon, Erratic Flutter, Mighty Guard, Battery Charge ...): duration is fixed, so fast recast and damage taken.'},
+                          'how': 'Buff spells (Cocoon, Erratic Flutter, Mighty Guard, Battery Charge ...): duration is fixed, so a short recast (gear haste, '
+                                 'Fast Cast at half) and damage taken.'},
     'Conserve MP': {'pts': {'conserve': 6, 'phys': 0.3, 'magic': 0.3}, 'show': ['conserve'], 'how': 'Conserve MP.'},
     # abilities: the pieces that boost it (their text names it), damage taken in the rest
     'Ability': {'pts': {'ja': 60, 'jan': 0.5, 'phys': 0.4, 'magic': 0.4}, 'show': ['ja'],
@@ -351,6 +366,13 @@ HEALING = {'Cure': 'cure', 'Curaga': 'curaga', 'Cure (yourself)': 'selfcure', 'C
            'Cursna': 'cursna', 'Regen': 'regen', 'Waltz': 'waltz'}
 for _k, _kind in HEALING.items():
     FOCUS[_k] = {'pts': {}, 'show': [], 'caps': {}, 'healing': _kind, 'how': healing.KINDS[_kind]['how']}
+# a Blue Mage's cures (math audit #10, 2026-12-19): HP healed by healing.py's blue magic formula (healing.BLUE: Magic Fruit unless the set names
+# another), not the white Cure formula and not points
+_BLU_HOW = ('HP healed by Magic Fruit (BG Wiki\'s blue magic cure formula): Cure potency to 50 % and potency II to 30 % first, then MND (worth 3 VIT '
+            'or 5 Healing skill). Healing skill comes from a /WHM, /RDM, /SCH or /PLD sub and gear; Blue magic skill doesn\'t change it.')
+FOCUS['Blue magic: cures'] = {'pts': {}, 'show': [], 'caps': {}, 'healing': 'cure', 'blue': True, 'how': _BLU_HOW}
+FOCUS['Blue magic: cures (yourself)'] = {'pts': {}, 'show': [], 'caps': {}, 'healing': 'selfcure', 'blue': True,
+                                         'how': _BLU_HOW + ' On yourself "Cure potency received" counts too (to 30 %).'}
 
 LABEL = {'fast': 'Fast Cast', 'quick': 'Quick Magic', 'haste': 'gear haste', 'sird': 'interruption down', 'conserve': 'Conserve MP', 'phys': 'physical damage taken',
          'magic': 'magic damage taken', 'enmity': 'enmity', 'enh_dur': 'enhancing duration', 'enh_skill': 'Enhancing skill', 'refresh_pot': 'Refresh potency',
@@ -364,10 +386,11 @@ LABEL = {'fast': 'Fast Cast', 'quick': 'Quick Magic', 'haste': 'gear haste', 'si
          'ava_matk': 'avatar Magic Atk. Bonus', 'ava_macc': 'avatar magic accuracy', 'smn_skill': 'Summoning skill', 'pet_att': 'pet attack', 'pet_acc': 'pet accuracy',
          'pet_matk': 'pet Magic Atk. Bonus', 'pet_macc': 'pet magic accuracy', 'ready_delay': 'Ready recast', 'geomancy': 'Geomancy +', 'geo_skill': 'Geomancy skill',
          'bell': 'Handbell skill', 'indi_dur': 'Indicolure duration', 'utsu': 'Utsusemi +', 'nin_skill': 'Ninjutsu skill', 'blue_skill': 'Blue magic skill',
-         'potency': 'Cure potency', 'step_acc': 'Step accuracy', 'acc': 'accuracy', 'att': 'attack', 'jump_tp': 'jump TP bonus', 'crit_dmg': 'critical hit damage',
+         'potency': 'Cure potency', 'received': 'Cure received', 'step_acc': 'Step accuracy', 'acc': 'accuracy', 'att': 'attack', 'jump_tp': 'jump TP bonus', 'crit_dmg': 'critical hit damage',
          'wyv_hp': 'wyvern HP', 'wyv_hp_pct': 'wyvern HP %', 'wyv_lvl': 'wyvern level', 'breath_plus': 'Breath+', 'breath_enh': '"Enhances breath" pieces',
          'crit': 'critical hit rate', 'holy_water': 'Holy Water', 'cursna_rec': 'Cursna received', 'charm': 'Charm', 'mbb': 'Magic burst damage', 'nin_dmg': 'Ninjutsu damage'}
-PCT = {'ds_pot', 'absorbtp', 'absorb_pot', 'crit', 'fast', 'quick', 'haste', 'sird', 'phys', 'magic', 'enh_dur', 'song_dur', 'snap', 'potency', 'crit_dmg', 'indi_dur'}
+PCT = {'ds_pot', 'absorbtp', 'absorb_pot', 'crit', 'fast', 'quick', 'haste', 'sird', 'phys', 'magic', 'enh_dur', 'song_dur', 'snap', 'potency', 'crit_dmg', 'indi_dur',
+       'received'}
 
 
 # ------------------------------------------------------------------ what a set is for
@@ -403,7 +426,7 @@ SMN_PHYS = ('crescent fang', 'eclipse bite', 'mountain buster', 'rock buster', '
             'poison nails', 'punch', 'double punch', 'claw', 'megalith throw', 'double slap', 'tail whip', 'moonlit charge', 'hysteric assault', 'blindside',
             'regal scratch', 'welt', 'roundhouse', 'flaming crush', 'axe kick', 'shock strike', 'barracuda dive', 'physical', 'phys', 'bloodpactrage', 'physicalbp')
 SMN_ACC = ('enfeebling magic', 'enfeebling', 'debuff', 'lunar cry', 'mewing lullaby', 'eerie eye', 'sleepga', 'nightmare', 'slowga', 'tidal roar', 'diamond storm',
-           'shock squall', 'somnolence', 'ultimate terror', 'pavor nocturnus', 'acc')
+           'shock squall', 'somnolence', 'ultimate terror', 'pavor nocturnus')
 SMN_SKILL = ('ward', 'bloodpactward', 'buff', 'skill', 'healing', 'enhancing magic', 'shining ruby', 'glittering ruby', 'crimson howl', 'hastega', 'earthen ward',
              'ecliptic howl', 'ecliptic growl', 'noctoshield', 'dream shroud', 'perfect defense', 'soothing ruby', 'pacifying ruby', 'heavenward howl')
 NIN_ENF = ('kurayami', 'hojo', 'aisha', 'yurin', 'jubaku', 'dokumori', 'enfeebling', 'ninjutsu enfeeble', 'enfeebleninjutsu')
@@ -551,8 +574,10 @@ def _spell_focus(name, job):
             return 'Blue magic: skill'
         if low == 'white wind':
             return 'Blue magic: White Wind'
+        if low == 'restoral':
+            return 'Blue magic: Restoral'
         if low in BLU_CURE:
-            return 'Blue magic: cures'
+            return 'Blue magic: cures (yourself)' if low == 'pollen' else 'Blue magic: cures'      # (Pollen heals only the caster)
         if low in BLU_BUFF or targets & 1 and not targets & 32:
             return 'Blue magic: buffs'
         return 'Blue magic: accuracy' if low in BLU_ACC else None        # (a damage spell wsdist doesn't know: not judged here)
@@ -627,6 +652,9 @@ def focus_for(path, job=None):
                 return 'Steps'
             return None
         return 'Ability' if ab or abilities().get(norm(what)) else None
+    if hk and hk[0] in ('cure', 'selfcure') and (job == 'BLU' or healing.blue_spell_of(path)):
+        # (a Blue Mage's sets.midcast.Cures / SelfCures: blue magic's own cure formula, not the white Cure one - math audit #10)
+        return 'Blue magic: cures (yourself)' if hk[0] == 'selfcure' else 'Blue magic: cures'
     if hk:
         return {'cure': 'Cure', 'curaga': 'Curaga', 'selfcure': 'Cure (yourself)', 'received': 'Cure received', 'precast': 'Fast cast: cures',
                 'cursna': 'Cursna', 'regen': 'Regen', 'waltz': 'Waltz'}[hk[0]]
@@ -686,13 +714,17 @@ def focus_for(path, job=None):
             return 'Ninjutsu burst' if 'burst' in what else 'Ninjutsu damage'
         if 'pet' in what or 'avatar' in what:
             if job == 'SMN':
+                # (2026-12-12: MagicalBloodPactRage holds "bloodpactrage" and was judged physical; a physical set's .Acc is still physical)
+                acc = 'acc' in what
                 if any(x in wj for x in SMN_ACC):
                     return 'Blood Pact: accuracy'
+                if 'magical' in wj:
+                    return 'Blood Pact: accuracy' if acc else 'Blood Pact: magic'
                 if any(x in wj for x in SMN_SKILL):
                     return 'Blood Pact: skill'
                 if any(x in wj for x in SMN_PHYS):
                     return 'Blood Pact: physical'
-                return 'Blood Pact: magic'
+                return 'Blood Pact: accuracy' if acc else 'Blood Pact: magic'
             if job == 'BST':
                 if 'recast' in wj:
                     return 'Ready recast'
@@ -733,8 +765,10 @@ def focus_for(path, job=None):
         if rest[0] == 'bluemagic' or 'blue magic' in wj or job == 'BLU':
             if 'white wind' in wj or 'whitewind' in wj:
                 return 'Blue magic: White Wind'
+            if 'restoral' in wj:
+                return 'Blue magic: Restoral'
             if any(x in wj for x in BLU_CURE):
-                return 'Blue magic: cures'
+                return 'Blue magic: cures (yourself)' if 'self' in wj else 'Blue magic: cures'
             if any(x in wj for x in BLU_SKILL):
                 return 'Blue magic: skill'
             if any(x in wj for x in BLU_ACC):
@@ -812,6 +846,70 @@ def fast_base(job, sub):
     return max(healing.FAST_MAIN.get(job, 0), healing.FAST_SUB.get(sub, 0))
 
 
+# Recast (BG Wiki Spell Recast and Fast Cast, read 2026-12-18): recast = base x (1 - haste) x (1 - floor(Fast Cast / 2) / 100). Fast Cast stops at
+# 80 % with the job's own, so it cuts the recast by 40 % at most; gear haste stops at 26 % as the items list it (25 % in the game). A midcast set
+# doesn't change the casting time (the precast set did that), so there 10 % Fast Cast cuts what 5 % gear haste cuts.
+RECAST_FOCI = ('Spell recast', 'Stun', 'Utsusemi', 'Blue magic: buffs')
+
+
+def recast_cut(fast_job, fast_gear, haste_gear):
+    """% of a spell's recast that Fast Cast (the job's + the gear's) and gear haste cut together."""
+    fc = min(healing.CAP_CAST, fast_job + fast_gear)
+    left = (1 - min(26, haste_gear) / 100) * (1 - math.floor(fc / 2) / 100)
+    return round(100 * (1 - left), 2)
+
+
+# Stoneskin (BG Wiki Stoneskin, read 2026-12-18): HP absorbed = Enhancing skill + 3 x MND - 190 (when skill / 3 + MND is 130 or more; from 80 to
+# 130 it is 2 x skill / 3 + 2 x MND - 60), at most 350. "Stoneskin +n" gear goes past the cap: 475 HP with every piece.
+SS_CAP, SS_MOST = 350, 475
+# Enhancing skill with no gear (BG Wiki Category:Enhancing Magic): the main job's cap at 99 + 16 from merits (as real.ENH_BASE; SCH under Light
+# Arts), a sub job's cap at 49. Master Levels add a little more: not counted. WHM, RDM, SCH learn Stoneskin by 44 (a sub job can cast it), RUN at 55.
+SS_SKILL_MAIN = {'RDM': 404 + 16, 'SCH': 404 + 16, 'RUN': 388 + 16, 'WHM': 378 + 16, 'PLD': 334 + 16, 'BLM': 300 + 16}
+SS_SKILL_SUB = {'RDM': 144, 'SCH': 144, 'RUN': 144, 'WHM': 139, 'PLD': 133, 'BLM': 124}
+SS_MAIN_JOBS, SS_SUB_JOBS = ('WHM', 'RDM', 'SCH', 'RUN'), ('WHM', 'RDM', 'SCH')
+
+
+def stoneskin_strength(skill, mnd):
+    """HP Stoneskin absorbs from Enhancing skill and MND, before the 350 cap (BG Wiki's formula)."""
+    x = skill / 3 + mnd
+    if x >= 130:
+        return int(skill + 3 * mnd - 190)
+    if x >= 80:
+        return int(2 * skill / 3 + 2 * mnd - 60)
+    return int(x)
+
+
+def stoneskin(job, sub, t):
+    """{'hp': HP absorbed, 'more': HP the gear adds to what the job has with no gear, 'words'} for a set's totals t.
+    A job and sub job that can't cast it are judged as /RDM (the usual way to have it)."""
+    import real
+    if not job:                             # (no job given: a main-job Red Mage, past the cap like every main-job caster)
+        job, sub = 'RDM', sub or 'WHM'
+    as_sub = sub if job in SS_MAIN_JOBS or sub in SS_SUB_JOBS else 'RDM'
+    skill0 = max(SS_SKILL_MAIN.get(job, 0), SS_SKILL_SUB.get(as_sub, 0))
+    mnd0 = real.base_mnd(job, as_sub)
+    skill, mnd, plus = skill0 + t.get('enh_skill', 0), mnd0 + t.get('MND', 0), t.get('ss', 0)
+    raw = stoneskin_strength(skill, mnd)
+    hp = min(SS_MOST, min(SS_CAP, raw) + plus)
+    naked = min(SS_CAP, stoneskin_strength(skill0, mnd0))
+    if raw >= SS_CAP:
+        how = f"skill and MND reach the {SS_CAP} cap" + (' by themselves' if naked >= SS_CAP else '')
+    else:
+        how = f"skill {skill} and MND {mnd} give {raw} of the {SS_CAP} cap"
+    past = f"Stoneskin+ +{plus} goes past it" if plus else 'no Stoneskin+ gear to go past it'
+    who = f"; as {job}/{as_sub}: {job + '/' + sub if sub else job} can't cast it" if as_sub != sub else ''
+    return {'hp': hp, 'more': hp - naked, 'raw': raw,
+            'words': f"Stoneskin absorbs {hp} HP of {SS_MOST} ({how}, {past}{who})"}
+
+
+# real results worked out here (the rest are in real.py): the stats each stands for, whose points it takes the place of
+REAL_REPLACES = {'Stoneskin': ('ss', 'enh_skill', 'MND'), 'Recast': ('fast', 'haste')}
+
+
+def _replaces(name):
+    return REAL_REPLACES.get(name) or __import__('real').REPLACES[name]
+
+
 def th_cap(job, sub):
     """Treasure Hunter from gear that still counts (BG Wiki: THF 8 in all, its traits 3 at 99; others 4; /THF gives 1)."""
     if job == 'THF':
@@ -829,6 +927,33 @@ def _geo_merits():
         return merits.geo_skill()
     except Exception:
         return 0
+
+
+def _merits_known():
+    """True when Steward saved his merits (merits.known() is not None): 'no merits known' is then never said for a 0 (2026-12-19)."""
+    try:
+        import merits
+        return merits.known() is not None
+    except Exception:
+        return False
+
+
+def _merit_skill(*names):
+    """Skill his merits add to these skills (2 a merit, BG Wiki Merit Points; Windower's keys: singing, string, wind), 0 when they aren't known."""
+    try:
+        import merits
+        m = merits.known()
+    except Exception:
+        return 0
+    return 0 if m is None else 2 * sum(int(m.get(k, 0) or 0) for k in names)
+
+
+def song_merits(kind=None):
+    """Singing + instrument skill his merits add (math audit #6 follow-up, 2026-12-19): Singing and the instrument's own (kind 'string' / 'wind');
+    with no instrument known, the larger of the two. 0 when his merits aren't known."""
+    if kind:
+        return _merit_skill('singing', kind)
+    return _merit_skill('singing') + max(_merit_skill('string'), _merit_skill('wind'))
 
 
 def snap_gear_cap():
@@ -854,7 +979,7 @@ def flurry_of(path):
 # (master levels and job point gifts add more: not counted, as pld.ENH_SKILL), so gear skill is worth something only up to the cap.
 GEO_SKILL_BASE = 373 + 373                  # (Geomancy + Handbell skill at 99, no gear or merits: BG Wiki Category:Geomancy; his merits are added: _geo_merits)
 GEO_SKILL_CAP = 900                         # (full potency for every Indi- / Geo- spell)
-SONG_SKILL_BASE = 373 + 373
+SONG_SKILL_BASE = 373 + 373               # (Singing + instrument skill at 99, no gear; his merits are added: song_merits)
 SONG_SKILL_CAPS = {'Ballad': None,        # "Skill has no bearing on potency"
                    'Paeon': 778,          # "Skill cap is 434~778"
                    'Minuet': 900, 'Madrigal': 900, 'Minne': 900, 'Prelude': 900, 'Mambo': 900,   # "Skill cap is < 900"
@@ -883,7 +1008,12 @@ def enf_song_of(path):
 
 STRING, WIND = 41, 42                   # (an instrument's skill in the game's item list: a harp or a horn)
 HORDE_REACH = ((648, 8), (567, 7), (486, 6), (405, 5))     # (String skill -> Horde Lullaby's reach in yalms; BG Wiki Horde_Lullaby_II)
-STRING_BASE = 373                       # (a Bard's String skill at 99 with no gear, as SONG_SKILL_BASE: job points and merits add more)
+STRING_BASE = 373                       # (a Bard's String skill at 99 with no gear, as SONG_SKILL_BASE: his String merits are added, job points not)
+
+
+def instrument_kind(gear):
+    """'string' for a harp, 'wind' for a horn in the set's range slot, else None."""
+    return {STRING: 'string', WIND: 'wind'}.get((gear.get('range') or {}).get('skill'))
 
 
 def instrument_skill(gear, t):
@@ -939,15 +1069,19 @@ def numbers(gear, focus, ctx=None):
     if (focus or '').startswith('Songs') and t.get('song_fixed'):          # (Miracle Cheer: party songs last 15 minutes, no duration gear counts)
         n['song_dur_lost'], n['song_dur'] = t.get('song_dur', 0), 0
     if focus == 'Songs: Horde Lullaby':
-        n['string_total'] = STRING_BASE + t.get('string', 0)
+        n['string_total'] = STRING_BASE + _merit_skill('string') + t.get('string', 0)      # (+ his String merits, 2026-12-19)
         rng = gear.get('range') or {}
         n['horde_wind'] = rng.get('skill') == WIND
         n['horde_reach'] = 4 if n['horde_wind'] else next((y for s, y in HORDE_REACH if n['string_total'] >= s), 4)
     if focus == 'Songs: buff':
         cap = song_skill_cap(song)
-        n['song_skill'] = SONG_SKILL_BASE + t.get('sing', 0) + instrument_skill(gear, t)
+        # (his Singing / instrument merits are in the base too (2026-12-19): gear skill only counts up to the cap from there - Paeon's 778 is
+        #  reached with 8/8 Singing and 8/8 instrument merits and no gear)
+        n['song_merits'] = song_merits(instrument_kind(gear))
+        bare = SONG_SKILL_BASE + n['song_merits']
+        n['song_skill'] = bare + t.get('sing', 0) + instrument_skill(gear, t)
         n['song_skill_cap'] = cap
-        n['song_skill_use'] = 0 if cap is None else max(0, min(n['song_skill'], cap) - SONG_SKILL_BASE)
+        n['song_skill_use'] = 0 if cap is None else max(0, min(n['song_skill'], cap) - bare)
     if focus in ('Geocolure', 'Indicolure', 'Entrust'):
         # (BG Wiki Category:Geomancy, 2026-11-29: Geomancy +n doesn't stack - the highest piece counts; Geomancy + Handbell skill reach full
         # potency at 900 combined (746 at level 99 with no gear or merits): skill past it does nothing)
@@ -973,6 +1107,18 @@ def numbers(gear, focus, ctx=None):
         if hit is not None:
             n['real'], n['real_value'] = 'Phalanx', hit
             n['real_words'] = f"Phalanx -{hit} a hit (Enhancing skill {real.ENH_BASE[job] + t.get('enh_skill', 0)}, gear +{t.get('phalanx', 0)})"
+    elif focus == 'Stoneskin':
+        # (the HP the gear adds to what the job absorbs with none: past the 350 cap only Stoneskin+ adds; f['pts']['ss'] points for each HP)
+        s = stoneskin(job, sub, t)
+        n['ss_hp'] = s['hp']
+        n['real'], n['real_value'], n['real_words'], n['real_weight'] = 'Stoneskin', s['more'], s['words'], f['pts']['ss']
+    elif focus in RECAST_FOCI:
+        # (the recast the gear cuts, past what the job's own Fast Cast cuts; f['pts']['haste'] points for each %, as 1 % gear haste had)
+        cut = recast_cut(fb, t.get('fast', 0), t.get('haste', 0))
+        n['recast'] = cut
+        n['real'], n['real_value'], n['real_weight'] = 'Recast', round(cut - recast_cut(fb, 0, 0), 2), f['pts']['haste']
+        n['real_words'] = (f"recast {round(cut, 1):g} % shorter (gear haste {t.get('haste', 0)} % of 26; Fast Cast {t.get('fast', 0)} % of {n['fast_cap']}"
+                           + (f", your job gives {fb}" if fb else '') + ', counts half)')
     elif ctx.get('hit'):
         kind, base = ctx['hit']
         h = real.hit(kind, base, gear, t.get('step_acc', 0) if focus == 'Steps' else 0)
@@ -983,6 +1129,10 @@ def numbers(gear, focus, ctx=None):
         e = real.enfeeble(ctx['spell'], t.get('enf_skill', 0), t.get('MND', 0), t.get('enf_eff', 0), job, sub)
         if e:
             n['real'], n['real_value'], n['real_words'] = ctx['spell'], e['value'], e['words']
+            # (landing it: the magic accuracy the gear's skill and MND give still counts, as magic accuracy gear does - math audit #24)
+            n['real_macc'] = real.landing_macc(ctx['spell'], e)
+            if n['real_macc']:
+                n['real_words'] += f"; landing it: skill and MND gear add {n['real_macc']:+.0f} magic accuracy"
     return n
 
 
@@ -991,8 +1141,10 @@ def _pts(f, c):
     if not c.get('real'):
         return f['pts'], 0
     import real
-    gone = real.REPLACES[c['real']]
-    return {k: p for k, p in f['pts'].items() if k not in gone}, c.get('real_weight', real.WEIGHT.get(c['real'], 1)) * c['real_value']
+    gone = _replaces(c['real'])
+    # (an enfeeble's skill and MND still help it land: their magic accuracy weighs what magic accuracy gear weighs here - real_macc)
+    return ({k: p for k, p in f['pts'].items() if k not in gone},
+            c.get('real_weight', real.WEIGHT.get(c['real'], 1)) * c['real_value'] + f['pts'].get('macc', 0) * c.get('real_macc', 0))
 
 
 def capped(n, focus):
@@ -1007,6 +1159,7 @@ def capped(n, focus):
     c['bp1'] = min(n.get('bp1', 0), 15)
     c['bp2'] = min(n.get('bp2', 0), 15)
     c['potency'] = min(n.get('potency', 0), healing.CAP_POTENCY)
+    c['received'] = min(n.get('received', 0), healing.CAP_RECEIVED)
     c['enmity_down'] = min(n.get('enmity_down', 0), healing.CAP_ENMITY)
     c['aquaveil'] = min(n.get('aquaveil', 0), 1)
     c['mbb'] = min(n.get('mbb', 0), 40)
@@ -1045,9 +1198,8 @@ def words(n, focus=None):
     out = []
     gone = ()
     if n.get('real'):                       # (the real result first; the stats it is worked out from aren't listed again)
-        import real
         out.append(n['real_words'])
-        gone = real.REPLACES[n['real']]
+        gone = _replaces(n['real'])
     for k in f['show']:
         if k in gone:
             continue
@@ -1068,14 +1220,14 @@ def words(n, focus=None):
             out.append('song duration fixed at 15 minutes (Miracle Cheer)')
             continue
         if k == 'geo_skill' and n.get('geo_total'):
-            out.append(f"Geomancy + Handbell skill {n['geo_total']} of {GEO_SKILL_CAP}" + (f" ({_geo_merits()} from merits)" if _geo_merits() else " (no merits known)"))
+            out.append(f"Geomancy + Handbell skill {n['geo_total']} of {GEO_SKILL_CAP}" + (f" ({_geo_merits()} from merits)" if _merits_known() else " (no merits known)"))
             continue
         if k == 'bell' and n.get('geo_total'):
             continue
         if k == 'song_skill':
             cap = n.get('song_skill_cap')
-            out.append(f"Singing + instrument skill {v} (skill doesn't change this song)" if cap is None else
-                       f"Singing + instrument skill {v} of {cap}")
+            out.append((f"Singing + instrument skill {v} (skill doesn't change this song)" if cap is None else f"Singing + instrument skill {v} of {cap}")
+                       + (f" ({n['song_merits']} from merits)" if n.get('song_merits') else ''))
             continue
         lab = LABEL.get(k, k)
         if k in ('phys', 'magic'):
@@ -1133,7 +1285,7 @@ def advice(n, focus):
         tips.append(f"Singing + instrument skill {n['song_skill']}: {n['song_skill'] - n['song_skill_cap']} past the song's cap of "
                     f"{n['song_skill_cap']} does nothing - those slots could carry All songs + or song duration")
     if f in ('Geocolure', 'Indicolure', 'Entrust') and n.get('geo_total', 0) > GEO_SKILL_CAP:
-        tips.append(f"Geomancy + Handbell skill {n['geo_total']}: {n['geo_total'] - GEO_SKILL_CAP} past 900 does nothing ({_geo_merits() or 'no'} from merits counted) - "
+        tips.append(f"Geomancy + Handbell skill {n['geo_total']}: {n['geo_total'] - GEO_SKILL_CAP} past 900 does nothing ({str(_geo_merits()) + ' from merits counted' if _merits_known() else 'no merits known'}) - "
                     + ("those slots could carry Indicolure duration" if f in ('Indicolure', 'Entrust') else "those slots could carry Conserve MP or damage taken"))
     if f in ('Geocolure', 'Indicolure', 'Entrust') and n.get('geo_total', 0) < GEO_SKILL_CAP - 40:
         tips.append(f"Geomancy + Handbell skill {n['geo_total']} of 900: Indi- and Geo- spells are weaker under it (Azimuth Hood, Bagua Tunic, "
@@ -1342,6 +1494,8 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
     if hk:
         base = base or _base(job, sub)
         spell = healing.spell_for_set(hk, path, job, sub)
+        if FOCUS[focus].get('blue') and spell not in healing.BLUE:      # (picked as a blue magic cure: its formula, whatever the job)
+            spell = 'Magic Fruit'
         v0 = healing.evaluate(hk, cur, base, spell)[0]
         out = {'cur': cur, 'best': cur, 'now': v0, 'val': v0, 'n_now': _hnumbers(hk, cur, base, v0, spell), 'changes': {}, 'focus': focus, 'notes': notes,
                'short': 0, 'keep': keep_weapons, 'ideas': []}

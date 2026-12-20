@@ -10,7 +10,6 @@ All of it is wsdist (create_player, weaponskill_info, average_ws, average_attack
 """
 import contextlib
 import io
-import math
 import os
 
 import checks
@@ -19,7 +18,7 @@ import wsdist_runner as W
 ONE_HANDED = ('Axe', 'Club', 'Dagger', 'Sword', 'Katana')
 PDIF_CAP = {'Katana': 3.25, 'Dagger': 3.25, 'Sword': 3.25, 'Axe': 3.25, 'Club': 3.25, 'Great Katana': 3.5, 'Hand-to-Hand': 3.5,
             'Great Sword': 3.75, 'Staff': 3.75, 'Great Axe': 3.75, 'Polearm': 3.75, 'Scythe': 4.0}
-WS_ANIMATION = 2.0        # seconds a weapon skill takes (wsdist's "Overall DPS" uses the same kind of figure)
+WS_ANIMATION = W.WS_DELAY  # seconds after a weapon skill before auto-attacks go on (wsdist's fight simulation: 2 s)
 
 
 @contextlib.contextmanager
@@ -51,6 +50,23 @@ def hit_rate(acc, eva, cap):
     return max(0.2, min(cap, (75 + 0.5 * (acc - eva)) / 100))
 
 
+def pdif_words(ratio, pdif, cap):
+    """(value, plain words) for the damage multiplier. pdif: wsdist's average (with its x1.025 random multiplier); cap: the multiplier cap.
+    Each hit's multiplier is a random pick between two limits that is then capped (BG Wiki PDIF), so more Attack helps until the LOWER
+    limit reaches the cap (ratio about cap + 0.375), not when the average gets near it (math audit #17, integration 2026-12-20)."""
+    try:
+        W._wsdist()
+        with _in_wsdist():
+            import get_pdif
+            capped = get_pdif._gsd_qlims_melee(ratio)[0] >= cap
+    except Exception:                               # (a wsdist without the #17 fix: the average next to the cap)
+        capped = pdif >= cap * 1.025 * 0.995
+    share = min(100, pdif / (cap * 1.025) * 100)
+    return (f'{pdif / 1.025:.2f} of {cap:.2f}',
+            'at the cap: more Attack does nothing, Physical Damage Limit does' if capped else
+            f'{share:.0f}% of the cap: more Attack still helps')
+
+
 def why_ws(job, sub, ws, gear, tp=1500, enemy_name='Apex Toad', buffs=None, ml=None):
     """{'steps': [(name, value, plain words)], 'damage': average damage} for one weapon skill with this set."""
     p, enemy, mods = player(job, sub, gear, buffs, ml, enemy_name)
@@ -72,9 +88,7 @@ def why_ws(job, sub, ws, gear, tp=1500, enemy_name='Apex Toad', buffs=None, ml=N
     with _in_wsdist():
         import get_pdif
         pdif = get_pdif.get_avg_pdif_melee(atk, skill, p.stats.get('PDL Trait', 0) / 100, pdl, dfn, 0)
-    steps.append(('Damage multiplier', f'{pdif:.2f} of {cap:.2f}',
-                  'at the cap: more Attack does nothing, Physical Damage Limit does' if pdif >= cap * 0.98 else
-                  f'{pdif / cap * 100:.0f}% of the cap: more Attack still helps'))
+    steps.append(('Damage multiplier',) + pdif_words(ratio, pdif, cap))
     acc = info['player_accuracy1'] + p.stats.get('Weapon Skill Accuracy', 0)
     eva = enemy.stats['Evasion']
     hcap = 0.99 if skill in ONE_HANDED or skill == 'Hand-to-Hand' else 0.95
@@ -110,27 +124,26 @@ def dual_wield_text(have, need, haste):
 
 
 def tp_plan(job, sub, tp_gear, ws_gear, ws, ws_at=1000, enemy_name='Apex Toad', buffs=None, ml=None):
-    """The TP set and the weapon skill set together: rounds to ws_at TP, TP at the weapon skill, damage per minute."""
+    """The TP set and the weapon skill set together (TP6, math audit #22, 2026-12-19): one whole cycle as wsdist's fight simulation runs it
+    (wsdist_runner.dps_cycle): from the TP the weapon skill gives back, rounds to ws_at TP on average (the round that crosses it brings half a
+    round's TP more), the weapon skill (ws_gear: his weapon skill set) at the TP really reached, then 2 s. Damage per minute from that."""
     tp_p, enemy, mods = player(job, sub, tp_gear, buffs, ml, enemy_name)
     ws_p, _e, _m = player(job, sub, ws_gear, buffs, ml, enemy_name)
     act = mods['actions']
     with _in_wsdist():
-        r = act.average_attack_round(tp_p, enemy, 0, ws_at, 'TP return')
+        r = act.average_attack_round(tp_p, enemy, 0, ws_at, 'Time to WS')
         round_dmg, tp_round, round_time = r[1][0], r[1][1], r[1][2]
-        ws_out = act.average_ws(ws_p, enemy, ws, ws_at, 'melee', 'Damage dealt')
-    ws_dmg, ws_tp_back = ws_out[1][0], ws_out[1][1]
-    need = max(0, ws_at - ws_tp_back)
-    rounds = math.ceil(need / tp_round) if tp_round > 0 else 999
-    at_ws = ws_tp_back + rounds * tp_round
-    cycle = rounds * round_time + WS_ANIMATION
-    dpm = (rounds * round_dmg + ws_dmg) / cycle * 60 if cycle else 0
-    exact = need / tp_round if tp_round else 999
-    return {'tp_per_round': tp_round, 'rounds': rounds, 'rounds_exact': exact, 'tp_at_ws': at_ws, 'ws_tp_back': ws_tp_back,
-            'round_damage': round_dmg, 'round_time': round_time, 'ws_damage': ws_dmg, 'dpm': dpm,
-            'words': (f'{tp_round:.0f} TP a round: {rounds} rounds to {ws_at} TP (the weapon skill gives {ws_tp_back:.0f} back); '
-                      f'you reach {at_ws:.0f} TP' + (f' - {exact:.2f} rounds, so a little more Store TP saves a round'
-                                                     if 0 < rounds - exact < 0.15 or 0 < exact - (rounds - 1) < 0.1 else '')
-                      + f'. About {dpm:,.0f} damage a minute.')}
+        curve = W._curve_from(act, ws_p, enemy, ws, ws_at)
+    c = W.dps_cycle(round_dmg, tp_round, round_time, ws_at, curve)
+    rounds, at_ws, ws_dmg, back = c['rounds'], c['tp_at'], c['ws_damage'], c['tp_back']
+    dpm = c['dps'] * 60
+    exact = max(0.0, ws_at - back) / tp_round if tp_round else 999
+    return {'tp_per_round': tp_round, 'rounds': rounds, 'rounds_exact': exact, 'tp_at_ws': at_ws, 'ws_tp_back': back,
+            'round_damage': round_dmg, 'round_time': round_time, 'ws_damage': ws_dmg, 'ws_damage_at': float(curve), 'dpm': dpm,
+            'seconds': c['seconds'],
+            'words': (f'{tp_round:.0f} TP a round: about {rounds:.1f} rounds to {ws_at} TP (the weapon skill gives {back:.0f} back); '
+                      f'on average you reach {at_ws:.0f} TP, where {ws} does {ws_dmg:,.0f}. '
+                      f'About {dpm:,.0f} damage a minute.')}
 
 
 def swap_steps(value, start, target):

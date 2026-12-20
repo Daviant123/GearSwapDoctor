@@ -137,7 +137,8 @@ def build(job, sub, main, picks, loaded, owned_ids, items, index, W, tp=1500, en
         row = {'ws': ws, 'path': path, 'new': s is None}
         try:
             owned, cur, notes, _skill = W.plan_ws(job, sub, ws, gear, [], owned_ids, items, index)
-            best, dmg, now = W.best_ws_set(job, sub, ws, owned, cur, tp=tp, enemy_name=enemy, buffs=buffs)
+            best, dmg, now = W.best_ws_set(job, sub, ws, owned, cur, tp=tp, enemy_name=enemy, buffs=buffs,
+                                           path=path)          # (its own seed; a set named for damage taken keeps 0 / 0 - #12, #18)
         except Exception as e:                              # (one weapon skill failing doesn't stop the rest)
             row['error'] = f'wsdist could not simulate it: {e}'
             out.append(row)

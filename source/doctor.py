@@ -149,6 +149,18 @@ DW_MAIN = ('NIN', 'DNC', 'THF', 'BLU')
 DW_SUB = ('NIN', 'DNC')
 
 
+def can_dual_wield(job, sub):
+    """The job has Dual Wield (NIN, DNC, THF; BLU from its spells) or gets it from the sub job (/NIN, /DNC)."""
+    return (job or '').upper() in DW_MAIN or (sub or '').upper() in DW_SUB
+
+
+class _Sources(list):
+    """tp_weapons' weapon sources [(where, gear)], with what a dual wield TP set needs from the file (#2, 2026-12-19): state - the weapons of
+    its weapon state (state.WeaponSet ...), links - [(weapon skill, its own weapon, only that weapon does it)] of its weapon skill sets."""
+    state = ()
+    links = ()
+
+
 def _owns(name, owned_ids, items):
     return any(it['id'] in owned_ids for it in items.find(name))
 
@@ -351,7 +363,7 @@ def _guess_off_hand(notes, cur, weapons):
     main = (cur.get('main') or {}).get('Name', '').lower()
     mains = {w: (_gear_slot(g, ('main',)) or {}).get('name', '') for w, g in weapons}
     subs = {w for w, g in weapons if _gear_slot(g, ('sub',))}
-    src = next((m.group(1) for n in notes for m in [re.match(r'weapon from (.+?): ', n)] if m), None)
+    src = next((m.group(1) for n in notes for m in [re.match(r'weapon from (.+): ', n)] if m), None)     # (greedy: a weapon skill can hold ': ', Blade: Shun)
     if not src or src in subs:
         return notes
     out = []
@@ -364,15 +376,102 @@ def _guess_off_hand(notes, cur, weapons):
     return out
 
 
-def plan_set(names, path, gear, job, sub, owned_ids, items, index, buffs=None, ws=None, weapons=(), main_ws=None, melee=None):
+def _dw_sources(weapons, main_ws, job, owned_ids, items, index, names, melee=None):
+    """A TP set that names no weapon, for a job or sub job that dual wields (#2, TP2 / IN5, 2026-12-19: his BLU sets.engaged was judged
+    with Sequence alone, so Dual Wield gear counted for nothing; measured 2-4.5 % slower): (more weapon sources, a function: the main
+    hand's entry -> [(where, gear)] off hands, for wsdist_runner.plan_ws). The main hand comes from the file's own weapon sources first
+    (unchanged), then its weapon state's weapons, then the weapon of its main weapon skill (Expiacion -> Tizona). The off hand: one the file
+    holds with that main, any other its weapon sources hold, the weapons of his other weapon skill sets (Chant du Cygne -> Almace; a skill
+    only its weapon does first), then his best one-handed weapon (the same kind first, then DMG). Never the main itself (one of each Rare
+    weapon: plan_ws). A Bard: her own off hands (melee_context), as for her weapon skill sets. Each 'where' reads after the weapon's name."""
+    import set_name
+    import wsdist_runner as W
+    held = {set_name.norm((_gear_slot(g, ('main',)) or {}).get('name', '')) for _w, g in weapons}
+    extra = []
+    def one_handed(n):              # (only a one-handed main hand has an off hand: a two-handed one stays as plan_tp finds it)
+        ents = W.entries_for(n, items, index)
+        e = ents and W.pick_variant(ents)
+        return bool(e) and e.get('Type') == 'Weapon' and e.get('Skill Type') in set_name.ONE_HANDED and W._can_use(job, e)
+    for n in getattr(weapons, 'state', ()):
+        if set_name.norm(n) not in held and _owns(n, owned_ids, items) and one_handed(n):
+            extra.append(('from your weapon mode', {'main': {'name': n, 'augments': [], 'bag': None}}))
+            held.add(set_name.norm(n))
+    links = list(getattr(weapons, 'links', ()))
+    skill = W.ws_skill(main_ws) if main_ws else None
+    for ws_, w, _only in sorted(links, key=lambda x: x[0] != main_ws):         # (the main weapon skill's weapon first)
+        if (ws_ == main_ws or W.ws_skill(ws_) == skill) and set_name.norm(w) not in held and _owns(w, owned_ids, items) \
+                and one_handed(w):
+            extra.append((f'for your {ws_} sets', {'main': {'name': w, 'augments': [], 'bag': None}}))
+            break
+
+    def offs(main):
+        if melee is not None:
+            best = sorted(_best_owned(set_name.ONE_HANDED, job, owned_ids, items, index, names), key=_off_rank)
+            return list(melee.get('off') or []) + [('as your best off hand', {'name': e['Name'], 'augments': []}) for e in best]
+        mk = set_name.norm(main['Name'])
+        out = []
+        for w, g in weapons:                         # (the file holds this pair)
+            m, sb = _gear_slot(g, ('main',)), _gear_slot(g, ('sub',))
+            if m and sb and set_name.norm(m['name']) == mk:
+                out.append((f'held with it in {w}', sb))
+        out += [(f'from {w}', _gear_slot(g, ('sub',))) for w, g in weapons if _gear_slot(g, ('sub',))]
+        out += [(f'for your {ws_} sets', {'name': w, 'augments': [], 'bag': None}) for ws_, w, _only in links
+                if set_name.norm(w) != mk and _owns(w, owned_ids, items)]
+        rest = _best_owned(set_name.ONE_HANDED, job, owned_ids, items, index, names)
+        # (the same kind first, a magic weapon - Daybreak - last, then as _best_owned ranks them)
+        rest.sort(key=lambda e: (e.get('Skill Type') != main.get('Skill Type'), _off_rank(e)[2]))
+        return out + [('as your best off hand', {'name': e['Name'], 'augments': [], 'bag': None}) for e in rest]
+    return extra, offs
+
+
+def _dw_why(why, notes, cur):
+    """The plain words for a TP set judged the dual wield way (#2): 'dual wield: Tizona for your Expiacion sets, Almace for your Chant du
+    Cygne sets', or 'for your Chant du Cygne sets; single wield: no second one-handed weapon in your bags'. Takes plan_ws's own notes on
+    where each hand came from out of the notes: (why, notes)."""
+    main = cur['main']['Name']
+    src_note = next((n for n in notes if n.startswith(('weapon from ', 'no weapon set: tested with your '))), None)
+    src = src_note and re.match(r'weapon from (.+): ', src_note)      # (greedy: 'for your Blade: Shun sets: Heishi Shorinken')
+    if why:                                          # (the main from the set's name)
+        main_where = None
+    elif src and ' / ' not in src_note:
+        where = src.group(1)
+        main_where = where if where.startswith(('for your', 'from your')) else f"from {where}"
+    elif src_note and not src:                       # ('no weapon set: tested with your X': his strongest of the kind)
+        main_where = f"your strongest {(cur['main'].get('Skill Type') or 'weapon').lower()}"
+    else:                                            # (a weapon set that holds both hands keeps its own note)
+        return why, notes
+    main_part = main_where and (f"{main} ({main_where})" if main_where.startswith('your ') else f"{main} {main_where}")
+    sub = cur.get('sub') or {}
+    if sub.get('Type') != 'Weapon':
+        if 'sub' in cur:
+            return why, notes
+        rest = [n for n in notes if n != src_note] if main_where else notes
+        return f"{why or main_where}; single wield: no second one-handed weapon in your bags", rest
+    off_note = next((n for n in reversed(notes) if n.startswith('off hand: ')), None)
+    m = off_note and re.match(r'off hand: (.+?) \((.+)\)$', off_note)
+    if not m:
+        return why, notes
+    where = m.group(2)
+    off_part = f"{sub['Name']} {where if where.startswith(('for ', 'from ', 'held ', 'as ')) else 'from ' + where}"
+    rest = [n for n in notes if n not in (off_note, src_note)] if main_part else [n for n in notes if n != off_note]
+    if not main_part:
+        return f"{why}; dual wield with {off_part}", rest
+    return f"dual wield: {main_part}, {off_part}", rest
+
+
+def plan_set(names, path, gear, job, sub, owned_ids, items, index, buffs=None, ws=None, weapons=(), main_ws=None, melee=None,
+             weapon_given=False):
     """One set with what it's for: {'owned', 'cur', 'notes', 'skill', 'spec', 'error'}. spec: buffs plus what the name says
     (wsdist_runner reads 'aftermath', 'aftermath_why', 'set_haste', 'keep_accuracy'). names: set_name.FileInfo. melee: a Bard file's
-    melee_context (the engaged instrument, the dual wield off hands)."""
+    melee_context (the engaged instrument, the dual wield off hands). A TP set that names no weapon, for a job or sub job that dual
+    wields, is judged with an off hand too (_dw_sources); weapon_given: the main hand in gear is the caller's (am_build), not the set's."""
     import rema
     import wsdist_runner as W
     r = names.read(path)
     out = {'owned': {}, 'cur': {}, 'notes': [], 'skill': None, 'spec': dict(buffs or {}), 'error': None, 'read': r}
     more = []
+    # (#2: the set itself names a weapon - main or sub, also "empty" - so it's judged as it is)
+    set_weapon = not weapon_given and any(k.lower() in ('main', 'sub') for k in gear)
     if ws:
         gear, why, out['error'], more = _ws_weapon(ws, W.ws_skill(ws), gear, weapons, job, owned_ids, items, index)
         only = W.ws_weapons_only(job, ws)
@@ -393,7 +492,14 @@ def plan_set(names, path, gear, job, sub, owned_ids, items, index, buffs=None, w
         owned, cur, notes, out['skill'] = W.plan_ws(job, sub, ws, gear, weapons, owned_ids, items, index, file_range=names.file_range,
                                                     keep_range=rng, off=off)
     else:
-        owned, cur, notes = plan_tp(job, sub, gear, weapons, main_ws, owned_ids, items, index, names.file_range, keep_range=rng)
+        extra, off = [], None
+        if not set_weapon and r['form'] not in ('SW', 'DW') and can_dual_wield(job, sub):
+            extra, off = _dw_sources(weapons, main_ws, job, owned_ids, items, index, names, melee)
+        owned, cur, notes = plan_tp(job, sub, gear, list(weapons) + extra, main_ws, owned_ids, items, index, names.file_range,
+                                    keep_range=rng, off=off)
+        import set_name
+        if off and (cur.get('main') or {}).get('Skill Type') in set_name.ONE_HANDED:
+            why, notes = _dw_why(why, notes, cur)
     if melee and not melee.get('dw') and (cur.get('sub') or {}).get('Type') == 'Weapon':
         # (a Bard who can't dual wield on this sub job: a weapon set's knife can't go in her off hand)
         notes = notes + [f"off hand {cur['sub']['Name']} left out: {job}/{sub} can't dual wield"]
@@ -444,6 +550,119 @@ def _judged(s, plan, info, entry=None):
             'notes': plan['notes'] + _am_notes(info), 'upgrade': bool(entry)}
 
 
+# Weapon skills that do elemental damage (gsd_features.lua MAGIC_WS: the ones its obi feature swaps Orpheus's Sash / the Obi in for)
+MAGIC_WS = ('Leaden Salute', 'Wildfire', 'Hot Shot', 'Aeolian Edge', 'Cyclone', 'Gust Slash', 'Sanguine Blade', 'Red Lotus Blade',
+            'Burning Blade', 'Seraph Blade', 'Shining Blade', 'Frostbite', 'Freezebite', 'Herculean Slash', 'Thunder Thrust', 'Raiden Thrust',
+            'Blade: Ei', 'Blade: Yu', 'Blade: Teki', 'Blade: To', 'Blade: Chi', 'Tachi: Jinpu', 'Tachi: Koki', 'Tachi: Goten',
+            'Tachi: Kagero', 'Dark Harvest', 'Shadow of Death', 'Infernal Scythe', 'Energy Steal', 'Energy Drain', 'Shining Strike',
+            'Seraph Strike', 'Flash Nova', 'Rock Crusher', 'Earth Crusher', 'Starburst', 'Sunburst', 'Cataclysm', 'Vidohunir',
+            'Garland of Bliss', 'Omniscience', 'Primal Rend', 'Cloudsplitter', 'Trueflight', 'Flaming Arrow', 'Spirits Within')
+
+
+# Blue spells gsd_features.lua's obi feature swaps a waist in for (its BLU_MAGIC list); other blue spells never get one.
+OBI_BLUE = ('Anvil Lightning', 'Spectral Floe', 'Searing Tempest', 'Blinding Fulgor', 'Scouring Spate', 'Silent Storm', 'Entomb',
+            'Tenebral Crush', 'Subduction', 'Magic Hammer', 'Rending Deluge', 'Charged Whisker', 'Thermal Pulse', 'Gates of Hades',
+            'Leafstorm', 'Firespit', 'Molting Plumage', 'Uproot', 'Tem. Upheaval', 'Polar Roar', 'Water Bomb', 'Regurgitation',
+            'Eyes On Me', 'Magic Fruit', 'Wild Carrot', 'White Wind', 'Healing Breeze', 'Plenilune Embrace', 'Restoral', 'Evryone. Grudge',
+            'Acrid Stream', 'Dark Orb', 'Ice Break', 'Death Ray', 'Blazing Bound', 'Droning Whirlwind', 'Crashing Thunder',
+            'Nectarous Deluge', 'Atra. Libations')
+
+
+def obi_spell(spell):
+    """Does his obi feature swap a waist in for this spell (gsd_features.lua elemental())? Blue magic: only its list; Dark Magic (Kaustra):
+    only Drain / Aspir; nukes and helixes (Elemental Magic): yes."""
+    import magic
+    if spell in magic.BLUE:
+        return spell in OBI_BLUE or spell.replace('Temporal', 'Tem.').replace('Everyone', 'Evryone.').replace('Atramentous', 'Atra.') in OBI_BLUE
+    if spell == 'Kaustra':
+        return False
+    return True
+
+
+def obi_feature(loaded, yalms=None):
+    """The waists his file's GSD obi feature (gsd_features.lua G.obi) puts on by itself when they help - Orpheus's Sash when close,
+    Hachirin-no-Obi on the right day / weather - or () when the file doesn't use it (#19, 2026-12-20). A set is then judged without them.
+    The feature wears Orpheus only when 16 - distance >= its 'orpheus_min' (8): at `yalms` (default: the melee distance) farther than
+    that it never does, so Orpheus stays an option there."""
+    import wsdist_runner as W
+    path = getattr(loaded, 'path', None)
+    if not path:
+        return ()
+    try:
+        import features
+        o = (features.read(path) or {}).get('obi')
+    except Exception:
+        return ()
+    if not isinstance(o, dict) or o.get('on') is not True:           # (as the Lua's on(): only an explicit on = true)
+        return ()
+    d = W.ORPHEUS_YALMS['melee'] if yalms is None else yalms
+    try:
+        o_min = int(o.get('orpheus_min') or 8)
+    except (TypeError, ValueError):
+        o_min = 8
+    names = []
+    if max(1, min(15, 16 - float(d))) >= o_min:
+        names.append(o.get('orpheus'))
+    names.append(o.get('obi'))
+    return tuple(n for n in names if isinstance(n, str) and n.strip())
+
+
+def obi_drop(loaded, job, spell=None, ws=None):
+    """What a set may not use because his obi feature puts it on by itself, for this spell or weapon skill at its distance (#19)."""
+    import wsdist_runner as W
+    if ws is not None:
+        return obi_feature(loaded, W.ws_yalms(ws)) if ws in MAGIC_WS else ()
+    if spell is not None:
+        import magic
+        return obi_feature(loaded, magic.orpheus_yalms(job)) if obi_spell(spell) else ()
+    return obi_feature(loaded)
+
+
+def obi_note(names, refilled=None):
+    """'Orpheus's Sash left out: your file's GSD obi feature puts it on by itself when it helps; your set is judged with Eschan Stone in
+    its place'."""
+    if not names:
+        return ''
+    out = (f"{' and '.join(names)} left out: your file's GSD obi feature puts {'them' if len(names) > 1 else 'it'} on by itself when "
+           f"{'they help' if len(names) > 1 else 'it helps'}")
+    put = [f"{e.get('Name2') or e.get('Name')} in place of {gone}" for gone, e in (refilled or {}).values()]
+    return out + (f"; your set is judged with {', '.join(put)}" if put else '')
+
+
+def orpheus_note(best, cur, nuke=False, excluded=(), yalms=None):
+    """'Orpheus's Sash counted at +2 % (about 12 yalms away)' when the set (now or new) wears it (#19); '' when it was left out."""
+    import wsdist_runner as W
+    if W.ORPHEUS in (excluded or ()):
+        return ''
+    if W.ORPHEUS not in ((best.get('waist') or {}).get('Name'), (cur.get('waist') or {}).get('Name')):
+        return ''
+    d = W.ORPHEUS_YALMS['nuke' if nuke else 'melee'] if yalms is None else yalms
+    return f"{W.ORPHEUS} counted at +{W.orpheus_bonus(d)} % (about {d:g} yalms from the monster; Settings)"
+
+
+def refilled_cur(cur, info):
+    """The set as 'now' was judged: a slot his obi feature's waist was taken out of holds what refill() put there."""
+    rf = (info or {}).get('refilled') or {}
+    return dict(cur, **{slot: e for slot, (gone, e) in rf.items()}) if rf else cur
+
+
+def hit_note(info, enemy):
+    """The TP set's hit rate (#23), when it isn't capped or a content profile asked for an accuracy floor; else ''."""
+    import gsd_enemies
+    import wsdist_runner as W
+    h = (info.get('hit') or {}).get('best')
+    if not h:
+        return ''
+    if h['hit'] >= h['cap'] - 1e-9 and not info.get('profile_acc'):
+        return ''
+    out = W.hit_words(h, enemy in gsd_enemies.CONTENT)
+    if info.get('profile_acc'):
+        n = info['profile_acc']
+        out += (f"; {enemy} asks for at least {n:,} accuracy (an estimate)"
+                + ('' if h['acc'] >= n else f" - {h['acc']:,} is the most this set reaches"))
+    return out
+
+
 def ws_upgrades(loaded, job, sub, owned_ids, items, index, only=None, progress=None, tp=1500, enemy='Apex Toad',
                 targets=None, buffs=None, stats=None):
     """[{set, ws, now, best, gain, changes: {gs slot: name}, notes, dt_now, dt_best (, dt_asked, dt_met)}] for weapon
@@ -492,7 +711,12 @@ def ws_upgrades(loaded, job, sub, owned_ids, items, index, only=None, progress=N
                 if req:
                     notes = notes + [f'damage taken kept as it is now ({-req[0]:.0f} % / {-req[1]:.0f} %), as a tank']
             info = {}
-            best, dmg, now = W.best_ws_set(job, sub, ws, owned, cur, tp=tp, enemy_name=enemy, req=req, info=info, buffs=plan['spec'])
+            drop = obi_drop(loaded, job, ws=ws)
+            best, dmg, now = W.best_ws_set(job, sub, ws, owned, cur, tp=tp, enemy_name=enemy, req=req, info=info, buffs=plan['spec'],
+                                           path=s['path'], exclude=drop)
+            cur = refilled_cur(cur, info)                     # (#19: compared with the set 'now' was judged as)
+            if drop:
+                notes = notes + [obi_note(drop, info.get('refilled'))]
             if stats is not None:
                 stats.setdefault('judged', []).append(_judged(s, plan, info))
         except Exception as e:                                         # one weapon skill failing doesn't stop the rest
@@ -521,8 +745,12 @@ def ws_upgrades(loaded, job, sub, owned_ids, items, index, only=None, progress=N
                 changes.pop(p1, None)
                 changes.pop(p2, None)
         _cover(W, changes, best, cur)
-        notes = notes + _am_notes(info)
-        assumed = [f"{best[sl]['Name2']}" for sl in best if best[sl]['Name2'] != best[sl]['Name'] and W.GS_SLOT.get(sl) in changes]
+        notes = notes + _am_notes(info) + dt_plus_note(info)
+        if ws in MAGIC_WS:
+            notes = notes + [x for x in (orpheus_note(best, cur, excluded=drop, yalms=W.ws_yalms(ws)), _ws_meva_note(enemy)) if x]
+        notes = notes + _rank_notes(W, [best[sl] for sl in best if W.GS_SLOT.get(sl) in changes], notes)
+        assumed = [f"{best[sl]['Name2']}" for sl in best if best[sl]['Name2'] != best[sl]['Name'] and W.GS_SLOT.get(sl) in changes
+                   and best[sl]['Name2'] not in W.RANK_BUILT]          # (his own rank, not assumed: said above)
         if assumed:
             notes = notes + ['augment path assumed: ' + ', '.join(assumed)]
         gain = (dmg - now) / now * 100 if now else 0
@@ -538,6 +766,36 @@ def ws_upgrades(loaded, job, sub, owned_ids, items, index, only=None, progress=N
                         pass
             out.append(dict({'set': s['path'], 'ws': ws, 'now': round(now), 'best': round(dmg), 'gain': round(gain, 1),
                              'changes': changes, 'notes': notes + ([meva_note(dtf)] if dtf.get('meva_asked') else []), 'dt_fix': bool(dt_fix), 'slot_gain': slot_gain}, **dtf))
+    return out
+
+
+def _ws_meva_note(enemy):
+    import gsd_enemies
+    w = gsd_enemies.meva_words(enemy)
+    return f'judged against the {w}' if w else ''
+
+
+def magic_notes(info, enemy, best, cur, nuke):
+    """#9 / #19 notes for a nuke set: how often it lands (the monster's Magic Evasion, an estimate), the magic accuracy floor, Orpheus."""
+    import magic
+    out = []
+    land = info.get('landing') or {}
+    w = magic.landing_words(land.get('now'), land.get('best'), enemy)
+    if w:
+        out.append('Now ' + w)
+    else:
+        out.append("monster's Magic Evasion 0 (wsdist's way), so magic accuracy isn't counted (Settings can set one)")
+    if info.get('macc_search'):
+        out.append('the spell lands rarely, so the search also started from your most magic accuracy')
+    mc = info.get('macc')
+    if mc:
+        reach = '' if mc['floor'] >= mc['asked'] else f" - {mc['floor']:,} is the most your gear reaches"
+        out.append(f"magic accuracy kept at least {mc['asked']:,}{reach} (now {mc['now']:,}, new {mc['best']:,})")
+    o = orpheus_note(best, cur, nuke, excluded=info.get('excluded') or ())
+    if o:
+        out.append(o)
+    if info.get('excluded'):
+        out.append(obi_note(info['excluded'], info.get('refilled')))
     return out
 
 
@@ -570,7 +828,9 @@ def magic_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, ene
                 notes = notes + [f'judged as worn: on top of {under}']
             req = W.dt_requirement(tg)
             info = {}
-            best, dmg, now = magic.best_set(job, sub, spell, owned, cur, enemy_name=enemy, req=req, info=info, buffs=buffs, opts=opts)
+            best, dmg, now = magic.best_set(job, sub, spell, owned, cur, enemy_name=enemy, req=req, info=info, buffs=buffs, opts=opts,
+                                            path=s['path'], exclude=obi_drop(loaded, job, spell=spell))
+            cur = refilled_cur(cur, info)                     # (#19: compared with the set 'now' was judged as)
         except Exception as e:
             out.append({'set': s['path'], 'ws': label, 'kind': 'magic', 'error': f'wsdist could not simulate it: {e}'})
             continue
@@ -589,14 +849,21 @@ def magic_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, ene
             if _pairs_same(cp_, bp_):
                 changes.pop(p1, None)
                 changes.pop(p2, None)
-        assumed = [best[sl]['Name2'] for sl in best if best[sl]['Name2'] != best[sl]['Name'] and W.GS_SLOT.get(sl) in changes]
+        _no_double_written(W, changes, best, cur)
+        notes = notes + _rank_notes(W, [best[sl] for sl in best if W.GS_SLOT.get(sl) in changes], notes)
+        assumed = [best[sl]['Name2'] for sl in best if best[sl]['Name2'] != best[sl]['Name'] and W.GS_SLOT.get(sl) in changes
+                   and best[sl]['Name2'] not in W.RANK_BUILT]
         if assumed:
             notes = notes + ['augment path assumed: ' + ', '.join(assumed)]
+        notes = notes + magic_notes(info, enemy, best, cur, job != 'BLU')
         magic.hood_fix(changes, (best.get('body') or {}).get('Name'), cur.get('head') or magic.head_in(worn))
         _cover(W, changes, best, cur)
         gain = (dmg - now) / now * 100 if now else 0
         dtf = _dt_fields(info, req)
         dt_fix = bool(req) and not dtf.get('dt_was_met') and changes
+        mc = info.get('macc') or {}
+        if mc and mc['now'] < mc['asked'] and mc['best'] > mc['now'] and changes:
+            dt_fix = True                                  # (#9: the magic accuracy he asked for, even if it costs damage)
         entry = None
         if changes and (gain >= 1 or dt_fix):
             entry = dict({'set': s['path'], 'ws': label, 'kind': 'magic', 'spell': spell, 'opts': opts, 'now': round(now), 'best': round(dmg),
@@ -621,39 +888,46 @@ def keep_dt(gear, items):
 
 def tp_ws_damage(loaded, job, sub, cur, owned_ids, items, index, ws_tp, enemy, buffs, cache=None):
     """What a weapon skill does with this TP set's weapon, for judging by overall damage per second: the set in his file for
-    the weapon's linked weapon skill, else his first weapon skill set of that weapon's kind. None: no such set (wsdist_runner
-    then uses the linked weapon skill with the TP set on)."""
+    the weapon's linked weapon skill, else the one of his weapon skill sets for that weapon's kind that does the most damage with it (Savage
+    Blade for a BLU with Naegling). A wsdist_runner.WSCurve (a number: the damage at ws_tp; with the damage a little above it and the TP it
+    gives back). None: no such set (wsdist_runner then uses the linked weapon skill with the TP set on).
+    (Math audit #5, 2026-12-19: a weapon with no linked weapon skill - Naegling - used to get none, so "damage a second" left the weapon
+    skills out for it.)"""
     import rema
     import wsdist_runner as W
     main = cur.get('main')
-    if not main or not rema.family(main['Name']):
+    if not main:
         return None
     key = (main['Name2'], (cur.get('sub') or {}).get('Name2'), (buffs or {}).get('aftermath'))
     if cache is not None and key in cache:
         return cache[key]
     known, linked = W.ws_list(), rema.linked_ws(main['Name'])
-    found, first = None, None
+    found, cands = None, {}
     for s in loaded.sets:
         ws = ws_of(s['path'], known)
         if not ws or W.ws_skill(ws) != main.get('Skill Type'):
             continue
         if rema.needs_weapon(ws) and ws != linked:                     # (another weapon's own: not this one's)
             continue
-        first = first or (s, ws)
-        if ws == linked:
+        cands.setdefault(ws, s)                                         # (the first set for each: sets.precast.WS["X"] before its .Acc)
+        if ws == linked and not found:
             found = (s, ws)
-    out = None
-    if found or first:
-        s, ws = found or first
+    spec = {k: v for k, v in (buffs or {}).items() if k not in ('set_haste', 'keep_accuracy', 'aftermath_why')}
+
+    def curve(s, ws):
         try:
             _o, wc, _n, _s = W.plan_ws(job, sub, ws, s['gear'], [], owned_ids, items, index)
             wc = dict(wc, main=main)
             if cur.get('sub'):
                 wc['sub'] = cur['sub']
-            spec = {k: v for k, v in (buffs or {}).items() if k not in ('set_haste', 'keep_accuracy', 'aftermath_why')}
-            out = W.set_damage(job, sub, ws, wc, tp=ws_tp, enemy_name=enemy, buffs=spec)
+            return W.ws_curve(job, sub, ws, wc, tp=ws_tp, enemy_name=enemy, buffs=spec)   # (#11: its damage a little above ws_tp too, TP back)
         except Exception:
-            out = None
+            return None
+    if found:
+        out = curve(*found)
+    else:
+        tries = [c for c in (curve(s, ws) for ws, s in cands.items()) if c is not None]
+        out = max(tries, key=float) if tries else None
     if cache is not None:
         cache[key] = out
     return out
@@ -999,7 +1273,15 @@ def dt_choice_words(r, what, metric='time'):
     head = 'No limit' if not r['dt'] else f"{r['dt']} % damage taken"
     tail = '' if not r['dt'] else (f" ({r['loss']:.1f} % {worse})" if r['loss'] > 0.05 else ' (costs nothing)')
     short = '' if r['met'] else f" - your gear only reaches {r['has'][0]} % / {r['has'][1]} %"
-    return f"{head}: {num}{tail}; the set has {r['has'][0]} % physical / {r['has'][1]} % magic{short}"
+    p, m = r['has']
+    if p >= 0 and m >= 0:
+        has = f"the set has {p} % physical / {m} % magic"
+    elif p == m:                                   # (no limit: damage taken + gear such as Ratri's can be in the set, 2026-12-18)
+        has = f"you take {-p} % more damage in this set"
+    else:
+        has = 'you take ' + ' / '.join(f'{v} % less {k}' if v >= 0 else f'{-v} % more {k}' for v, k in ((p, 'physical'), (m, 'magic'))) \
+            + ' damage in this set'
+    return f"{head}: {num}{tail}; {has}{short}"
 
 
 def is_tp_set(path):
@@ -1039,6 +1321,7 @@ def tp_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, ws_tp=
     without numba here); sets with the same gear and conditions cost nothing. stats (a dict) gets 'total', 'checked', 'not_checked'
     {why: n}, 'stopped' (out of time), 'judged'."""
     import set_name
+    import rema
     import wsdist_runner as W
     weapons, main_ws = tp_weapons(loaded, job, owned_ids, items)
     names = set_name.FileInfo(loaded, index)
@@ -1103,7 +1386,8 @@ def tp_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, ws_tp=
                 stats['same'] += 1
             else:
                 info = {}
-                wsd = tp_ws_damage(loaded, job, sub, cur, owned_ids, items, index, ws_tp, enemy, spec, worth)
+                wsd = (tp_ws_damage(loaded, job, sub, cur, owned_ids, items, index, ws_tp, enemy, spec, worth)
+                       if metric == 'dps' or rema.family((cur.get('main') or {}).get('Name')) else None)   # (only "damage a second" uses it)
                 best, val, now = W.best_tp_set(job, sub, owned, cur, ws_tp=ws_tp, enemy_name=enemy, metric=metric, req=req, info=info,
                                                buffs=spec, ws_damage=wsd, path=s['path'])
                 kept = getattr(W.best_tp_set, 'kept_dt', (0, 0))
@@ -1118,7 +1402,9 @@ def tp_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, ws_tp=
         except Exception as e:
             out.append({'set': s['path'], 'ws': label, 'kind': 'tp', 'error': f'wsdist could not simulate it: {e}'})
             continue
-        out += _tp_entry(W, s, label, cur, best, val, now, notes + _am_notes(info), items, info.get('metric', metric), info, req)
+        hn = hit_note(info, enemy)                                      # (#23: when accuracy still counts)
+        out += _tp_entry(W, s, label, cur, best, val, now, notes + _am_notes(info) + dt_plus_note(info) + ([hn] if hn else []), items,
+                         info.get('metric', metric), info, req)
     return out
 
 
@@ -1129,9 +1415,20 @@ def tp_weapons(loaded, job=None, owned_ids=None, items=None):
     A Bard (2026-11-28): never the weapons of her idle, song, fast cast or ability sets (Daybreak, Carnwenhan + Genbu's Shield, a staff);
     the owned weapons of the file's weapon state (state.WeaponSet) come after its melee sets; with a Savage Blade set, Naegling / Kaja
     Sword first, and Savage Blade is the file's weapon skill."""
+    import rema
     import wsdist_runner as W
     job = (job or checks.job_of(getattr(loaded, 'path', '') or '') or '').upper()
-    weapons = [(s['path'], s['gear']) for s in loaded.sets if s['path'].startswith('sets.weapons')]
+    weapons = _Sources((s['path'], s['gear']) for s in loaded.sets if s['path'].startswith('sets.weapons'))
+    known = W.ws_list()
+    weapons.state = state_weapons(loaded)
+    links = []                  # (#2: the weapons of the file's weapon skill sets, for a dual wield TP set that names none - _dw_sources)
+    for s0 in loaded.sets:
+        w0 = ws_of(s0['path'], known)
+        lw = w0 and rema.ws_weapon(w0)
+        if lw and all(lw != x[1] for x in links):
+            links.append((w0, lw, bool(rema.needs_weapon(w0))))
+    links.sort(key=lambda x: not x[2])      # (a weapon skill only its weapon does - Mythic, Empyrean, Relic... - before an Aeonic's)
+    weapons.links = links
     if job in SONG_WEAPON_JOBS:
         weapons += [(s['path'], s['gear']) for s in loaded.sets if not s['path'].startswith('sets.weapons') and _gear_slot(s['gear'], ('main',))
                     and not NOT_MELEE.match(s['path'])]
@@ -1144,7 +1441,6 @@ def tp_weapons(loaded, job=None, owned_ids=None, items=None):
             return weapons, 'Savage Blade'
     else:
         weapons += [(s['path'], s['gear']) for s in loaded.sets if not s['path'].startswith('sets.weapons') and 'main' in s['gear']]
-    known = W.ws_list()
     kinds = {}
     for s0 in loaded.sets:
         w0 = ws_of(s0['path'], known)
@@ -1211,8 +1507,10 @@ def am_build(loaded, m, job, sub, owned_ids, items, index, buffs=None, ws_tp=100
     names = set_name.FileInfo(loaded, index)
     base = next(s['gear'] for s in loaded.sets if s['path'] == m['base'])
     weapons, main_ws = tp_weapons(loaded, job, owned_ids, items)
+    # (#2: the main hand is the weapon this set is for, not one the set names: a dual wield job gets an off hand too, unless the set names one)
     plan = plan_set(names, m['path'], with_weapons(base, {'main': m['weapon']}), job, sub, owned_ids, items, index,
-                    dict(buffs or {}, aftermath='auto'), None, weapons, main_ws, melee=melee_context(loaded, job, sub, weapons))
+                    dict(buffs or {}, aftermath='auto'), None, weapons, main_ws, melee=melee_context(loaded, job, sub, weapons),
+                    weapon_given=not any(k.lower() == 'sub' for k in base))
     if plan['error']:
         raise ValueError(plan['error'])
     info = {}
@@ -1228,17 +1526,20 @@ def am_build(loaded, m, job, sub, owned_ids, items, index, buffs=None, ws_tp=100
         gs = W.GS_SLOT.get(slot)
         if gs and gs not in ('main', 'sub', 'range') and e and e.get('Name') != 'Empty':
             gear[gs] = gs_item(e, items)
-    notes = [n.replace('(the set itself has it)', "(the weapon this set is for)") for n in plan['notes']]
-    return dict(m, gear=gear, now=now, best=val, unit=info.get('metric', metric), notes=notes + _am_notes(info))
+    notes = [n.replace('(the set itself has it', "(the weapon this set is for") for n in plan['notes']]
+    notes = notes + _rank_notes(W, [e for slot, e in best.items() if W.GS_SLOT.get(slot) in gear], notes)
+    return dict(m, gear=gear, now=now, best=val, unit=info.get('metric', metric), notes=notes + _am_notes(info) + dt_plus_note(info))
 
 
-def plan_tp(job, sub, gear, weapons, main_ws, owned_ids, items, index, file_range=False, keep_range=None):
-    """wsdist_runner.plan_ws for a TP set: any weapon from the weapon sets, else the file's main weapon skill's."""
+def plan_tp(job, sub, gear, weapons, main_ws, owned_ids, items, index, file_range=False, keep_range=None, off=None):
+    """wsdist_runner.plan_ws for a TP set: any weapon from the weapon sets, else the file's main weapon skill's. off: the off hands for a
+    set that names none (plan_ws; a dual wield TP set - _dw_sources)."""
     import wsdist_runner as W
-    owned, cur, notes, _ = W.plan_ws(job, sub, None, gear, weapons, owned_ids, items, index, file_range=file_range, keep_range=keep_range)
+    owned, cur, notes, _ = W.plan_ws(job, sub, None, gear, weapons, owned_ids, items, index, file_range=file_range, keep_range=keep_range,
+                                     off=off)
     if 'main' not in cur and main_ws:
         owned, cur, notes, _ = W.plan_ws(job, sub, main_ws, gear, weapons, owned_ids, items, index, file_range=file_range,
-                                         keep_range=keep_range)
+                                         keep_range=keep_range, off=off)
     return owned, cur, notes
 
 
@@ -1252,6 +1553,20 @@ def _am_notes(info):
     if info.get('time'):
         out.append(f"time to a weapon skill: {info['time'][0]:.1f} s -> {info['time'][1]:.1f} s")
     return out
+
+
+def dt_plus_note(info):
+    """The best set makes him take more damage than with no damage taken gear at all (S2, 2026-12-18: with no damage taken asked, gear
+    such as Ratri's can win for its damage): said in plain words, with the pieces."""
+    p, m = (info or {}).get('best') or (0, 0)
+    if p < 0.5 and m < 0.5:                        # (nothing that shows as a whole %)
+        return []
+    if round(p) == round(m):
+        more = f'{p:.0f} % more damage'
+    else:
+        more = 'more damage (' + ', '.join(x for x in (f'physical +{p:.0f} %' if p > 0 else '', f'magic +{m:.0f} %' if m > 0 else '') if x) + ')'
+    who = (info or {}).get('dt_plus') or []
+    return [f"you take {more} in this set" + (f" ({', '.join(who[:3])})" if who else '')]
 
 
 def tp_checked_text(f):
@@ -1281,6 +1596,30 @@ def _cover(W, changes, best, cur):
     return changes
 
 
+def _rank_notes(W, picked, notes):
+    """'judged at your rank' for the pieces a suggestion brings in that wsdist lists only at higher ranks (his Gazu Bracelets +1 at rank
+    0), unless a note already names them (plan_ws: the set's own) - IN6, 2026-12-19."""
+    w = W.rank_words([e for e in picked if e and e.get('Name2') in W.RANK_BUILT and not any(e['Name2'] in n for n in notes)])
+    return [w] if w else []
+
+
+def _no_double_written(W, changes, best, cur):
+    """A slot the suggestion leaves Empty keeps what the set has there. When that is the ring / earring the suggestion puts in the other
+    slot, and he can't wear two, that slot is written empty instead (TP1, 2026-12-19: the last check on a set, wsdist_runner._no_double,
+    may pick nothing for one side)."""
+    for p1, p2 in (('ear1', 'ear2'), ('ring1', 'ring2')):
+        def worn(p):
+            if p in changes:
+                return None if changes[p] == 'empty' else W._name(best.get(W.SLOT_MAP[p]))
+            return (cur.get(W.SLOT_MAP[p]) or {}).get('Name')
+        a = worn(p1)
+        if a and a != 'Empty' and a == worn(p2) and not W.two_ok(a):
+            for p in (p1, p2):
+                if p not in changes and W._name(best.get(W.SLOT_MAP[p])) == 'Empty':
+                    changes[p] = 'empty'
+    return changes
+
+
 def _tp_entry(W, s, label, cur, best, val, now, notes, items, metric, info, req):
     """The upgrade entry for one TP set ([] when nothing better was found)."""
     out = []
@@ -1299,7 +1638,9 @@ def _tp_entry(W, s, label, cur, best, val, now, notes, items, metric, info, req)
         if _pairs_same(cp_, bp_):
             changes.pop(p1, None)
             changes.pop(p2, None)
+    _no_double_written(W, changes, best, cur)
     _cover(W, changes, best, cur)
+    notes = notes + _rank_notes(W, [best[sl] for sl in best if W.GS_SLOT.get(sl) in changes], notes)
     if metric == 'time':
         gain = (now - val) / now * 100 if now else 0          # faster to the weapon skill
         unit = 's'
@@ -1472,7 +1813,7 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
     what each Ultimate Weapon is kept at (rema.py), or a level)"""
     """The whole check-up; saves and returns the report."""
     import wsdist_runner as W
-    spec = W.buff_spec(buffs, buffs_custom, aftermath)
+    spec = W.buff_spec(buffs, buffs_custom, aftermath, who=character)       # (his own party presets: his other characters' Songs + ...)
     items = checks.Items()
     bags = checks.load_bags(character)
     import real as real_results
@@ -1480,8 +1821,10 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
     real = checks.load_augments(character)          # (augments on his gear, as Steward saved them: the item-text judges use them)
     report = {'character': character, 'time': int(time.time()), 'bags_time': bags.get('_time') if bags else None,
               'tp': tp, 'enemy': enemy, 'tp_sets': tp_sets, 'ws_tp': ws_tp, 'tp_metric': tp_metric, 'buffs': buffs,
-              'buffs_text': W.buff_text(buffs), 'buffs_spec': spec, 'aftermath': aftermath,
+              'buffs_text': W.buff_text(buffs, spec), 'buffs_spec': spec, 'aftermath': aftermath,
               'aftermath_text': W.AM_TEXT.get(aftermath, ''), 'files': []}
+    import gsd_enemies
+    report['enemy_meva'] = list(gsd_enemies.meva(enemy))          # (#9: the monster's Magic Evasion used, and where it comes from)
     owned_ids = set()
     if bags:
         for b, c in bags.items():
@@ -1550,6 +1893,10 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
                                                  enemy=enemy, metric=tp_metric, targets=tg, buffs=spec, stats=tp_stats)
                 entry.update(tp_total=tp_stats['total'], tp_checked=tp_stats['checked'], tp_not_checked=tp_stats['not_checked'],
                              tp_stopped=tp_stats['stopped'])
+            if job == 'BLU':                     # (#25: wsdist assumes its own endgame BLU spells until Steward saves his)
+                import blu_traits
+                if not blu_traits.spells_read():
+                    entry['blu_note'] = blu_traits.NOT_READ_NOTE
             if job in ('BLM', 'SCH', 'BLU', 'RDM', 'GEO', 'DRK'):
                 mstats = {}
                 entry['upgrades'] += magic_upgrades(loaded, job, js, owned_ids, items, index, progress=progress, enemy=enemy, targets=tg,

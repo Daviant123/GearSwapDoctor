@@ -238,7 +238,7 @@ Sets this uses, besides the usual ones:
 
 - sets.precast.BloodPactRage / .BloodPactWard   using a Blood Pact (Blood Pact delay: -15 each kind from gear)
 - sets.midcast.Pet.PhysicalBloodPact / .MagicalBloodPact / .BloodPactWard / .DebuffBloodPact   the avatar's Blood Pact
-- (falls back to sets.midcast.Pet.BloodPactRage); a pact's own set first: sets.midcast.Pet['Ruinous Omen']
+- (the older names work too: PhysicalBloodPactRage / MagicalBloodPactRage / DebuffBloodPactWard, then BloodPactRage); a pact's own set first: sets.midcast.Pet['Ruinous Omen']; a .Acc sub-set is laid over it when F9 is on Acc one delay set is enough: a missing sets.precast.BloodPactRage uses .BloodPactWard (and the other way round)
 - sets.idle.Avatar                 idle with an avatar out (perpetuation, avatar refresh); sets.perp too, as older files name it
 - sets.midcast['Summoning Magic']  summoning
 - sets.precast.JA['Astral Flow' / 'Elemental Siphon' / "Avatar's Favor" / 'Mana Cede' / 'Astral Conduit' / 'Apogee']

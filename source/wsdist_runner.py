@@ -13,6 +13,7 @@ import os
 import re
 import sys
 import threading
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 import paths  # noqa: E402
@@ -101,21 +102,152 @@ def _add_set_bonuses(mods):
             pass
         plain(self)
         try:
-            for stat, v in gsd_gear.set_bonus_stats(self.gearset).items():
+            for stat, v in gsd_gear.set_bonus_stats(self.gearset, getattr(self, 'main_job', None)).items():
                 self.stats[stat] = self.stats.get(stat, 0) + v
         except Exception:                                 # (a set bonus never stops a build)
+            pass
+        try:                                              # (#19: Orpheus's Sash at the distance assumed for this kind of set)
+            w = self.gearset.get('waist') or {}
+            if w.get('Name') == ORPHEUS:
+                yalms = (getattr(self, 'abilities', None) or {}).get(ORPHEUS_KEY, ORPHEUS_YALMS['melee'])
+                self.stats['Elemental Bonus'] = self.stats.get('Elemental Bonus', 0) - w.get('Elemental Bonus', 0) + orpheus_bonus(yalms)
+        except Exception:
             pass
     cls.add_gear_stats = add_gear_stats
     cls._gsd_sets = True
 
 
+# Orpheus's Sash (math audit #19, 2026-12-20). wsdist counts +15 % always; BG Wiki "Orpheus's Sash" (rev 2023-04-27, read in full): elemental
+# affinity +15 at 1.93' or closer, +1 at 13' or farther (the page gives only these two ends: a straight line between them is the Doctor's
+# assumption). Valued at the distance assumed for the kind of set: melee weapon skills and blue magic ~4' (+12), a mage's free nuke ~12' (+2).
+# abilities[ORPHEUS_KEY] = yalms (magic.abilities sets it; ws_yalms for weapon skills); his Settings change the three distances. (His own
+# gsd_features.lua uses 16 - yalms, which is +4 at 12 yalms where this line gives +2: BG Wiki gives only the ends, so the Doctor keeps to them.)
+# Ranged weapon skills (Leaden Salute, Trueflight ...) are usually fired from afar: 'ranged', like a mage's nuke.
+ORPHEUS = "Orpheus's Sash"
+ORPHEUS_KEY = 'GSD Orpheus distance'
+ORPHEUS_YALMS_DEFAULT = {'melee': 4, 'nuke': 12, 'ranged': 12}
+ORPHEUS_YALMS = dict(ORPHEUS_YALMS_DEFAULT)
+
+
+def ranged_ws(ws):
+    """A weapon skill fired with a bow or gun (wsdist's own Archery / Marksmanship lists)."""
+    try:
+        return ws_skill(ws) in ('Archery', 'Marksmanship')
+    except Exception:
+        return False
+
+
+def ws_yalms(ws):
+    """How far away Orpheus's Sash is judged for this weapon skill (#19): the ranged distance for a bow / gun one, else melee."""
+    return ORPHEUS_YALMS['ranged' if ranged_ws(ws) else 'melee']
+
+
+def orpheus_bonus(yalms):
+    """Orpheus's Sash's elemental bonus (%) at this distance (BG Wiki's two ends, a straight line between)."""
+    try:
+        d = float(yalms)
+    except (TypeError, ValueError):
+        d = ORPHEUS_YALMS['melee']
+    if d <= 1.93:
+        return 15
+    if d >= 13:
+        return 1
+    return int(round(15 - 14 * (d - 1.93) / (13 - 1.93)))
+
+
 OVERALL_DPS = 'Overall DPS'
+# "Time to WS", with exact ties broken by auto-attack damage (S4 / TP3, math audit #5, 2026-12-19): gear that only adds damage (the
+# STR / DEX / Attack Adhemar Wristbands +1 against the ranged one) gives the very same time, and wsdist's random order picked one.
+# Only for comparing: the time shown is always wsdist's own "Time to WS".
+TIME_TIE = 'GSD Time to WS, ties by damage'
+# How much one point of auto-attack damage a second is worth in seconds when comparing: 1e-10 s, so even 5,000 damage a second more
+# moves the comparison by only 5e-7 s - it never outweighs a real difference in time (1e-6 s or more), only breaks an exact tie
+TIE_WEIGHT = 1e-10
+# The pause after a weapon skill before auto-attacks go on (wsdist's run_simulation, from BG Wiki "Forced Delay")
+WS_DELAY = 2.0
+
+
+def _time_parts(o):
+    """(wsdist's time to the weapon skill, auto-attack damage a second) from an attack round judged by TIME_TIE or "Time to WS"."""
+    out = o[1]
+    aps = out[0] / out[2] if out[2] else 0.0
+    t = o[0] + TIE_WEIGHT * aps if len(out) > 3 and out[3] == -1 and o[0] != 9999 else o[0]
+    return t, aps
+
+
+class WSCurve(float):
+    """A weapon skill's damage for judging TP sets (TP4 / TP7, math audit #11 / #21, 2026-12-19). As a number it is the damage at the TP
+    it was asked at (as before); .points [(TP, damage)] a few TP values from there up, .tp_back the TP the weapon skill gives back
+    (Conserve TP counted, plus Regain in the 2 s after it), .ws its name, .gear the weapon skill set ({wsdist slot: entry})."""
+
+    def __new__(cls, points, tp_back=0.0, ws=None, gear=None):
+        pts = sorted((float(t), float(d)) for t, d in points)
+        self = float.__new__(cls, pts[0][1] if pts else 0.0)
+        self.points, self.tp_back, self.ws, self.gear = pts, float(tp_back), ws, gear
+        return self
+
+    def at(self, tp):
+        """The damage at this TP (straight lines between the points worked out; the last point's damage past it)."""
+        pts = self.points
+        if not pts:
+            return float(self)
+        if tp <= pts[0][0]:
+            return pts[0][1]
+        for (t0, d0), (t1, d1) in zip(pts, pts[1:]):
+            if tp <= t1:
+                return d0 + (d1 - d0) * (tp - t0) / (t1 - t0) if t1 > t0 else d1
+        return pts[-1][1]
+
+    def scaled(self, f):
+        """The same weapon skill with f times the damage (0: the auto-attacks alone, with the same TP back)."""
+        return WSCurve([(t, d * f) for t, d in self.points], self.tp_back, self.ws, self.gear)
+
+    def __reduce__(self):
+        return (WSCurve, (self.points, self.tp_back, self.ws, self.gear))
+
+
+def curve_tps(tp):
+    """The TP values a weapon skill's damage is worked out at for a WSCurve: where he uses it and up to 800 above (game cap 3000)."""
+    tp = int(tp)
+    return sorted({min(3000, tp + d) for d in (0, 150, 300, 500, 800)})
+
+
+def _curve_from(act, player, enemy, ws, tp, gear=None):
+    """A WSCurve for this weapon skill with this player (wsdist's average_ws at curve_tps(tp))."""
+    pts, back = [], 0.0
+    for t in curve_tps(tp):
+        o = act.average_ws(player, enemy, ws, t, 'melee', 'Damage dealt')
+        pts.append((t, o[1][0]))
+        if t == int(tp):
+            back = o[1][1]
+    st = player.stats
+    regain = st.get('Regain', 0) + st.get('Dual Wield', 0) * ((player.gearset.get('main') or {}).get('Name') == 'Gokotai')
+    back += round((2 / 3) * regain, 1)                     # (wsdist's run_simulation: Regain in the 2 s after the weapon skill)
+    return WSCurve(pts, back, ws, gear)
+
+
+def dps_cycle(round_dmg, tp_round, round_time, ws_tp, ws):
+    """One TP-and-weapon-skill cycle (TP4, math audit #11, 2026-12-19), as wsdist's own fight simulation runs it: start from the TP the weapon
+    skill gave back (R), auto-attack until ws_tp - on average (ws_tp - R) / TP a round + 0.5 rounds, the last round overshoots by half a
+    round's TP -, use the weapon skill at the TP really reached, then 2 s before the next round. ws: a WSCurve (else a plain number: that
+    damage, no TP back). Returns {dps, rounds, tp_at, seconds, ws_damage, tp_back}."""
+    curve = ws if isinstance(ws, WSCurve) else None
+    back = curve.tp_back if curve else 0.0
+    need = ws_tp - back
+    if tp_round <= 0:
+        return {'dps': 0.0, 'rounds': 999.0, 'tp_at': float(ws_tp), 'seconds': 9999.0, 'ws_damage': 0.0, 'tp_back': back}
+    rounds = max(1.0, need / tp_round + 0.5) if need > 0 else 0.0
+    tp_at = min(3000.0, back + rounds * tp_round)
+    dmg = curve.at(tp_at) if curve else float(ws or 0)
+    secs = rounds * round_time + WS_DELAY
+    return {'dps': (rounds * round_dmg + dmg) / secs, 'rounds': rounds, 'tp_at': tp_at, 'seconds': secs, 'ws_damage': dmg, 'tp_back': back}
 
 
 def _add_overall_dps(mods):
     """One more way for wsdist to judge a TP set: damage per second with the weapon skills in it. Its own "Time to WS" can't see
     an Aftermath that only adds damage, and its "DPS" leaves out TP ("you really need to include TP and WS phases together",
-    its code says). Auto-attacks per second + the weapon skill's damage (abilities['GSD WS damage']) every time it's ready."""
+    its code says). The auto-attacks and the weapon skill (abilities['GSD WS damage'], a WSCurve) over one whole cycle: dps_cycle.
+    Also TIME_TIE: "Time to WS" with exact ties broken by auto-attack damage."""
     act = mods['actions']
     plain = act.average_attack_round
     plain_ws = act.average_ws
@@ -123,11 +255,16 @@ def _add_overall_dps(mods):
     def average_attack_round(player, enemy, starting_tp, ws_threshold, input_metric, *a, **k):
         low = _below_accuracy(player)                                # (never the best set: see KEEP_ACC)
         if low:
-            return (1 / low, [0, 0, 1, -1], 0) if input_metric == 'Time to WS' else (low, [0, 0, 1, 1], 0)
+            return (1 / low, [0, 0, 1, -1], 0) if input_metric in ('Time to WS', TIME_TIE) else (low, [0, 0, 1, 1], 0)
+        if input_metric == TIME_TIE:
+            to_ws, out, magic = plain(player, enemy, starting_tp, ws_threshold, 'Time to WS', *a, **k)
+            if to_ws == 9999:
+                return to_ws, out, magic
+            return to_ws - TIE_WEIGHT * (out[0] / out[2] if out[2] else 0.0), out, magic
         if input_metric != OVERALL_DPS:
             return plain(player, enemy, starting_tp, ws_threshold, input_metric, *a, **k)
-        to_ws, out, magic = plain(player, enemy, starting_tp, ws_threshold, 'Time to WS', *a, **k)
-        dps = out[0] / max(out[2], 0.001) + player.abilities.get('GSD WS damage', 0) / max(to_ws, 0.001)
+        _to_ws, out, magic = plain(player, enemy, starting_tp, ws_threshold, 'Time to WS', *a, **k)
+        dps = dps_cycle(out[0], out[1], out[2], ws_threshold, player.abilities.get('GSD WS damage', 0))['dps']
         return dps, [out[0], out[1], out[2], 1], magic
 
     def average_ws(player, enemy, *a, **k):
@@ -317,19 +454,80 @@ def pick_variant(entries, augments=None):
         # (the alphabetical last one was 'Linos VIT Weapon Skill Damage' for every Linos, found 2026-11-28)
         e = _bare(e)
     if augments and e.get('Name2') == e.get('Name'):
-        extra = augment_stats(augments)
-        if extra:
-            e = dict(e)
-            for k, v in extra.items():
-                e[k] = e.get(k, 0) + v
-            own = [a for a in augments if not str(a).lower().startswith(('rank:', 'path:'))]
-            e['Name2'] = f"{e['Name']} ({', '.join(own[:3])}{', ...' if len(own) > 3 else ''})"
-            AUGMENTED[e['Name2']] = own              # (not in the entry: wsdist adds up every stat in it)
+        e = _add_augments(e, augments)
     return e
+
+
+# stats that are better the lower they are (damage taken): a roll on them is a negative number
+_LOWER_BETTER = ('DT', 'PDT', 'MDT', 'DT2', 'PDT2', 'MDT2')
+
+
+def _rolled(key, extra):
+    """wsdist's number is over the game's own by a roll (more of a good stat, less damage taken)."""
+    return extra < 0 if key in _LOWER_BETTER else extra > 0
+
+
+def _aug_key(key):
+    """A stat an augment line can carry (one text_stats reads)."""
+    global _TEXT_KEYS
+    if _TEXT_KEYS is None:
+        _TEXT_KEYS = {k for _, k in _TEXT_STATS}
+    return key in _TEXT_KEYS or key.endswith(' Skill')
+
+
+_TEXT_KEYS = None
+_BASES = {}
+
+
+def game_base(name):
+    """The game's own stats of an item - its text, no augments - or None when the game's data doesn't have it."""
+    key = (name or '').lower()
+    if key not in _BASES:
+        e = game_armor(name) or game_weapon(name) or game_shield(name)
+        _BASES[key] = {k: v for k, v in e.items() if isinstance(v, (int, float)) and not isinstance(v, bool)
+                       and k not in ('DMG', 'Delay', 'GSD blocks')} if e else None
+    return _BASES[key]
+
+
+def _blank_text(name):
+    """The game's text for the item has no stats at all: everything on it is its augments (Moonshade Earring)."""
+    rec = _game_items().get((name or '').lower())
+    return rec is not None and not (rec[2] or '').strip()
+
+
+def _add_augments(e, augments):
+    """The plain item plus his copy's own augments (2026-11-22). Some of wsdist's plain entries already have one usual roll in them (WSP-2,
+    2026-12-18: Moonshade Earring Accuracy+4 TP Bonus +250, Samnuha Tights STR+10 DEX+10 "Dbl.Atk."+3 "Triple Atk."+3, the Sortie earrings
+    +1): when a stat of his roll is over the game's own number in wsdist's entry, every rolled stat is the game's number plus his roll - not
+    the roll twice, and a roll his copy doesn't have is gone. Other stats (wsdist-only ones too) stay as wsdist has them; an entry with no
+    roll in it (Herculean) just gets his augments, as before. An item whose game text has no stats (Moonshade Earring) is only its augments:
+    wsdist's roll is gone whenever his copy has any (a Moonshade with Regain instead of TP Bonus has no TP Bonus, 2026-12-19)."""
+    extra = augment_stats(augments)
+    own = [a for a in augments if not str(a).lower().startswith(('rank:', 'path:'))]
+    base = None if e.get('GSD from game data') else game_base(e['Name'])
+    blank = base is not None and bool(own) and _blank_text(e['Name'])
+    if not extra and not blank:
+        return e
+    rolled = base is not None and (blank or any(_rolled(k, e.get(k, 0) - base.get(k, 0)) for k in extra))
+    keys = set(extra)
+    if rolled:
+        keys |= {k for k in e if isinstance(e[k], (int, float)) and _aug_key(k) and _rolled(k, e[k] - base.get(k, 0))}
+    out = dict(e)
+    for k in keys:
+        have = e.get(k, 0)
+        out[k] = (base.get(k, 0) if rolled and _rolled(k, have - base.get(k, 0)) else have) + extra.get(k, 0)
+        if not out[k]:
+            out.pop(k)
+    out['Name2'] = f"{e['Name']} ({', '.join(own[:3])}{', ...' if len(own) > 3 else ''})"
+    AUGMENTED[out['Name2']] = own              # (not in the entry: wsdist adds up every stat in it)
+    return out
 
 
 # {Name2 of an augmented copy: its augment lines} - doctor.gs_item writes that copy by them
 AUGMENTED = {}
+# {Name2 of a piece judged at a rank under every rank wsdist lists (_below_rank): (his rank, wsdist's lowest, not an estimate)} - the notes
+# say so (rank_words)
+RANK_BUILT = {}
 
 # what an item is, without the stats of one made-up augment roll
 _IDENTITY = ('Name', 'Type', 'Skill Type', 'Jobs', 'DMG', 'Delay')
@@ -422,9 +620,164 @@ def _pick_variant(entries, augments=None):
     ranked = _by_path(entries, augments)
     if ranked is not None:
         return ranked
+    low = _below_rank(entries, augments)
+    if low is not None:
+        return low
     # (an "(night)" / "(day)" entry is the same item with time-of-day stats: use the one that always applies)
     allday = [e for e in entries if 'night' not in e['Name2'].lower()] or entries
     return sorted(allday, key=lambda e: e['Name2'])[-1]
+
+
+# sections of an item's text: the wearer's own stats (latent, daytime, Unity Ranking) or not (a pet's, a set's, night-only)
+_SECTION = re.compile(r'\b(Unity Ranking|Latent effect|Pet|Avatar|Wyvern|Automaton|Set|Daytime|Dusk to dawn|Nighttime|Aftermath)\s*:', re.I)
+_NOT_WEARERS = ('pet', 'avatar', 'wyvern', 'automaton', 'set', 'dusk to dawn', 'nighttime', 'aftermath')
+
+
+def _own_text_stats(text, latent=False):
+    """What an item's own text gives the wearer at any time of day: the Unity Ranking bonus at its top ("Accuracy+10～15": 15, as wsdist
+    counts it), latent effects only when latent=True, never a pet's, a set's or night-only lines. An element's own "Magic Atk. Bonus"
+    ("Wind Elemental" / "Magic Atk. Bonus"+11 on Marin Staff +1) is wsdist's "Wind Elemental Bonus", not Magic Attack for every spell."""
+    skip_words = _NOT_WEARERS + (() if latent else ('latent effect',))
+    keep, skip = [], False
+    for line in re.sub(r'(\d+)\s*[～~]\s*(\d+)', r'\2', text or '').split('\n'):
+        parts, pos = [], 0
+        for m in _SECTION.finditer(line):
+            if not skip:
+                parts.append(line[pos:m.start()])
+            skip = m.group(1).lower() in skip_words
+            pos = m.end()
+        if not skip:
+            parts.append(line[pos:])
+        keep.append(' '.join(parts))
+    kept, elemental = '\n'.join(keep), {}
+    for m in _ELEMENT_MAB.finditer(kept):
+        key = f"{_ELEMENT_NAME.get(m.group(1), m.group(1))} Elemental Bonus"
+        elemental[key] = elemental.get(key, 0) + int(m.group(2))
+    out = text_stats(_ELEMENT_MAB.sub('', kept))
+    out.update(elemental)
+    return out
+
+
+# "Wind Elemental" then "Magic Atk. Bonus"+11 (one line or two) in an item's text: that element's spells only (wsdist's names on the right)
+_ELEMENT_MAB = re.compile(r'\b(Fire|Ice|Wind|Earth|Lightning|Thunder|Water|Light|Dark) Elemental\s*"Magic Atk\. Bonus"\s*([+-]\d+)')
+_ELEMENT_NAME = {'Lightning': 'Thunder'}
+
+# BG Wiki's rank tables (2026-12-19, the item pages read in full) for pieces wsdist lists at one rank only: what the ranks add at each rank.
+# With one, a lower rank is exact - wsdist's own numbers minus what the ranks above his add - not the linear estimate. A rank BG Wiki
+# leaves blank (Gazu Bracelets +1 R2-R8: None) is still estimated.
+_ATTRS = ('STR', 'DEX', 'VIT', 'AGI', 'INT', 'MND', 'CHR')
+
+
+def _sailfi_rank(n):
+    """Sailfi Belt +1 (Path A, R15): STR +1 a rank; Double Attack from R6, +1 every 2 ranks (R14 and R15: +5 %)."""
+    return {'STR': n, 'DA': max(0, (n - 4) // 2)}
+
+
+# Gazu Bracelets +1 (Path A, R15): (Accuracy, Haste %, all attributes) at the ranks BG Wiki lists
+_GAZU_RANKS = {0: (0, 0, 0), 1: (4, 0, 0), 9: (33, 4, 0), 10: (36, 5, 0), 11: (39, 6, 2), 12: (42, 7, 4), 13: (45, 8, 6), 14: (47, 9, 8),
+               15: (50, 10, 10)}
+
+
+def _gazu_rank(n):
+    if n not in _GAZU_RANKS:
+        return None
+    acc, haste, attrs = _GAZU_RANKS[n]
+    return dict({'Accuracy': acc, 'Gear Haste': haste}, **{k: attrs for k in _ATTRS})
+
+
+def _alabaster_rank(n):
+    """Alabaster Earring (R30): Accuracy / Ranged Accuracy / Magic Accuracy +1 a rank to R15, then all attributes +1 a rank to R25, then
+    Store TP +1 a rank to R30."""
+    a = min(n, 15)
+    return dict({'Accuracy': a, 'Ranged Accuracy': a, 'Magic Accuracy': a, 'Store TP': max(0, min(n, 30) - 25)},
+                **{k: max(0, min(n, 25) - 15) for k in _ATTRS})
+
+
+RANK_TABLES = {'Sailfi Belt +1': _sailfi_rank, 'Gazu Bracelets +1': _gazu_rank, 'Alabaster Earring': _alabaster_rank}
+
+
+def _table_between(table, n, top):
+    """A rank the table leaves blank: a straight line between the nearest ranks it has under and over it (rounded down) - an estimate."""
+    lo = next((r for r in range(n - 1, -1, -1) if table(r) is not None), None)
+    hi = next((r for r in range(n + 1, top + 1) if table(r) is not None), None)
+    if lo is None or hi is None:
+        return None
+    a, b = table(lo), table(hi)
+    return {k: a.get(k, 0) + int((b.get(k, 0) - a.get(k, 0)) * (n - lo) / (hi - lo)) for k in set(a) | set(b)}
+
+
+def _below_rank(entries, augments):
+    """His copy's rank is under every rank wsdist lists for the item (IN6, 2026-12-18: his Alabaster Earring at rank 0 was judged as R30, Gazu
+    Bracelets +1 at rank 0 as R15, Sailfi Belt +1 R14 as R15). Steward 1.2.3 saves "Rank: N" (or the raw bytes, LAST_UNREAD) for every
+    upgraded piece, so a ranked piece with nothing saved has never been upgraded: rank 0 (_copies). Rank 0: the item's own stats, what its
+    game text gives (never more than wsdist's lowest rank has: wsdist's own numbers stay the top); a rank in between: that plus the same
+    share of what the ranks add up to wsdist's lowest rank (R14 of R15: 14/15 of it, rounded down) - an estimate, as wsdist has only the one
+    rank. Items with BG Wiki's rank table (RANK_TABLES: Sailfi Belt +1, Gazu Bracelets +1, Alabaster Earring - stats added in steps) are
+    exact at the ranks it lists: wsdist's numbers minus what the ranks above his add (Sailfi Belt +1 R14: DA 5, as R15). None when no rank is saved,
+    wsdist lists one at or under his (or the plain item), the game's text isn't there, or the rank is only _copies' guess (_WhatIf: a "What
+    next?" pick, gear in the Mog Safe, a file from an older Steward or xigear - judged at wsdist's rank, as before)."""
+    if isinstance(augments, _WhatIf):
+        return None
+    text = ' '.join(str(a) for a in (augments or ())).lower()
+    rk = re.search(r'rank: ?(\d+)', text)
+    if not rk or any(e['Name2'] == e['Name'] for e in entries):
+        return None
+    n = int(rk.group(1))
+    m = re.search(r'path: ?([a-d])\b', text)
+    listed = []
+    for e in entries:
+        r = _RANK.search(e['Name2'].lower()[len(e['Name']):] + ' ')
+        if not r or 'night' in e['Name2'].lower():
+            continue
+        letter = r.group(2)
+        if (m and letter not in (None, m.group(1))) or (not m and letter is not None):
+            continue
+        listed.append((int(r.group(1)), e['Name2'], e))
+    if not listed or min(x[0] for x in listed) <= n:
+        return None
+    low, _, top = min(listed)
+    rec = _game_items().get(top['Name'].lower())
+    if not rec:
+        return None
+    own, lat = _own_text_stats(rec[2]), _own_text_stats(rec[2], latent=True)
+    table = RANK_TABLES.get(top['Name'])
+    have, at_low = (table(n), table(low)) if table else (None, None)
+    exact = have is not None and at_low is not None
+    if table and at_low is not None and have is None:
+        have = _table_between(table, n, low)           # (Gazu Bracelets +1 R5: between BG Wiki's R1 and R9)
+    out = {}
+    for k, v in top.items():
+        if k in ('Name', 'Name2', 'Jobs', 'Type', 'Skill Type', 'Delay', 'Rank') or k.startswith('Pet:') \
+                or not isinstance(v, (int, float)) or isinstance(v, bool):
+            out[k] = v
+            continue
+        if have is not None and at_low is not None and k in at_low:
+            val = v - (at_low[k] - have.get(k, 0))      # (BG Wiki's table: what the ranks from his up to wsdist's add)
+        else:
+            if k == 'DMG':
+                z = min(v, rec[1].get('damage') or v)
+            elif lat.get(k, 0) != own.get(k, 0) and v == lat.get(k, 0):
+                z = v                  # (a latent effect wsdist counts in full - Vim Torque +1's Regain+20: the item has it at any rank)
+            elif k in _LOWER_BETTER:
+                z = max(v, own.get(k, 0))
+            else:
+                z = min(v, own.get(k, 0))
+            val = z + int((v - z) * n / low)
+        if val:
+            out[k] = val
+    out['Name2'] = f"{top['Name']} R{n}"
+    out['Rank'] = n
+    RANK_BUILT[out['Name2']] = (n, low, exact or n == 0)
+    return out
+
+
+def rank_words(entries):
+    """The note for pieces judged at his own rank, under every rank wsdist lists (RANK_BUILT): None when there are none."""
+    low = sorted({(e['Name'], RANK_BUILT[e['Name2']][0], RANK_BUILT[e['Name2']][2]) for e in entries if e and e.get('Name2') in RANK_BUILT})
+    if not low:
+        return None
+    between = '; ranks above 0 estimated' if any(not ex for _, _, ex in low) else ''
+    return f"judged at your rank (wsdist only lists higher ones{between}): {', '.join(f'{n} R{r}' for n, r, _ in low[:4])}"
 
 
 def _ws_table():
@@ -456,6 +809,7 @@ def _enemy(enemy_name, debuffs=None):
     mods = _wsdist()
     cp, en = mods['create_player'], mods['enemies']
     e = dict(en.preset_enemies[enemy_name])
+    e['Magic Evasion'] = gsd_enemies.meva(enemy_name, e.get('Level'))[0]      # (#9: 0 in wsdist's list; his number or an estimate)
     enemy = cp.create_enemy({k: e[k] for k in e if k not in ('Level', 'Location', 'Name')})
     for stat, v in (debuffs or {}).items():
         if stat == 'Defense':
@@ -472,8 +826,18 @@ def _enemy(enemy_name, debuffs=None):
 # ---- buffs: what the party gives while a set is judged. A choice ('none' / 'solo' / 'party' / 'custom') -> a plain list
 # of what's up (BUFF_PRESETS, or his own ticks, saved in the settings) -> wsdist's own numbers (buff_stats, the same sums
 # as gui_main.aggregate_buffs, from wsdist's buffs.py and gear.all_food).
-BUFF_CHOICES = {'none': 'None', 'solo': 'Solo (food + trusts)', 'party': 'Typical party', 'custom': 'Custom'}
-BUFF_TEXT = {'none': 'no buffs', 'solo': 'solo buffs (food + trusts)', 'party': 'typical party buffs', 'custom': 'custom buffs'}
+BUFF_CHOICES = {'none': 'None', 'solo': 'Solo (food + trusts)', 'party': 'Typical party', 'brd_geo': 'My Bard + Geomancer',
+                'brd_whm': 'My Bard + White Mage', 'brd_sch': 'My Bard + Scholar', 'custom': 'Custom'}
+BUFF_TEXT = {'none': 'no buffs', 'solo': 'solo buffs (food + trusts)', 'party': 'typical party buffs',
+             'brd_geo': 'your Bard + Geomancer buffs', 'brd_whm': 'your Bard + White Mage buffs', 'brd_sch': 'your Bard + Scholar buffs',
+             'custom': 'custom buffs'}
+# His own party (IN3, 2026-12-19): his three characters are a Bard and a Geomancer / White Mage / Scholar besides the one judged - no
+# Corsair, Samurai or Dark Knight, so no rolls and no roll job bonus. What each casts is what his Vanguard profiles cast on MyChar
+# (addons\Vanguard\data\settings.xml, 2026-12-19): the Bard's songs (MyBard's BRD profile; a Bard holds 4 with Daurdabla, BG Wiki
+# Community Bard Guide), MyAlt's GEO Indi-Fury, Geo-Frailty and Dia II, her SCH Haste (and Protect / Shell / Regen). A White Mage casts
+# Haste, not Haste II (BG Wiki Haste II: Red Mage 96 only; Haste: WHM 40), and Dia II (BG Wiki Dia II: WHM 36).
+# Songs + / Geomancy + here are wsdist's usual numbers: buff_spec(..., who=) puts in his own characters' (party.preset_numbers).
+MY_SONGS = ['Honor March', 'Victory March', 'Minuet V', 'Minuet IV']
 BUFF_PRESETS = {
     'none': {},
     # Haste II from Koru-Moru, two Marches from Joachim + Ulmia (trusts have no Songs+ gear)
@@ -482,7 +846,12 @@ BUFF_PRESETS = {
     'party': {'food': 'Grape Daifuku', 'haste': 'Haste II', 'dia': 'Dia II',
               'songs': ['Honor March', 'Victory March', 'Minuet V', 'Blade Madrigal'], 'song_bonus': 7,
               'rolls': {'Chaos': 'VII', 'Samurai': 'VII'}, 'roll_bonus': 7, 'job_bonus': True},
+    'brd_geo': {'food': 'Grape Daifuku', 'dia': 'Dia II', 'songs': list(MY_SONGS), 'song_bonus': 7, 'bubbles': ['Fury', 'Frailty'],
+                'bubble_bonus': 10, 'job_bonus': False},
+    'brd_whm': {'food': 'Grape Daifuku', 'haste': 'Haste', 'dia': 'Dia II', 'songs': list(MY_SONGS), 'song_bonus': 7, 'job_bonus': False},
+    'brd_sch': {'food': 'Grape Daifuku', 'haste': 'Haste', 'songs': list(MY_SONGS), 'song_bonus': 7, 'job_bonus': False},
 }
+MY_PARTY = ('brd_geo', 'brd_whm', 'brd_sch')
 BUFF_LIMITS = {'songs': 5, 'rolls': 4, 'bubbles': 3}        # (as many as wsdist's window has places for)
 # Aftermath: 'auto' = what each Ultimate Weapon is normally kept at (rema.py)
 AM_CHOICES = {'auto': 'Automatic (each weapon)', '0': 'Off', '1': 'Lv.1', '2': 'Lv.2', '3': 'Lv.3'}
@@ -494,17 +863,31 @@ BUBBLE_SLOTS = ('Indi-', 'Geo-', 'Entrust-')
 ROLL_NUMBERS = ('I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI')
 
 
-def buff_spec(choice, custom=None, aftermath=None):
-    """What's up for a choice: a copy of the preset, or his own ticks for 'custom'. aftermath: 'auto' or a level ('0'-'3')."""
-    spec = dict(custom or {}) if choice == 'custom' else dict(BUFF_PRESETS.get(choice) or {})
+def buff_spec(choice, custom=None, aftermath=None, who=None):
+    """What's up for a choice: a copy of the preset, or his own ticks for 'custom'. aftermath: 'auto' or a level ('0'-'3'). who: the
+    character whose sets are judged - his own party presets (MY_PARTY) then take his other characters' Songs + / Geomancy + (party.py)."""
+    spec = dict(custom or {}) if choice == 'custom' else {k: (type(v)(v) if isinstance(v, (list, dict)) else v)
+                                                          for k, v in (BUFF_PRESETS.get(choice) or {}).items()}
+    if who and choice in MY_PARTY:
+        try:
+            import party
+            spec.update(party.preset_numbers(choice, who))
+        except Exception:                      # (nothing saved to read: wsdist's usual numbers stay)
+            pass
     if aftermath is not None:
         spec['aftermath'] = aftermath
     return spec
 
 
-def buff_text(choice):
-    """For the status line: 'typical party buffs'."""
-    return BUFF_TEXT.get(choice, 'no buffs')
+def buff_text(choice, spec=None):
+    """For the status line: 'typical party buffs'; his own party presets with the numbers judged with ('your Bard + Geomancer buffs
+    (Songs +6, Geomancy +11)') when spec is given."""
+    text = BUFF_TEXT.get(choice, 'no buffs')
+    if spec and choice in MY_PARTY:
+        import party
+        nums = party.preset_text(spec)
+        text += f' ({nums})' if nums else ''
+    return text
 
 
 def buff_options():
@@ -682,17 +1065,47 @@ def _tp_metric(metric, start, level, info=None):
 
 
 def _ws_worth(act, player, enemy, ws_damage, ws_tp):
-    """The weapon skill's damage for Overall DPS: the one he gave (his weapon skill set), else the weapon's own linked one
-    with this set on."""
+    """The weapon skill for Overall DPS: the one he gave (his weapon skill set: a WSCurve, or a plain damage number), else the weapon's
+    own linked one with this set on (a WSCurve)."""
     if ws_damage is not None:
         return ws_damage
     ws = rema.linked_ws(player.gearset['main'].get('Name'))
     if ws and ws in ws_list():
         try:
-            return act.average_ws(player, enemy, ws, ws_tp, 'melee', 'Damage dealt')[1][0]
+            return _curve_from(act, player, enemy, ws, ws_tp, dict(player.gearset))
         except Exception:
             pass
     return 0
+
+
+def _cycle_of(act, player, enemy, ws_tp):
+    """dps_cycle for a player whose abilities hold 'GSD WS damage'."""
+    o = act.average_attack_round(player, enemy, 0, ws_tp, 'Time to WS')
+    return dps_cycle(o[1][0], o[1][1], o[1][2], ws_tp, player.abilities.get('GSD WS damage', 0))
+
+
+def reached_tp(job, sub, tp_gear, ws_tp=1000, enemy_name='Apex Toad', ml=None, buffs=None):
+    """The TP a weapon skill used at ws_tp really goes off at on average with this TP set (TP7, math audit #21, 2026-12-19): the round that
+    crosses ws_tp brings half a round's TP more on average (wsdist's fight simulation with his BLU sets: about 1,170-1,290 for 1000).
+    Rounded to 10; ws_tp when the set gets no TP."""
+    ml = checks.ml_for(job) if ml is None else ml
+    mods = _wsdist()
+    cp, act = mods['create_player'], mods['actions']
+    stats, debuffs, aftermath = buff_stats(buffs, job)
+    enemy = _enemy(enemy_name, debuffs)
+    empty = mods['gear'].Empty
+    start = {slot: tp_gear.get(slot) or empty for slot in SLOT_MAP.values()}
+    abilities, _level = _rema_setup(stats, aftermath, start, None, job, sub, buffs)
+    cwd = os.getcwd()
+    os.chdir(WS_DIR)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            p = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(start), buffs=stats, abilities=abilities)
+            o = act.average_attack_round(p, enemy, 0, ws_tp, 'Time to WS')
+    finally:
+        os.chdir(cwd)
+    tpr = o[1][1] if o[1][2] else 0
+    return int(min(3000, round((ws_tp + max(0.0, tpr) / 2) / 10) * 10))
 
 
 def dt_of(player):
@@ -708,6 +1121,7 @@ class Req(tuple):
     """wsdist's (PDT, MDT) requirement, plus .meva: the gear Magic Evasion the new set must keep (0 = none asked; 2026-11-29).
     A plain tuple everywhere else, so every caller that passes req on keeps working."""
     meva = 0
+    macc = 0
     dt_asked = True
 
 
@@ -719,13 +1133,74 @@ def dt_requirement(target):
     dt, p, m = (abs(float(target.get(k) or 0)) for k in ('dt', 'pdt', 'mdt'))
     meva = max(0, int(target.get('meva') or 0))
     keep = {KEEP_WORDS[k]: int(target.get(k) or 0) for k in KEEP_WORDS if int(target.get(k) or 0) > 0}
-    if not (dt or p or m or meva or keep):
+    macc = max(0, int(target.get('macc') or 0))           # (#9: a nuke set's "keep magic accuracy at least" - magic.best_set)
+    if not (dt or p or m or meva or keep or macc):
         return None
     r = Req((-min(50.0, max(dt, p)), -min(50.0, max(dt, m))))
     r.meva = meva
     r.keep = keep
+    r.macc = macc
     r.dt_asked = bool(dt or p or m)
     return r
+
+
+def profile_floor(req, enemy_name):
+    """#23 (2026-12-20): a content profile's accuracy floor (gsd_enemies.acc_floor, high-Vengeance Odyssey) added to a TP set's
+    requirement as "keep accuracy at least N" (the keep path a set's own Accuracy target uses); what he asked for the set wins when higher."""
+    n = gsd_enemies.acc_floor(enemy_name)
+    if not n:
+        return req
+    keep = dict(getattr(req, 'keep', None) or {}) if req else {}
+    if keep.get('Accuracy', 0) >= n:
+        return req
+    keep['Accuracy'] = n
+    r = Req(tuple(req) if req else (0.0, 0.0))
+    r.meva = getattr(req, 'meva', 0) if req else 0
+    r.macc = getattr(req, 'macc', 0) if req else 0
+    r.dt_asked = getattr(req, 'dt_asked', True) if req else False
+    r.keep = keep
+    r.profile_acc = n
+    return r
+
+
+def hit_info(player, enemy):
+    """The main hand's hit rate as wsdist works it out (BG Wiki Hit Rate: 75 % + (accuracy - Evasion) / 2, 20 % to 95 %, 99 % with a
+    one-handed weapon or hand-to-hand): {'acc', 'eva', 'hit' (%), 'cap' (%)}."""
+    acc = player.stats.get('Accuracy1', 0)
+    eva = enemy.stats.get('Evasion', 0)
+    skill = (player.gearset.get('main') or {}).get('Skill Type')
+    cap = 0.99 if skill in ('Axe', 'Club', 'Dagger', 'Sword', 'Katana', 'Hand-to-Hand') else 0.95
+    hit = min(cap, max(0.2, (75 + 0.5 * (acc - eva)) / 100))
+    return {'acc': int(acc), 'eva': int(eva), 'hit': round(hit * 100, 1), 'cap': round(cap * 100)}
+
+
+def hit_words(h, eva_estimated=False):
+    """'hit rate 88 % (accuracy 1,480 vs Evasion 1,556): accuracy still helps' / '... capped'."""
+    if not h:
+        return ''
+    capped = h['hit'] >= h['cap'] - 1e-9
+    return (f"hit rate {h['hit']:g} % (accuracy {h['acc']:,} vs Evasion {h['eva']:,}{' - an estimate' if eva_estimated else ''})"
+            + (': capped' if capped else f": {h['cap']} % is the cap, so accuracy still helps"))
+
+
+def set_hit(job, sub, current, enemy_name='Apex Toad', ml=None, buffs=None):
+    """hit_info for a set ({wsdist slot: entry}) against this monster, with these buffs."""
+    ml = checks.ml_for(job) if ml is None else ml
+    mods = _wsdist()
+    cp = mods['create_player']
+    stats, debuffs, aftermath = buff_stats(buffs, job)
+    enemy = _enemy(enemy_name, debuffs)
+    empty = mods['gear'].Empty
+    start = {slot: current.get(slot) or empty for slot in SLOT_MAP.values()}
+    abilities, _level = _rema_setup(stats, aftermath, start, None, job, sub, buffs)
+    cwd = os.getcwd()
+    os.chdir(WS_DIR)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            p = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(start), buffs=stats, abilities=abilities)
+    finally:
+        os.chdir(cwd)
+    return hit_info(p, enemy)
 
 
 def meva_of(player):
@@ -782,6 +1257,19 @@ def dt_start(cp, job, sub, ml, start, check, req, abilities, buffs=None):
     reach = Req((max(req[0], p), max(req[1], m)))
     reach.meva, reach.dt_asked = want_meva, getattr(req, 'dt_asked', True)
     return new, reach
+
+
+def mark_filled(abilities, start, first):
+    """When dt_start had to fill his set with damage taken gear (his set misses the target), wsdist makes its own random start
+    (abilities['GSD random start'], updater.FIXES #14): one round from the fill can't trade the extra damage taken back for speed or
+    damage (U2's verifier, 2026-12-19: BLU TP at 45 % 4.318-4.329 s vs wsdist's own 4.296-4.306). His own set, when it meets the
+    target, stays the start. Returns whether it was filled."""
+    def name(e):
+        return (e or {}).get('Name2', (e or {}).get('Name'))
+    filled = any(name(start.get(k)) != name(first.get(k)) for k in set(start) | set(first))
+    if filled:
+        abilities['GSD random start'] = True
+    return filled
 
 
 def _meva_start(cp, job, sub, ml, new, check, req, abilities, buffs):
@@ -869,6 +1357,103 @@ def dt_named(path):
     return any(p in DT_WORDS or re.fullmatch(r'(?:melee|hybrid|light|lite|full|max|mid|acc|tp|engaged)?[pm]?dt\d*(?:lite)?', p) for p in parts[1:])
 
 
+# wsdist's damage taken limit when none is asked (S2, 2026-12-18): 0 / 0 made every set "take no more damage than with nothing on", so
+# DT+ gear (Ratri Gadlings +1: damage taken +10 %) could never win a weapon skill or plain TP set however much damage it adds
+NO_DT_LIMIT = (100, 100)
+
+
+def dt_plus(gearset):
+    """The pieces of a set that make you take more damage (damage taken +: Ratri gear), by name."""
+    out = []
+    for slot in SLOT_MAP.values():
+        e = (gearset or {}).get(slot) or {}
+        if _name(e) == 'Empty':
+            continue
+        if e.get('PDT', 0) + e.get('DT', 0) + e.get('PDT2', 0) + e.get('DT2', 0) > 0 or e.get('MDT', 0) + e.get('DT', 0) + e.get('MDT2', 0) + e.get('DT2', 0) > 0:
+            out.append(e['Name'])
+    return out
+
+
+def _seed(job, path=None, ws=None):
+    """The search's random numbers for one set (S6, 2026-12-18): the same job, set and weapon skill give the same numbers."""
+    return zlib.crc32(f"{(job or '').upper()}|{path or ''}|{ws or ''}".encode('utf-8'))
+
+
+@contextlib.contextmanager
+def _seeded(job, path=None, ws=None):
+    """wsdist's search starts from a random set and tries the slots and items in a random order (numpy's random numbers), so two clicks
+    could give two different sets: seeded from the set right before the search (the same click gives the same set), numpy's own state
+    put back after."""
+    import numpy as np
+    state = np.random.get_state()
+    np.random.seed(_seed(job, path, ws))
+    try:
+        yield
+    finally:
+        np.random.set_state(state)
+
+
+PAIRS = (('ear1', 'ear2'), ('ring1', 'ring2'))
+_PARTNER = {'ear1': 'ear2', 'ear2': 'ear1', 'ring1': 'ring2', 'ring2': 'ring1'}
+RARE = 0x8000            # (items.lua flags: Rare - one per character; Windower's libs/resources.lua)
+
+
+def _name(e):
+    return (e or {}).get('Name') or 'Empty'
+
+
+def two_ok(name):
+    """He may wear this ring / earring in both slots (TP1, 2026-12-18): it isn't Rare (the game allows one of those) and he has two where
+    GearSwap can equip them (checks.LAST_COUNTS: inventory and wardrobes). No saved bags at all (LAST_COUNTS empty): nothing says how many he
+    has, so a non-Rare one may be worn twice, as his own file may do. An item the game's data doesn't know: once."""
+    rec = _game_items().get((name or '').lower())
+    if not rec or rec[1].get('flags', 0) & RARE:
+        return False
+    counts = getattr(checks, 'LAST_COUNTS', None) or {}
+    return not counts or counts.get(rec[1].get('id'), 0) >= 2
+
+
+def _right_ear(e):
+    """An earring that works only in the right ear (its text is all "Right ear:" - the JSE earrings)."""
+    rec = _game_items().get(_name(e).lower())
+    return bool(rec) and checks.ear_sides().get(rec[1].get('id')) == 'ear2'
+
+
+def _no_double(cp, job, sub, ml, stats, abilities, check, best, empty, score, higher, req_p, req_m):
+    """The last word on every set the Doctor returns (TP1 / S1, 2026-12-18): never the same ring or earring in both slots unless he may wear
+    two (two_ok). wsdist keeps two copies apart only when they are the very same entry, and a put-back could add the one the other slot had
+    (two Lehko's Rings, two Dedition Earrings in a BLU TP set). One side gets the best other choice he has for it (or nothing), under the
+    search's own limits (when no choice keeps them, the one nearest the damage taken asked). score(player) -> (value, wsdist's output).
+    Returns (player, output); output None when nothing was wrong."""
+    out = None
+    for a, b in PAIRS:
+        g = best.gearset
+        name = _name(g.get(a))
+        if name == 'Empty' or name != _name(g.get(b)) or two_ok(name):
+            continue
+        picks = []
+        for side in (a, b):
+            for c in list(check.get(side, [])) + [empty]:
+                if (_name(c) == name and name != 'Empty') or job.lower() not in c.get('Jobs', ()):
+                    continue
+                trial = dict(g)
+                trial[side] = c
+                if a == 'ear1' and _right_ear(trial['ear1']) and not _right_ear(trial['ear2']):
+                    trial['ear1'], trial['ear2'] = trial['ear2'], trial['ear1']       # (as wsdist leaves a "Right ear:" earring)
+                try:
+                    p = cp.create_player(job.lower(), sub.lower(), ml, gearset=trial, buffs=stats, abilities=abilities)
+                    v, o = score(p)
+                except Exception:                              # (wsdist trips over one odd item: the next choice)
+                    continue
+                pdt, mdt = dt_of(p)
+                over = max(0, pdt - req_p) + max(0, mdt - req_m)
+                ok = over <= 1e-9 and meva_of(p) >= (abilities.get(KEEP_MEVA) or 0) and keeps_ok(p)
+                picks.append((ok, -over, v if higher else -v, p, o))
+        if picks:
+            best, out = max(picks, key=lambda x: x[:3])[3:]
+    return best, out
+
+
 def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', metric='time', ml=None, req=None, info=None, buffs=None, ws_damage=None,
                 path=None, keep_dt=None):
     """The best TP (engaged) set from the owned gear (wsdist's "attack round" - Melee TP set). metric 'time': the
@@ -879,6 +1464,8 @@ def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', me
     (sets.TP.Standard) is built for damage alone. keep_dt=None with no path: kept, as before. info (a dict) gets the damage taken: now / best /
     asked. buffs: what's up (buff_spec), none when left out."""
     ml = checks.ml_for(job) if ml is None else ml     # (his master level on this job, from Steward's profile; else 20)
+    asked0 = req
+    req = profile_floor(req, enemy_name)              # (#23: a content profile's accuracy floor - high-Vengeance Odyssey)
     mods = _wsdist()
     cp, ws_mod, act = mods['create_player'], mods['wsdist'], mods['actions']
     stats, debuffs, aftermath = buff_stats(buffs, job)
@@ -896,9 +1483,11 @@ def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', me
             check[slot].append(start[slot])
         if not check[slot]:
             check[slot] = [start[slot]]
+        check[slot].sort(key=lambda x: x['Name2'])           # (S6: the options in one order every time, so the seeded search repeats)
     abilities, level = _rema_setup(stats, aftermath, start, info, job, sub, buffs)
     metric = _tp_metric(metric, start, level, info)
     m = TP_METRICS.get(metric, 'Time to WS')
+    ms = TIME_TIE if m == 'Time to WS' else m              # (the search: exact time ties go to more auto-attack damage - #5)
     cwd = os.getcwd()
     os.chdir(WS_DIR)
     try:
@@ -912,50 +1501,95 @@ def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', me
             pdt, mdt = dt_of(player0)
             keep = keep_dt if keep_dt is not None else (dt_named(path) if path else True)
             dreq = _dt_part(req)
-            req_p, req_m = dreq if dreq else ((min(0, pdt), min(0, mdt)) if keep else (0, 0))
+            req_p, req_m = dreq if dreq else ((min(0, pdt), min(0, mdt)) if keep else NO_DT_LIMIT)
             first = start
             if req:
                 first, reach = dt_start(cp, job, sub, ml, start, check, dreq or _with_meva((req_p, req_m), req), abilities, stats)
+                mark_filled(abilities, start, first)
                 if dreq:
                     req_p, req_m = reach
             first = keep_start(first, check, req)
             _keep_meva(cp, job, sub, ml, player0, first, stats, abilities, req, info)
             _keep_accuracy(cp, job, sub, ml, player0, first, stats, abilities, buffs, info)
             try:
-                best, _ = ws_mod.build_set(job.lower(), sub.lower(), ml, stats, abilities, enemy, 'None', 'None', 'attack round', ws_tp,
-                                           check, dict(first), req_p, req_m, m, False, 0)
+                with _seeded(job, path):
+                    best, _ = ws_mod.build_set(job.lower(), sub.lower(), ml, stats, abilities, enemy, 'None', 'None', 'attack round', ws_tp,
+                                               check, dict(first), req_p, req_m, ms, False, 0)
             except UnboundLocalError:                                  # (every slot has one choice: wsdist tests nothing, and trips over that)
                 best = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(first), buffs=stats, abilities=abilities)
-            after = act.average_attack_round(best, enemy, 0, ws_tp, m)
-            best, after = _keep_tied(cp, act, job, sub, ml, stats, abilities, enemy, ws_tp, m, metric, start, best, after, req_p, req_m)
+            after = act.average_attack_round(best, enemy, 0, ws_tp, ms)
+            best, after = _keep_tied(cp, act, job, sub, ml, stats, abilities, enemy, ws_tp, ms, metric, start, best, after, req_p, req_m)
+
+            def score(p):
+                o = act.average_attack_round(p, enemy, 0, ws_tp, ms)
+                return _tp_value(o, metric), o
+            best, fixed = _no_double(cp, job, sub, ml, stats, abilities, check, best, empty, score, metric != 'time', req_p, req_m)
+            after = fixed if fixed is not None else after
+            if ms != m:                                                # (the time shown: wsdist's own, never the tie-break's)
+                after = act.average_attack_round(best, enemy, 0, ws_tp, m)
             dt_best = dt_of(best)
             if info is not None and info.get('meva'):
                 info['meva']['best'] = meva_of(best)
             for k_, d_ in ((info or {}).get('keep') or {}).items():
                 d_['best'] = kept_stat(best, k_)
+            if info is not None:                                       # (#23: the hit rate, for the notes and Why?)
+                info['hit'] = {'now': hit_info(player0, enemy), 'best': hit_info(best, enemy)}
+                if getattr(req, 'profile_acc', 0):
+                    info['profile_acc'] = req.profile_acc
             if metric == 'dps' and info is not None:
                 info['time'] = (act.average_attack_round(player0, enemy, 0, ws_tp, 'Time to WS')[0],
                                 act.average_attack_round(best, enemy, 0, ws_tp, 'Time to WS')[0])
+                info['cycle'] = (_cycle_of(act, player0, enemy, ws_tp), _cycle_of(act, best, enemy, ws_tp))
     finally:
         os.chdir(cwd)
     best_tp_set.kept_dt = ((req_p, req_m) if keep else (0, 0)) if not _dt_part(req) else req
     if info is not None:
-        info.update({'now': (pdt, mdt), 'best': dt_best, 'asked': req, 'kept': not req})
+        info.update({'now': (pdt, mdt), 'best': dt_best, 'asked': asked0, 'kept': not asked0,
+                     'dt_plus': dt_plus(best.gearset) if max(dt_best) > 0 else []})
     return best.gearset, _tp_value(after, metric), _tp_value(now, metric)
+
+
+def hands_ok(job, sub, g):
+    """wsdist build_set's own weapon rules for a set's main / sub (integration 2026-12-20: _keep_tied's put-back skipped them, so a WAR/SAM
+    set could get its Ternion Dagger +1 back in the off hand): a weapon in the off hand only for NIN / DNC / THF / BLU or /NIN /DNC, and
+    never next to a two-handed or hand-to-hand weapon; no grip with a one-handed weapon; no shield with a two-handed one."""
+    main, off = g.get('main') or {}, g.get('sub') or {}
+    mk, ty = main.get('Skill Type', 'None'), off.get('Type', 'None')
+    if off.get('Name', 'Empty') != 'Empty' and main.get('Name') == off.get('Name'):
+        return False
+    if ty == 'Weapon' and not (str(job).upper() in ('NIN', 'DNC', 'THF', 'BLU') or str(sub).upper() in ('NIN', 'DNC')):
+        return False
+    if mk in TWO_HANDED and ty in ('Weapon', 'Shield'):
+        return False
+    if mk in ('Axe', 'Club', 'Dagger', 'Sword', 'Katana') and ty == 'Grip':
+        return False
+    if mk == 'Hand-to-Hand' and off.get('Name', 'Empty') != 'Empty':
+        return False
+    return True
 
 
 def _keep_tied(cp, act, job, sub, ml, stats, abilities, enemy, ws_tp, m, metric, start, best, after, req_p, req_m):
     """A slot wsdist changed for nothing goes back to what the set had (2026-11-28: a delay-capped Bard TP set judged by time swapped
     Sanctity Necklace for Quanpur Necklace, Magic Attack only - the neck was a tie, and an item that does nothing was shown as a change).
-    Each changed slot is put back in turn; it stays back when the set is no worse at what it's judged by and keeps the damage taken asked."""
+    Each changed slot is put back in turn; it stays back when the set is no worse at what it's judged by and keeps the damage taken asked.
+    Earrings and rings (TP1, 2026-12-18): the same two on swapped sides are no change, and an item is never put back where the other ear /
+    ring slot already has it (that made two Lehko's Rings, two Dedition Earrings)."""
     higher = metric != 'time'
     val = _tp_value(after, metric)
+    same = set()
+    for a, b in PAIRS:
+        if sorted((_name(start.get(a)), _name(start.get(b)))) == sorted((_name(best.gearset.get(a)), _name(best.gearset.get(b)))):
+            same |= {a, b}
     for slot in SLOT_MAP.values():
         old, new = start.get(slot), best.gearset.get(slot)
-        if not old or not new or old.get('Name2') == new.get('Name2') or old.get('Name') == 'Empty':
+        if slot in same or not old or not new or old.get('Name2') == new.get('Name2') or old.get('Name') == 'Empty':
             continue                                   # (an empty slot is never put back: the set would lose what's in it - 2026-11-29)
         trial = dict(best.gearset)
+        if slot in _PARTNER and _name(trial.get(_PARTNER[slot])) == old.get('Name'):
+            continue
         trial[slot] = old
+        if slot in ('main', 'sub') and not hands_ok(job, sub, trial):
+            continue                                   # (wsdist's own weapon rules: no dagger off hand for WAR/SAM, no shield with a great sword)
         try:
             p = cp.create_player(job.lower(), sub.lower(), ml, gearset=trial, buffs=stats, abilities=abilities)
             out = act.average_attack_round(p, enemy, 0, ws_tp, m)
@@ -964,7 +1598,13 @@ def _keep_tied(cp, act, job, sub, ml, stats, abilities, enemy, ws_tp, m, metric,
         v = _tp_value(out, metric)
         tol = 1e-6 * max(1.0, abs(val))
         pdt, mdt = dt_of(p)
-        if (v >= val - tol if higher else v <= val + tol) and pdt <= req_p + 1e-9 and mdt <= req_m + 1e-9 and meva_of(p) >= (abilities.get(KEEP_MEVA) or 0)                 and keeps_ok(p):
+        if higher:
+            same_or_better = v >= val - tol
+        else:                                          # (time: an exact tie stays back only with no less auto-attack damage - #5)
+            (tv, av), (tb, ab) = _time_parts(out), _time_parts(after)
+            tol = 1e-6 * max(1.0, abs(tb))
+            same_or_better = tv < tb - tol or (tv <= tb + tol and av >= ab - 1e-9 * max(1.0, ab))
+        if same_or_better and pdt <= req_p + 1e-9 and mdt <= req_m + 1e-9 and meva_of(p) >= (abilities.get(KEEP_MEVA) or 0)                 and keeps_ok(p):
             best, after, val = p, out, v
     return best, after
 
@@ -990,6 +1630,8 @@ def tp_set_value(job, sub, current, ws_tp=1000, enemy_name='Apex Toad', metric='
             now = act.average_attack_round(player0, enemy, 0, ws_tp, TP_METRICS.get(metric, 'Time to WS'))
             if info is not None:
                 info['now'] = dt_of(player0)
+                if metric == 'dps':
+                    info['cycle'] = _cycle_of(act, player0, enemy, ws_tp)
     finally:
         os.chdir(cwd)
     return _tp_value(now, metric)
@@ -1005,6 +1647,7 @@ def set_damage(job, sub, ws, current, tp=1500, enemy_name='Apex Toad', ml=None, 
     empty = mods['gear'].Empty
     start = {slot: current.get(slot) or empty for slot in SLOT_MAP.values()}
     abilities, level = _rema_setup(stats, aftermath, start, info, job, sub, buffs)
+    abilities[ORPHEUS_KEY] = ws_yalms(ws)                  # (#19: a ranged weapon skill is judged from afar)
     cwd = os.getcwd()
     os.chdir(WS_DIR)
     try:
@@ -1018,10 +1661,34 @@ def set_damage(job, sub, ws, current, tp=1500, enemy_name='Apex Toad', ml=None, 
     return now[1][0]
 
 
-def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', ml=None, req=None, info=None, buffs=None):
+def ws_curve(job, sub, ws, current, tp=1000, enemy_name='Apex Toad', ml=None, buffs=None):
+    """This weapon skill set's WSCurve for judging TP sets (#11 / #21): its damage at tp (the number) and a little above it, and the TP it
+    gives back. Raises like set_damage."""
+    ml = checks.ml_for(job) if ml is None else ml
+    mods = _wsdist()
+    cp, act = mods['create_player'], mods['actions']
+    stats, debuffs, aftermath = buff_stats(buffs, job)
+    enemy = _enemy(enemy_name, debuffs)
+    empty = mods['gear'].Empty
+    start = {slot: current.get(slot) or empty for slot in SLOT_MAP.values()}
+    abilities, _level = _rema_setup(stats, aftermath, start, None, job, sub, buffs)
+    cwd = os.getcwd()
+    os.chdir(WS_DIR)
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            player0 = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(start), buffs=stats, abilities=abilities)
+            return _curve_from(act, player0, enemy, ws, tp, dict(start))
+    finally:
+        os.chdir(cwd)
+
+
+def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', ml=None, req=None, info=None, buffs=None, path=None,
+                exclude=()):
     """owned: {wsdist slot: [entries]}; current: {wsdist slot: entry}. Returns (best {slot: entry}, best damage,
-    current damage) or raises. req: (PDT, MDT) the new set must reach (dt_requirement), None = no damage taken asked.
-    info (a dict) gets the damage taken: now / best / asked. buffs: what's up (buff_spec), none when left out."""
+    current damage) or raises. req: (PDT, MDT) the new set must reach (dt_requirement), None = no damage taken asked: no limit then, unless
+    the set's name (path) says it is for damage taken - then no damage taken gear that makes you take more (2026-12-18).
+    info (a dict) gets the damage taken: now / best / asked. buffs: what's up (buff_spec), none when left out. exclude: item names the
+    new set may not pick (#19: Orpheus's Sash / Hachirin-no-Obi when his file's GSD obi feature puts them on by itself)."""
     ml = checks.ml_for(job) if ml is None else ml     # (his master level on this job, from Steward's profile; else 20)
     mods = _wsdist()
     cp, ws_mod, act = mods['create_player'], mods['wsdist'], mods['actions']
@@ -1042,30 +1709,47 @@ def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', m
             check[slot].append(start[slot])
         if not check[slot]:
             check[slot] = [start[slot]]
+        check[slot].sort(key=lambda x: x['Name2'])           # (S6: the options in one order every time, so the seeded search repeats)
+    dropped = {}
+    start = drop_items(check, start, exclude, empty, dropped)   # (#19: judged without them, now and new - his file puts them on itself)
     abilities, level = _rema_setup(stats, aftermath, start, info, job, sub, buffs)
+    abilities[ORPHEUS_KEY] = ws_yalms(ws)                  # (#19: a ranged weapon skill is judged from afar)
     cwd = os.getcwd()
     os.chdir(WS_DIR)
     try:
         with contextlib.redirect_stdout(io.StringIO()):
+            if dropped:                                    # (the emptied slot gets his best other item: 'now' is never judged bare)
+                start, refilled = refill(cp, job, sub, ml, start, check, stats, abilities, dropped, empty,
+                                         lambda p: act.average_ws(p, enemy, ws, tp, 'melee', 'Damage dealt')[1][0])
+                if info is not None:
+                    info['refilled'] = refilled
             player0 = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(start), buffs=stats, abilities=abilities)
             now = act.average_ws(player0, enemy, ws, tp, 'melee', 'Damage dealt')
             dt_now = dt_of(player0)
             dreq = _dt_part(req)
-            rp, rm = dreq if dreq else (0, 0)
+            rp, rm = dreq if dreq else ((0, 0) if dt_named(path) else NO_DT_LIMIT)
             first = start
             if req:
-                first, reach = dt_start(cp, job, sub, ml, start, check, dreq or _with_meva((0, 0), req), abilities, stats)
+                first, reach = dt_start(cp, job, sub, ml, start, check, dreq or _with_meva((rp, rm), req), abilities, stats)
+                mark_filled(abilities, start, first)
                 if dreq:
                     rp, rm = reach
             first = keep_start(first, check, req)
             _keep_meva(cp, job, sub, ml, player0, first, stats, abilities, req, info)
             _keep_accuracy(cp, job, sub, ml, player0, first, stats, abilities, buffs, info)
             try:
-                best, _ = ws_mod.build_set(job.lower(), sub.lower(), ml, stats, abilities, enemy, ws, 'None', 'weapon skill', tp,
-                                           check, dict(first), rp, rm, 'Damage dealt', False, 0)
+                with _seeded(job, path, ws):
+                    best, _ = ws_mod.build_set(job.lower(), sub.lower(), ml, stats, abilities, enemy, ws, 'None', 'weapon skill', tp,
+                                               check, dict(first), rp, rm, 'Damage dealt', False, 0)
             except UnboundLocalError:                                  # (the same)
                 best = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(first), buffs=stats, abilities=abilities)
             after = act.average_ws(best, enemy, ws, tp, 'melee', 'Damage dealt')
+
+            def score(p):
+                o = act.average_ws(p, enemy, ws, tp, 'melee', 'Damage dealt')
+                return o[1][0], o
+            best, fixed = _no_double(cp, job, sub, ml, stats, abilities, check, best, empty, score, True, rp, rm)
+            after = fixed if fixed is not None else after
             dt_best = dt_of(best)
             if info is not None and info.get('meva'):
                 info['meva']['best'] = meva_of(best)
@@ -1074,8 +1758,51 @@ def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', m
     finally:
         os.chdir(cwd)
     if info is not None:
-        info.update({'now': dt_now, 'best': dt_best, 'asked': req})
+        info.update({'now': dt_now, 'best': dt_best, 'asked': req, 'dt_plus': dt_plus(best.gearset) if max(dt_best) > 0 else []})
     return best.gearset, after[1][0], now[1][0]
+
+
+def drop_items(check, first, names, empty, dropped=None):
+    """Take these items (by name) out of the search's options and out of its starting set (that slot is left Empty here: refill() then
+    puts his best other item there, so 'now' is never judged with a bare slot). Returns the new starting set; check is changed in place.
+    A slot left with no option keeps Empty. dropped (a dict) gets {slot: the name taken out}."""
+    names = {n for n in (names or ()) if n}
+    if not names:
+        return first
+    out = dict(first)
+    for slot in check:
+        kept = [x for x in check[slot] if x.get('Name') not in names]
+        check[slot] = kept or [empty]
+        if (out.get(slot) or {}).get('Name') in names:
+            if dropped is not None:
+                dropped[slot] = out[slot]['Name']
+            out[slot] = empty
+    return out
+
+
+def refill(cp, job, sub, ml, start, check, stats, abilities, dropped, empty, value):
+    """#19 (verify, 2026-12-20): each slot drop_items emptied gets the option it still has that scores best (value(player) -> number,
+    higher = better), one quick pass, so 'now' is judged with a real waist in place of Orpheus's Sash and a set that only differs there
+    shows no change. Returns (start, {slot: (name taken out, entry put in)}); a slot with no other option stays Empty."""
+    out, filled = dict(start), {}
+    for slot, gone in dropped.items():
+        other = _name(out.get(_PARTNER[slot])) if slot in _PARTNER else None
+        best = None
+        for e in check.get(slot, []):
+            if _name(e) == 'Empty' or (other and _name(e) == other and not two_ok(other)) or job.lower() not in e.get('Jobs', (job.lower(),)):
+                continue
+            trial = dict(out)
+            trial[slot] = e
+            try:
+                v = value(cp.create_player(job.lower(), sub.lower(), ml, gearset=trial, buffs=stats, abilities=abilities))
+            except Exception:                              # (wsdist trips over one odd item: the next one)
+                continue
+            if best is None or v > best[0]:
+                best = (v, e)
+        if best:
+            out[slot] = best[1]
+            filled[slot] = (gone, best[1])
+    return out, filled
 
 
 def ws_skill(ws):
@@ -1377,9 +2104,18 @@ def off_hand(entry, items):
     return entry
 
 
+class _WhatIf(list):
+    """_copies' ['Rank: 0'] when nothing says what rank that copy has: wsdist's R0 when it lists one, as before, but never built under
+    wsdist's ranks (_below_rank). An item that isn't in his inventory or wardrobes (a "What next?" or every-item pick, or gear he keeps in
+    the Mog Safe - Steward's augments read here cover only the inventory and wardrobes; 2026-12-19: Mirage Stole +2 as a what-if was judged
+    at rank 0 and never picked), or a saved file that doesn't mark the ranks it couldn't read (an older Steward, an xigear import:
+    checks.LAST_RAW_AWARE - a maxed Gazu Bracelets +1 was judged at rank 0 there, 2026-12-19)."""
+
+
 def _copies(iid):
     """The augments of each copy of an owned item Steward saw ([None] when it saw none). A ranked (Odyssey ...) piece without any, when the
-    saved bags have ranks (Steward 1.2.1+), is rank 0: ['Rank: 0']."""
+    saved bags have ranks (Steward 1.2.1+), is rank 0: ['Rank: 0'] - a _WhatIf (never under wsdist's ranks) unless the file marks the ranks
+    it couldn't read (Steward 1.2.3+) and the piece is in his inventory or wardrobes."""
     import checks
     got = checks.LAST_AUGS.get(iid)
     if got:
@@ -1387,7 +2123,9 @@ def _copies(iid):
     if iid in getattr(checks, 'LAST_UNREAD', ()):     # (Steward 1.2.3: item data nothing could read - its rank isn't known, so not counted as 0)
         return [None]
     if getattr(checks, 'LAST_RANKED', False):
-        return [['Rank: 0']]
+        counts = getattr(checks, 'LAST_COUNTS', None) or {}      # (none: no saved bags to tell - his, as before)
+        sure = getattr(checks, 'LAST_RAW_AWARE', False) and (not counts or iid in counts)
+        return [['Rank: 0'] if sure else _WhatIf(['Rank: 0'])]
     return [None]
 
 
@@ -1425,7 +2163,8 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
     """Everything for one weapon skill set: the options per slot (owned, this job, known to wsdist), the current set
     as wsdist sees it, locked slots (the weapon, items wsdist doesn't know). Returns (owned, current, notes).
     keep_range: (where, gear) of the instrument GearSwap leaves on when the set names no range (a Bard's engaged Linos).
-    off: [(where, gear)] off hand weapons for a set that names no sub (a /NIN Bard's dual wield off hand): the first that fits."""
+    off: [(where, gear)] off hand weapons for a set that names no sub (a /NIN Bard's dual wield off hand): the first that fits - or a
+    function (the main hand's entry) -> that list, when the off hand depends on the main (doctor._dw_sources, #2, 2026-12-19)."""
     import checks
     from gs_loader import SLOTS
     notes = []
@@ -1448,6 +2187,9 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
     if read:
         # (2026-11-29: gear wsdist doesn't list yet is read from the game's own text - its set bonus / latent lines aren't counted)
         notes.append(f"read from the game's item text (wsdist doesn't list it yet; set bonuses and latent effects not counted): {', '.join(read[:6])}")
+    low = rank_words(current.values())
+    if low:
+        notes.append(low)                                # (IN6, 2026-12-18: a piece under every rank wsdist lists was judged at wsdist's rank)
     # the weapon: the set's own, else the first weapon set with the right kind of weapon for this weapon skill
     skill = ws_skill(ws) if ws else None                 # (a TP set: any weapon from the weapon sets)
     only = ws_weapons_only(job, ws) if ws else None      # (Savage Blade on a Bard: Naegling or Kaja Sword only)
@@ -1498,11 +2240,13 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
     if off and 'sub' not in current and 'sub' not in locked and current.get('main') \
             and current['main'].get('Skill Type') not in TWO_HANDED + ('Hand-to-Hand',):
         # the set names no off hand: the one the file dual wields with, so a /NIN Bard's Savage Blade isn't judged single wield (with
-        # Fencer's TP Bonus she doesn't have while holding a knife). off: [(where, gear)], the first weapon that fits is used
-        for where, g in off:
+        # Fencer's TP Bonus she doesn't have while holding a knife). off: [(where, gear)], the first weapon that fits is used: never the
+        # main hand's own (one of each Rare weapon) or a two-handed one
+        for where, g in (off(current['main']) if callable(off) else off):
             se = entries_for(g['name'], items, index)
             e = se and pick_variant(se)
-            if e and e.get('Type') == 'Weapon' and e['Name'] != current['main']['Name'] and _can_use(job, e):
+            if e and e.get('Type') == 'Weapon' and e['Name'] != current['main']['Name'] and _can_use(job, e) \
+                    and e.get('Skill Type') not in TWO_HANDED + ('Hand-to-Hand',):
                 current['sub'] = pick_variant(se, g.get('augments') or _bag_augs(g['name'], items))
                 notes.append(f"off hand: {g['name']} ({where})")
                 break

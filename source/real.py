@@ -3,12 +3,14 @@ Real results in place of points (PLAN.md E1, 2026-11-14): what a set really does
 
   phalanx_hit(job, enh_skill_gear, phalanx_gear)   damage Phalanx takes off every hit, or None for a job whose Enhancing skill isn't listed here
   spell_of(path)                                    the enfeebling spell a set is named for, when its strength has a formula here
-  enfeeble(spell, skill_gear, mnd_gear, effect_gear, job, sub, enemy)   {'value', 'unit', 'cap', 'words'}
+  enfeeble(spell, skill_gear, mnd_gear, effect_gear, job, sub, enemy)   {'value', 'unit', 'cap', 'words', 'macc_skill', 'macc_mnd'}
+  landing_macc(spell, e)                            the magic accuracy the stats a formula replaces still give for landing (dstat_macc: dMND steps)
   basis(judge, focus, path, job)                    ('real' or 'points', a line for the tab)
 
 Formulas (RESEARCH.md "Real results, 2026-11-14"): BG Wiki's spell pages. Frazzle III / Distract III: exact. Slow II / Paralyze II: the pages give the
 lowest and highest value and the MND difference for each; a straight line between is assumed (said as "about").
 What still runs on points, and why: landing a spell needs the monster's Magic Evasion, which no source gives for the monsters in the list.
+So landing is points: magic accuracy gear, and (math audit #24, 2026-12-19) the magic accuracy the gear's Enfeebling skill and MND give.
 """
 import os
 import math
@@ -77,31 +79,51 @@ def _line(x, x0, x1, y0, y1):
     return y0 + (y1 - y0) * (x - x0) / (x1 - x0)
 
 
+def dstat_macc(d):
+    """Magic accuracy from the caster's stat minus the target's (BG Wiki Magic Accuracy, rev 2025-05-30): 1 for 1 within +/-10, 1 for 2
+    up to +/-30 (= +/-20), 1 for 4 up to +/-70 (= +/-30), nothing more past it. (The page gives no rounding: none here.)"""
+    a = abs(d)
+    m = a if a <= 10 else 10 + (a - 10) / 2 if a <= 30 else 20 + (a - 30) / 4 if a <= 70 else 30
+    return m if d >= 0 else -m
+
+
 def enfeeble(spell, skill_gear=0, mnd_gear=0, effect_gear=0, job='RDM', sub='', enemy=None):
-    """What the spell does when it lands, with this gear: {'value': number, 'unit', 'cap', 'words', 'dmnd', 'skill'}; None for a job without the spell.
-    "Enfeebling magic effect +n" gear multiplies it (n %); Saboteur is not counted (it's the same for every set)."""
+    """What the spell does when it lands, with this gear: {'value': number, 'unit', 'cap', 'words', 'dmnd', 'skill', 'macc_skill', 'macc_mnd'};
+    None for a job without the spell. "Enfeebling magic effect +n" gear multiplies it (n %); Saboteur is not counted (it's the same for every set).
+    macc_skill / macc_mnd: the magic accuracy the gear's Enfeebling skill and MND add for landing it (math audit #24, 2026-12-19; BG Wiki Magic
+    Accuracy: 1 skill = 1 magic accuracy, dMND by its steps - dstat_macc. MND for all four: Slow II / Paralyze II are white magic, and Frazzle III /
+    Distract III use dMND, not dINT, their pages say)."""
     job = (job or '').upper()
     if job not in ENF_BASE or spell not in SPELLS.values():
         return None
     skill = ENF_BASE[job] + skill_gear
-    dmnd = base_mnd(job, sub) + mnd_gear - enemy_stat('MND', enemy)
+    dmnd0 = base_mnd(job, sub) - enemy_stat('MND', enemy)
+    dmnd = dmnd0 + mnd_gear
     mult = 1 + effect_gear / 100
     who = enemy or ENEMY
+    acc = {'macc_skill': skill_gear, 'macc_mnd': round(dstat_macc(dmnd) - dstat_macc(dmnd0), 2)}
     if spell in ('Frazzle III', 'Distract III'):
         start = 205 if spell == 'Frazzle III' else 190
         raw = min(130, max(0, math.floor(6 / 21 * (skill - start))) + max(0, min(10, math.floor(dmnd / 5))))
         v = math.floor(raw * mult)
         what = 'Magic Evasion' if spell == 'Frazzle III' else 'Evasion'
-        return {'value': v, 'unit': what, 'cap': 130, 'dmnd': dmnd, 'skill': skill, 'capped': raw >= 130,
-                'words': f"{spell}: {what} -{v} on {who}" + (' (130 before effect gear is the most)' if raw >= 130 else f' (skill {skill}, 130 before effect gear is the most)')}
+        return dict(acc, value=v, unit=what, cap=130, dmnd=dmnd, skill=skill, capped=raw >= 130,
+                    words=f"{spell}: {what} -{v} on {who}" + (' (130 before effect gear is the most)' if raw >= 130 else f' (skill {skill}, 130 before effect gear is the most)'))
     if spell == 'Slow II':
         raw = _line(dmnd, -75, 75, 16.5, 39.1)
     else:
         raw = _line(dmnd, -40, 40, 14.0, 34.0)
     v = round(raw * mult, 1)
     top = 75 if spell == 'Slow II' else 40
-    return {'value': v, 'unit': '%', 'cap': None, 'dmnd': dmnd, 'skill': skill, 'capped': dmnd >= top,
-            'words': f"{spell}: about {v} % on {who} (your MND {dmnd:+d} against its MND" + (': more MND adds nothing)' if dmnd >= top else f', the most at +{top})')}
+    return dict(acc, value=v, unit='%', cap=None, dmnd=dmnd, skill=skill, capped=dmnd >= top,
+                words=f"{spell}: about {v} % on {who} (your MND {dmnd:+d} against its MND" + (': more MND adds nothing)' if dmnd >= top else f', the most at +{top})'))
+
+
+def landing_macc(spell, e):
+    """The magic accuracy (for landing it) that the stats a real formula takes the place of would otherwise lose: their points are dropped
+    (REPLACES), so it is given back here. Slow II / Paralyze II keep Enfeebling skill's points, so only MND's part comes back for them."""
+    gone = REPLACES.get(spell, ())
+    return (e.get('macc_skill', 0) if 'enf_skill' in gone else 0) + (e.get('macc_mnd', 0) if 'MND' in gone else 0)
 
 
 # which stats the formula stands in for (their points are dropped), and how much one unit of the real number weighs against the points that stay
@@ -120,7 +142,13 @@ _ACC = {}
 
 def acc_base(job, sub, weapons):
     """{'melee', 'ranged', 'cap_melee', 'evasion', 'buffs'} with only these weapons on ((slot, item name) pairs), or None when wsdist can't say."""
-    key = ((job or '').upper(), (sub or '').upper(), tuple(sorted(weapons)), repr(BUFFS), ENEMY)
+    try:                    # (his merits and master level are part of the key: a switch of character never reuses another's result)
+        import merits
+        import checks
+        mine = (repr(sorted(merits.wsdist_delta((job or '').upper()).items())), checks.ml_for((job or '').upper()))
+    except Exception:
+        mine = None
+    key = ((job or '').upper(), (sub or '').upper(), tuple(sorted(weapons)), repr(BUFFS), ENEMY, mine)
     if key in _ACC:
         return _ACC[key]
     out = None
@@ -138,12 +166,12 @@ def acc_base(job, sub, weapons):
                 start[W.SLOT_MAP[slot]] = W.pick_variant(e)
                 if slot == 'main':
                     main_skill = start['main'].get('Skill Type')
-        stats, debuffs, _am = W.buff_stats(BUFFS)
+        stats, debuffs, _am = W.buff_stats(BUFFS, key[0])          # (with the job: his own merits count, math audit #6)
         cwd = os.getcwd()
         os.chdir(W.WS_DIR)
         try:
             with contextlib.redirect_stdout(io.StringIO()):
-                p = cp.create_player(key[0].lower(), (key[1] or 'war').lower(), 20, gearset=start, buffs=stats, abilities={})
+                p = cp.create_player(key[0].lower(), (key[1] or 'war').lower(), mine[1] if mine else 20, gearset=start, buffs=stats, abilities={})
         finally:
             os.chdir(cwd)
         two = main_skill in ('Great Sword', 'Great Axe', 'Scythe', 'Polearm', 'Great Katana', 'Staff')
@@ -181,6 +209,12 @@ def hit(kind, base, gear, extra=0):
 
 
 REAL_FOCUS = ('Fast cast', 'Dread Spikes', 'Snapshot', 'Treasure Hunter', 'Blood Pact delay', 'Phantom Roll')
+# worked out in job_sets (math audit #13 / #15, 2026-12-18): Stoneskin's HP; the recast of spells whose strength gear can't change (Stun stays
+# points: magic accuracy decides it)
+RECAST_FOCI = ('Spell recast', 'Utsusemi', 'Blue magic: buffs')
+STONESKIN_LINE = ('Scored by real results: the HP Stoneskin absorbs (skill + 3 x MND - 190 up to 350, Stoneskin+ gear past it to 475), then interruption '
+                  'down and damage taken.')
+RECAST_LINE = 'Scored by real results: the recast gear haste and Fast Cast (at half) cut, then damage taken.'
 
 
 def basis(judge, focus, path='', job=''):
@@ -194,11 +228,13 @@ def basis(judge, focus, path='', job=''):
         return 'real', 'Scored by real results: damage simulated against the monster you picked (wsdist).'
     if judge == 'pld' and f.startswith('Phalanx'):
         return 'real', 'Scored by real results: the damage Phalanx takes off each hit (Enhancing skill steps + Phalanx gear).'
+    if judge in ('pld', 'job') and f == 'Stoneskin':          # (job_sets.stoneskin: math audit #13)
+        return 'real', STONESKIN_LINE
     if judge == 'job':
         sp = spell_of(path)
         if sp and job in ENF_BASE and f.startswith('Enfeebling') and f != 'Enfeebling (accuracy)':
-            return 'real', (f"Scored by real results: what {sp} does to the monster you picked (BG Wiki's formula). Landing it is still points: no source "
-                            "gives the monster's Magic Evasion.")
+            return 'real', (f"Scored by real results: what {sp} does to the monster you picked (BG Wiki's formula). Landing it is still points (no source "
+                            "gives the monster's Magic Evasion): magic accuracy, with what Enfeebling skill (1 for 1) and MND (in steps) add to it.")
         if f.startswith('Ranged shots') or f == 'Steps':
             return 'real', ("Scored by real results where wsdist is there: how often you hit the monster you picked (accuracy against its Evasion, "
                             "with the buffs you set); accuracy past the cap counts for nothing.")
@@ -208,6 +244,11 @@ def basis(judge, focus, path='', job=''):
             return 'real', 'Scored by real results: casting time cut, against the 80 % cap.'
         if f in ('Cure', 'Curaga', 'Cure (self)', 'Waltz') or f.startswith(('Cure', 'Curaga')):
             return 'real', 'Scored by real results: HP healed by the spell.'
+        if f.startswith('Blue magic: cures'):                # (healing.BLUE: math audit #10)
+            return 'real', ("Scored by real results: HP healed by the spell (Magic Fruit unless the set names another blue cure), by BG Wiki's "
+                            "blue magic cure formula.")
+        if f in RECAST_FOCI:                                  # (job_sets.recast_cut: math audit #15)
+            return 'real', RECAST_LINE
         if f in REAL_FOCUS:
             return 'real', 'Scored by real results: the number the game uses, against its cap.'
         if any(w in f.lower() for w in ('enfeebl', 'accuracy', 'stun', 'absorb', 'flash', 'impact', 'songs: enfeeble')):

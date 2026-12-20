@@ -77,11 +77,12 @@ RX = [(k, re.compile(rx)) for k, rx in [
     ('div_skill', r'Divine magic skill ?\+(\d+)'), ('ele_skill', r'Elemental magic skill ?\+(\d+)'), ('nin_skill', r'Ninjutsu skill ?\+(\d+)'), ('nin_dmg', r'Ninjutsu damage ?\+(\d+)'), ('blue_skill', r'Blue magic skill ?\+(\d+)'),
     ('sing', r'Singing skill ?\+(\d+)'), ('instr', r'(?:String|Wind) instrument skill ?\+(\d+)'), ('songs', r'All songs ?\+(\d+)'), ('song_dur', r'Song (?:effect )?duration ?\+(\d+)'), ('song_fast', r'Song spellcasting time ?-(\d+)'),
     ('geo_skill', r'Geomancy skill ?\+(\d+)'), ('geomancy', r'\bGeomancy ?\+(\d+)'), ('bell', r'Handbell skill ?\+(\d+)'), ('indi_dur', r'"?Indicolure"? (?:spell |effect )?duration ?\+(\d+)'), ('smn_skill', r'Summoning magic skill ?\+(\d+)'),
-    ('bp1', r'"Blood Pact" ability delay ?-(\d+)'), ('bp2', r'"Blood Pact" ability delay II ?-(\d+)'), ('perp', r'Avatar perpetuation cost ?-(\d+)'), ('th', r'"Treasure Hunter" ?\+(\d+)'), ('roll', r'"Phantom Roll" ?\+ ?(\d+)(?! *%)|(?<!")Phantom Roll ?\+(\d+)'),
+    ('bp1', r'"?Blood Pact"? (?:ability delay|ab\. ?del\.|recast time) ?-(\d+)'), ('bp2', r'"?Blood Pact"? (?:ability delay|ab\. ?del\.|recast time) II ?-(\d+)'), ('perp', r'Avatar perpetuation cost ?-(\d+)'), ('th', r'"Treasure Hunter" ?\+(\d+)'), ('roll', r'"Phantom Roll" ?\+ ?(\d+)(?! *%)|(?<!")Phantom Roll ?\+(\d+)'),
     ('qd', r'"Quick Draw" ?\+(\d+)'), ('snap', r'"Snapshot" ?\+(\d+)'), ('rapid', r'"Rapid Shot" ?\+(\d+)'), ('trueshot', r'"True Shot" ?\+(\d+)'), ('recycle', r'"Recycle" ?\+(\d+)'), ('drain', r'"Drain" and "Aspir" potency ?\+(\d+)'),
     ('dual', r'"Dual Wield" ?\+(\d+)'),
 ]]
 AV_RX = re.compile(r'(?:Avatar|Pet):')
+BP_DMG_RX = re.compile(r'"?Blood Pact"? (?:ability )?(?:damage|Dmg\.?) ?\+ ?(\d+)', re.I)
 
 
 def parse(text):
@@ -98,10 +99,22 @@ def parse(text):
         rest = text[m.end():]
         c = re.search(r'\bSet:|Latent effect|Unity Ranking:|Wyvern:|Automaton:|Enchantment:', rest)
         part = rest[:c.start()] if c else rest
+        nxt = AV_RX.search(part)                     # ("Pet: Mag. Acc.+19 Pet: "Mag.Atk.Bns."+30": each part once, not counted again)
+        if nxt:
+            part = part[:nxt.start()]
         for k, rx in pup.PET_RX:
             n = sum(int(x) for x in rx.findall(part))
             if n:
                 out['ava_' + k] = out.get('ava_' + k, 0) + n
+    # Blood Pact damage, wherever the text puts it: Avatar: "Blood Pact" damage +10, an augment's Blood Pact Dmg.+8,
+    # Epitaph's "Blood Pact" ability damage +16 (2026-12-12: the Avatar: ones were missed, so no SMN piece got credit for it)
+    n = sum(int(x) for x in BP_DMG_RX.findall(text))
+    if n:
+        out['bp_dmg'] = n
+    # Epitaph, Sancus Sachet: "Avatar: Lv. 119" - the avatar fights at level 119 instead of 99 (BG Wiki Avatar): 20 levels
+    m = re.search(r'Avatar: Lv\. ?(1\d\d)\b', text)
+    if m and int(m.group(1)) > 99:
+        out['ava_lvl'] = out.get('ava_lvl', 0) + int(m.group(1)) - 99
     return out
 
 
@@ -112,11 +125,13 @@ POINTS = {
     'burst': {'mbb': 12, 'mbb2': 16, 'matk': 3, 'mdmg': 1.5, 'INT': 1.5, 'macc': 0.8, 'ele_skill': 0.5},
     'enfeeble': {'macc': 1.5, 'enf_skill': 1.2, 'MND': 1.2, 'INT': 0.8},
     'enhancing': {'enh_dur': 8, 'enh_skill': 2, 'conserve': 0.5, 'MND': 0.2},
-    'stoneskin': {'enh_skill': 1, 'MND': 2, 'sird': 1, 'conserve': 0.5},
+    # (Stoneskin and status removal sets are made by job_sets' real formulas - how='job' in plan_magic, math audit #13 / #15; these points
+    #  follow them: a main-job caster is at the 350 cap with no gear, so Stoneskin+ gear; gear haste counts in full, Fast Cast at half)
+    'stoneskin': {'ss': 2, 'sird': 1.5, 'dt': 1, 'pdt': 0.5, 'mdt': 0.5, 'enh_dur': 0.3, 'conserve': 0.2},
     'aquaveil': {'sird': 5, 'enh_skill': 0.5},
     # -na spells and Erase: nothing in gear makes them work better, so they want to be ready again soon (BG Wiki: Fast Cast and gear
     # haste cut the recast; gear haste stops at 26 %), then cost less
-    'statusremoval': {'fast': 4, 'haste': 4, 'conserve': 0.3},
+    'statusremoval': {'fast': 2, 'haste': 4, 'conserve': 0.3},
     'dark': {'drain': 6, 'dark_skill': 2, 'macc': 1, 'INT': 0.8},
     'divine': {'div_skill': 2, 'MND': 1.5, 'macc': 1, 'matk': 2, 'mdmg': 1},
     'ninjutsu': {'nin_dmg': 1, 'nin_skill': 2, 'matk': 3, 'mdmg': 1.5, 'INT': 1, 'macc': 1},
@@ -131,8 +146,11 @@ POINTS = {
     'geomancy': {'geomancy': 30, 'geo_skill': 2, 'bell': 2, 'indi_dur': 2, 'conserve': 1},
     'summon': {'smn_skill': 2, 'perp': 10, 'bp1': 5, 'bp2': 5, 'MP': 0.02},
     'bpcast': {'bp1': 20, 'bp2': 20, 'smn_skill': 0.2},
-    'bpphys': {'ava_att': 2, 'ava_acc': 1.5, 'ava_lvl': 40, 'ava_da': 6, 'ava_crit': 4, 'smn_skill': 0.5},
-    'bpmagic': {'ava_matk': 3, 'ava_macc': 1.5, 'ava_lvl': 40, 'smn_skill': 0.5},
+    # (Blood Pact damage: physical pacts as job_sets weighs it; magic pacts 1 BP damage = about 2.5 pet Magic Atk. Bonus (FFXIAH, Frod's list))
+    'bpphys': {'ava_att': 2, 'ava_acc': 1.5, 'ava_lvl': 40, 'ava_da': 6, 'ava_crit': 4, 'bp_dmg': 3, 'smn_skill': 0.5},
+    'bpmagic': {'ava_matk': 3, 'ava_macc': 1.5, 'ava_lvl': 40, 'bp_dmg': 7.5, 'smn_skill': 0.5},
+    'bpward': {'smn_skill': 3, 'ava_lvl': 10, 'MP': 0.01},
+    'bpdebuff': {'ava_macc': 3, 'smn_skill': 2, 'ava_lvl': 40},
     'ready': {'pet_att': 2, 'pet_acc': 1.5, 'pet_lvl': 40, 'pet_da': 5, 'pet_haste': 3, 'pet_matk': 1},
     'waltz': {},
     'roll': {'roll': 30, 'fast': 0.1},
@@ -171,12 +189,12 @@ def plan_magic(job, sub):
     if job in ('WHM', 'SCH') or sub == 'WHM':
         add('sets.midcast.Cursna', 'Cursna', 'cursna', 'healing')
     if job in ('WHM', 'SCH', 'RDM') or sub in ('WHM', 'SCH', 'RDM'):
-        add('sets.midcast.StatusRemoval', 'Status removal: -na spells and Erase (ready again soon)', 'statusremoval')
+        add('sets.midcast.StatusRemoval', 'Status removal: -na spells and Erase (ready again soon)', 'statusremoval', 'job')
     if job in ('WHM', 'SCH'):
         add('sets.midcast.Regen', 'Regen', 'regen', 'healing')
     if job in ('WHM', 'RDM', 'SCH', 'RUN', 'PLD') or sub in ('WHM', 'RDM', 'SCH'):
         add('sets.midcast["Enhancing Magic"]', 'Enhancing magic: duration and skill', 'enhancing')
-        add('sets.midcast.Stoneskin', 'Stoneskin', 'stoneskin')
+        add('sets.midcast.Stoneskin', 'Stoneskin', 'stoneskin', 'job')
     if job in ('WHM', 'RDM', 'SCH', 'NIN', 'RUN', 'PLD', 'BLU'):
         add('sets.midcast.Aquaveil', 'Aquaveil: spells not interrupted', 'aquaveil') if job in ('WHM', 'RDM', 'SCH', 'RUN') else None
     if job in ('WHM', 'RDM', 'SCH', 'BLM', 'GEO', 'DRK', 'BRD'):
@@ -202,9 +220,12 @@ def plan_magic(job, sub):
         add('sets.midcast.Geomancy', 'Geomancy', 'geomancy')
     if job == 'SMN':
         add('sets.midcast["Summoning Magic"]', 'Summoning, and with an avatar out', 'summon')
-        add('sets.precast.BloodPactRage', 'Starting a Blood Pact', 'bpcast')
-        add('sets.midcast.Pet.BloodPactRage', 'Physical Blood Pacts', 'bpphys')
-        add('sets.midcast.Pet.BloodPactWard', 'Magic Blood Pacts', 'bpmagic')
+        # (2026-12-12: BloodPactWard is the wards' set - buffs and debuffs - not magic pacts; the library and the file below pick these four)
+        add('sets.precast.BloodPactRage', 'Starting a Blood Pact (delay)', 'bpcast')
+        add('sets.midcast.Pet.PhysicalBloodPact', 'Physical Blood Pacts: Predator Claws, Volt Strike, Rush ...', 'bpphys')
+        add('sets.midcast.Pet.MagicalBloodPact', 'Magic Blood Pacts: Meteor Strike, Flaming Crush, Thunderstorm ...', 'bpmagic')
+        add('sets.midcast.Pet.BloodPactWard', 'Wards (buffs): Summoning skill', 'bpward')
+        add('sets.midcast.Pet.DebuffBloodPact', 'Debuff wards: avatar magic accuracy', 'bpdebuff')
     return out
 
 
@@ -532,6 +553,15 @@ def _brd_tp_gear(gear, ctx):
     return _brd_hands(pick, ctx) if pick else gear
 
 
+def _dt_more(info):
+    """'you take 5 % more damage in this set (Ratri ...)' when a created weapon skill / TP set has damage taken + gear (S2 / #12)."""
+    try:
+        import doctor
+        return doctor.dt_plus_note(info)
+    except Exception:
+        return []
+
+
 def build_one(rec, ctx):
     """One set's gear ({slot: name or {name, augments}}) and a line about it. ctx: job, sub, main (name), off, cands, counts, items, data, owned_ids, index, buffs, enemy, W."""
     how = rec['how']
@@ -566,7 +596,8 @@ def build_one(rec, ctx):
         base = healing.defaults(job, sub)
         spell = healing.spell_for_set(kind, rec['path'], job, sub)
         best, val, _ = healing.build(kind, cands, wield, base, job, sub, spell=spell, keep_weapons=fixed, counts=counts)
-        return _names({s: c for s, c in best.items() if s not in ('main', 'sub') or not fixed}), f"{healing.KINDS[kind]['title']}: {healing.fmt_value(kind, val)}"
+        label = spell if spell in healing.BLUE else healing.KINDS[kind]['title']       # (a Blue Mage's cure set: Magic Fruit's HP, math audit #10)
+        return _names({s: c for s, c in best.items() if s not in ('main', 'sub') or not fixed}), f"{label}: {healing.fmt_value(kind, val)}"
     if how == 'job':
         # (a set the complete Mote file names: job_sets judges it by its name - an ability, a buff, Doom, Treasure Hunter ...; empty when
         # none of his gear does anything for it, and then the file doesn't write it: Mote uses the set above it)
@@ -600,7 +631,8 @@ def build_one(rec, ctx):
             if ctx.get('off'):
                 gear['sub'] = {'name': ctx['off'], 'augments': [], 'bag': None}
         owned, cur, _n = magic.plan(job, sub, gear, [], ctx['owned_ids'], items, ctx['index'], free=job in MAGES)
-        best, dmg, _ = magic.best_set(job, sub, spell, owned, cur, enemy_name=ctx['enemy'], buffs=ctx['buffs'], opts=opts)
+        best, dmg, _ = magic.best_set(job, sub, spell, owned, cur, enemy_name=ctx['enemy'], buffs=ctx['buffs'], opts=opts,
+                                      path=rec.get('path'))          # (the new set's name: its seed and damage taken rule - #12 / #18)
         out = {}
         for slot, e in best.items():
             gs = W.GS_SLOT.get(slot)
@@ -664,7 +696,10 @@ def build_one(rec, ctx):
             owned, cur, _n, _s = W.plan_ws(job, sub, use, {'main': {'name': stand_in, 'augments': [], 'bag': None}}, [], own, items, index)
             if 'main' not in cur:
                 return {}, f'no weapon for {use} in your bags'
-        best, dmg, _ = W.best_ws_set(job, sub, use, owned, cur, tp=ctx.get('tp', 1500), enemy_name=enemy, buffs=buffs)
+        info = {}
+        best, dmg, _ = W.best_ws_set(job, sub, use, owned, cur, tp=ctx.get('tp', 1500), enemy_name=enemy, buffs=buffs, info=info,
+                                     path=rec.get('path'))       # (the new set's name: a set named for damage taken keeps 0 / 0 - #12, #18)
+        more = ''.join('; ' + x for x in _dt_more(info))
         out = gs_slots(best, W, items)
         if inst:
             out['range'] = healing.gs_name(inst)
@@ -672,10 +707,10 @@ def build_one(rec, ctx):
             for s in ('main', 'sub'):                   # (the set names no weapon: the one in your hands stays)
                 out.pop(s, None)
         if stand_in:
-            return out, f"{use}: for later, judged with a {stand_in} (you have no weapon for it yet)"
+            return out, f"{use}: for later, judged with a {stand_in} (you have no weapon for it yet){more}"
         if later:
-            return out, f"{use}: for later, {dmg:,.0f} with your {cur['main']['Name2']}"
-        return out, f"{use}: {dmg:,.0f} with {cur['main']['Name2']}"
+            return out, f"{use}: for later, {dmg:,.0f} with your {cur['main']['Name2']}{more}"
+        return out, f"{use}: {dmg:,.0f} with {cur['main']['Name2']}{more}"
     inst = None
     if job == 'BRD':
         gear = _brd_tp_gear(gear, ctx)
@@ -700,8 +735,10 @@ def build_one(rec, ctx):
             if ents and wslot and s not in ('main', 'sub'):
                 cur = dict(cur, **{wslot: W.pick_variant(ents, c.get('augments'))})
     info = {}
-    best, val, _ = W.best_tp_set(job, sub, owned, cur, enemy_name=enemy, req=req, info=info, buffs=spec)
+    best, val, _ = W.best_tp_set(job, sub, owned, cur, enemy_name=enemy, req=req, info=info, buffs=spec,
+                                 path=rec.get('path'))           # (the new set's name: no damage taken limit unless it is named for it - #12)
     word = {'time': f'{val:.1f} s to a weapon skill', 'dps': f'{val:,.0f} damage a second', 'damage': f'{val:,.0f} a round'}.get(info.get('metric', 'time'))
+    word += ''.join('; ' + x for x in _dt_more(info))
     out = gs_slots(best, W, items)
     if inst:
         out['range'] = healing.gs_name(inst)
@@ -928,10 +965,22 @@ function pet_status_change(new, old)
     equip(rest_set())
 end
 
+-- Blood Pacts: the pact's own set, else magic / physical, debuff / ward
+local function names(t) local o = {{}} for n in t:gmatch('[^,]+') do o[n] = true end return o end
+local magic_bp = names('Inferno,Earthen Fury,Tidal Wave,Aerial Blast,Diamond Dust,Judgment Bolt,Searing Light,Howling Moon,Ruinous Omen,'
+    .. 'Fire II,Stone II,Water II,Aero II,Blizzard II,Thunder II,Fire IV,Stone IV,Water IV,Aero IV,Blizzard IV,Thunder IV,Thunderspark,'
+    .. 'Burning Strike,Meteorite,Nether Blast,Flaming Crush,Meteor Strike,Heavenly Strike,Wind Blade,Geocrush,Grand Fall,Thunderstorm,'
+    .. 'Holy Mist,Lunar Bay,Night Terror,Level ? Holy,Conflag Strike,Zantetsuken,Sonic Buffet,Tornado II,Impact')
+local debuff_bp = names('Lunar Cry,Mewing Lullaby,Nightmare,Lunar Roar,Slowga,Ultimate Terror,Sleepga,Eerie Eye,Tidal Roar,Diamond Storm,'
+    .. 'Shock Squall,Pavor Nocturnus,Somnolence,Bitter Elegy')
+
 function pet_midcast(spell)
     local s = sets.midcast.Pet
     if type(s) ~= 'table' then return end
-    local g = pick(s, spell.type, 'PetWSGear', 'Ready')
+    local g = s[spell.english]
+    if not g and spell.type == 'BloodPactRage' then g = magic_bp[spell.english] and s.MagicalBloodPact or s.PhysicalBloodPact
+    elseif not g and spell.type == 'BloodPactWard' then g = debuff_bp[spell.english] and s.DebuffBloodPact or s.BloodPactWard end
+    g = g or pick(s, spell.type, 'PetWSGear', 'Ready')
     if g then equip(g) end
 end
 

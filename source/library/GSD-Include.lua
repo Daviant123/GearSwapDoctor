@@ -21,7 +21,7 @@ Written for GearSwap Doctor; set names follow the usual GearSwap style (Mote's o
 Updated by GearSwap Doctor: don't edit it - your files are the job file and the _rules file.
 ]]
 
-GSD_VERSION = 5
+GSD_VERSION = 6
 
 if type(gsd) == 'table' and gsd.install and gsd.cfg then gsd_feat, gsd = gsd, nil end   -- (the Doctor's features file was read first: it keeps its own table)
 gsd = gsd or {}

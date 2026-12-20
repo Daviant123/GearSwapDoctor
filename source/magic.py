@@ -146,9 +146,63 @@ def blue_cast(player, enemy, spell_name, input_metric='Damage dealt'):
     return dmg, [dmg, tp, 1]
 
 
+# ---- landing the spell (math audit #9, 2026-12-20): the monster's Magic Evasion (gsd_enemies.meva, wsdist_runner._enemy) against the magic
+# accuracy wsdist counts for the spell. BG Wiki "Magic Hit Rate": 50 % + dMAcc (dMAcc >= 0), 50 % + dMAcc / 2 below, cap 95 %; wsdist's own
+# get_magic_hit_rate (floor 0 %), and Magic Evasion 0 means every spell lands (wsdist's way).
+KEEP_MACC = 'GSD keep magic accuracy'
+
+
+def spell_macc(player, enemy, spell):
+    """The magic accuracy wsdist uses for this spell: gear + main hand's Magic Accuracy skill + the spell's skill (Blue / Elemental) + dINT,
+    plus 100 and Magic Burst Accuracy for a burst, Helix Magic Accuracy for a helix (as actions.cast_spell and blue_cast add them)."""
+    import nuking
+    st, es = player.stats, enemy.stats
+    macc = st.get('Magic Accuracy', 0) + st.get('main Magic Accuracy Skill', 0)
+    macc += st.get('Blue Magic Skill', 0) if spell in BLUE else st.get('Elemental Magic Skill', 0)
+    macc += nuking.get_dstat_macc(st.get('INT', 0), es.get('INT', 0))
+    if spell in HELIX:
+        macc += st.get('Helix Magic Accuracy', 0)
+    if (getattr(player, 'abilities', None) or {}).get('Magic Burst'):
+        macc += 100 + st.get('Magic Burst Accuracy', 0)
+    return macc
+
+
+def hit_rate(macc, meva):
+    """wsdist's magic hit rate (0-0.95); 1.0 when the monster has no Magic Evasion."""
+    if not meva or meva <= 0:
+        return 1.0
+    import nuking
+    return nuking.get_magic_hit_rate(macc, meva)
+
+
+def landing(player, enemy, spell):
+    """{'macc', 'meva', 'hit' (%), 'damage' (% of an unresisted cast, on average)} for the notes."""
+    import nuking
+    macc = spell_macc(player, enemy, spell)
+    meva = enemy.stats.get('Magic Evasion', 0)
+    h = hit_rate(macc, meva)
+    return {'macc': int(macc), 'meva': int(meva), 'hit': round(h * 100), 'damage': round(nuking.get_resist_state_average(h) * 100)}
+
+
+def landing_words(now, best=None, enemy_name=None):
+    """'lands 57 % of the time (magic accuracy 915 vs Magic Evasion 908, an estimate)' - '' when the monster has no Magic Evasion."""
+    if not now or not now.get('meva'):
+        return ''
+    import gsd_enemies
+    how = gsd_enemies.meva(enemy_name)[1] if enemy_name else 'estimate'
+    tag = 'your number' if how == 'yours' else 'an estimate'
+    out = f"lands unresisted {now['hit']} % of the time (magic accuracy {now['macc']:,} vs Magic Evasion {now['meva']:,}, {tag})"
+    if best and best.get('macc') != now.get('macc'):
+        out += f" -> {best['hit']} % (magic accuracy {best['macc']:,})"
+    if (best or now)['hit'] <= 0:
+        out += ': every cast is cut to 1/8, so more magic accuracy only helps once you get close'
+    return out
+
+
 def _hook():
     """wsdist's set builder works out spells with its own cast_spell: a blue spell goes to blue_cast instead (no file of wsdist's
-    changes for this; the updater's fix only names blue spells 'Blue Magic' in build_set, using BLUE from here)."""
+    changes for this; the updater's fix only names blue spells 'Blue Magic' in build_set, using BLUE from here). A magic accuracy floor
+    (abilities[KEEP_MACC], #9) scores a set under it below any real set, closer = better, so the search climbs to it (like KEEP_ACC)."""
     import wsdist_runner as W
     mods = W._wsdist()
     ws = mods['wsdist']
@@ -157,6 +211,12 @@ def _hook():
     orig = ws.cast_spell
 
     def cast(player, enemy, spell_name, spell_type, input_metric):
+        floor = (getattr(player, 'abilities', None) or {}).get(KEEP_MACC)
+        if floor:
+            gap = floor - spell_macc(player, enemy, spell_name)
+            if gap > 0.01:
+                low = 0.001 * (1 + 1 / (1 + gap))
+                return low, [low, 0, 1]
         if spell_name in BLUE:
             return blue_cast(player, enemy, spell_name, input_metric)
         return orig(player, enemy, spell_name, spell_type, input_metric)
@@ -303,12 +363,19 @@ def element_of(spell):
     return None
 
 
+def orpheus_yalms(job):
+    """#19: the distance Orpheus's Sash is judged at for this job's spells - a mage free-nukes from afar, a Blue Mage casts at melee range."""
+    import wsdist_runner as W
+    return W.ORPHEUS_YALMS['melee' if job == 'BLU' else 'nuke']
+
+
 def abilities(job, spell, burst=False, storm='None', ebullience=False, klimaform=False, extra=None):
     """wsdist's abilities for a spell: the burst, a SCH's storm / Ebullience / Klimaform. (wsdist's spell maths reads the enemy's
     resist rank as '100%' and the like: 0 makes it stop.)"""
     import wsdist_runner as W
     out = W._abilities(0, ())
     out['Enemy Resist Rank'] = '100%'
+    out[W.ORPHEUS_KEY] = orpheus_yalms(job)
     out['Magic Burst'] = bool(burst)
     out['Storm spell'] = storm or 'None'
     if job == 'SCH':
@@ -339,6 +406,16 @@ def free_weapons(job):
     return job in ('BLM', 'SCH', 'GEO', 'WHM')
 
 
+def can_dual_wield(job, sub):
+    """wsdist's own rule (build_set): a weapon may go in the off hand only for NIN / DNC / THF / BLU, or with /NIN or /DNC."""
+    return str(job).upper() in ('NIN', 'DNC', 'THF', 'BLU') or str(sub).upper() in ('NIN', 'DNC')
+
+
+def _empty():
+    import wsdist_runner as W
+    return W._wsdist()['gear'].Empty
+
+
 def plan(job, sub, gear, weapon_sets, owned_ids, items, index, free=None):
     """(owned {wsdist slot: [entries]}, current {wsdist slot: entry}, notes): plan_ws for a spell, with the weapons opened up for a
     mage (any owned weapon / grip / shield this job can use, wsdist keeps a staff with a grip)."""
@@ -359,12 +436,19 @@ def plan(job, sub, gear, weapon_sets, owned_ids, items, index, free=None):
                 ents = W.entries_for(it['en'], items, index)
                 if not ents:
                     continue
-                e = W.pick_variant(ents)
-                if job.lower() in e.get('Jobs', []) and e['Name2'] not in seen:
-                    seen.add(e['Name2'])
-                    opts.append(e)
+                for augs in W._copies(iid):              # (his own copies - their ranks / augments - as plan_ws does for armor:
+                    e = W.pick_variant(ents, augs)       #  not wsdist's best copy, 2026-12-09: his R0 Mpaca's Staff showed as R30)
+                    if job.lower() in e.get('Jobs', []) and e['Name2'] not in seen:
+                        seen.add(e['Name2'])
+                        opts.append(e)
             if cur.get(slot) and cur[slot]['Name2'] not in seen:
                 opts.append(cur[slot])
+            if slot == 'sub' and not can_dual_wield(job, sub):
+                # (2026-12-09: a SCH's off hand offered only clubs. wsdist starts from a random pick per slot and throws out every
+                #  set with a weapon in the off hand of a job that can't dual wield: it then found nothing and said "already the
+                #  best". Off hand: grips, shields - or nothing, so a staff can go without a grip wsdist doesn't know.)
+                opts = [e for e in opts if e.get('Type') in ('Grip', 'Shield')]
+                opts.append(_empty())
             owned[slot] = opts or ([cur[slot]] if cur.get(slot) else [])
         notes.append('the weapons may change too (a mage keeps no TP)')
     return owned, cur, notes
@@ -396,6 +480,7 @@ def value(job, sub, spell, current, enemy_name='Apex Toad', ml=None, buffs=None,
             dmg = _cast(mods['actions'], p, enemy, spell)
             if info is not None:
                 info['now'] = W.dt_of(p)
+                info['landing'] = {'now': landing(p, enemy, spell)}
     finally:
         os.chdir(cwd)
     return dmg[1][0]
@@ -405,9 +490,12 @@ def _spell_type(spell):
     return 'Blue Magic' if spell in _blue_names() else 'Elemental Magic'
 
 
-def best_set(job, sub, spell, owned, current, enemy_name='Apex Toad', ml=None, req=None, info=None, buffs=None, opts=None):
+def best_set(job, sub, spell, owned, current, enemy_name='Apex Toad', ml=None, req=None, info=None, buffs=None, opts=None, path=None,
+             exclude=()):
     """(best {wsdist slot: entry}, its damage, the damage now): wsdist's build_set for a spell, from the gear he owns. req: the
-    damage taken it must have (wsdist_runner.dt_requirement)."""
+    damage taken it must have (wsdist_runner.dt_requirement); req.macc: the magic accuracy it must keep (#9 - or the most his gear reaches).
+    path: the set, for the search's seed (#18). exclude: item names it may not pick (#19: the GSD obi feature's Orpheus / Obi).
+    Never the same Rare ring / earring twice (#1, wsdist_runner._no_double)."""
     ml = checks.ml_for(job) if ml is None else ml     # (his master level on this job, from Steward's profile; else 20)
     import wsdist_runner as W
     opts = opts or {}
@@ -425,31 +513,118 @@ def best_set(job, sub, spell, owned, current, enemy_name='Apex Toad', ml=None, r
             check[slot].append(start[slot])
         if not check[slot]:
             check[slot] = [start[slot]]
+        check[slot].sort(key=lambda x: x['Name2'])           # (#18: the options in one order every time, so the seeded search repeats)
+    dropped = {}
+    start = W.drop_items(check, start, exclude, empty, dropped)   # (#19: judged without them, now and new - his file puts them on itself)
     ab = abilities(job, spell, opts.get('burst'), opts.get('storm'), opts.get('ebullience'), opts.get('klimaform'))
     st = _spell_type(spell)
+    refilled = {}
     cwd = os.getcwd()
     os.chdir(W.WS_DIR)
     try:
         with contextlib.redirect_stdout(io.StringIO()):
+            if dropped:                                  # (the emptied slot gets his best other item: 'now' is never judged bare)
+                start, refilled = W.refill(cp, job, sub, ml, start, check, stats, ab, dropped, empty,
+                                           lambda p: _cast(act, p, enemy, spell)[1][0])
             p0 = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(start), buffs=stats, abilities=ab)
             now = _cast(act, p0, enemy, spell)[1][0]
             dt_now = W.dt_of(p0)
-            rp, rm = req if req else (0, 0)
+            # (no damage taken asked: no limit, as weapon skill and TP sets - S2 / #12; a set named for damage taken keeps 0 / 0)
+            rp, rm = req if req else ((0, 0) if W.dt_named(path) else W.NO_DT_LIMIT)
             first = start
-            if req:
+            if req and (W._dt_part(req) or getattr(req, 'meva', 0)):     # (only a magic accuracy asked: no damage taken start)
                 first, (rp, rm) = W.dt_start(cp, job, sub, ml, start, check, req, ab, stats)
-            try:
-                best, _ = ws_mod.build_set(job.lower(), sub.lower(), ml, stats, ab, enemy, 'None', spell, 'spell cast', 1000,
-                                           check, dict(first), rp, rm, 'Damage dealt', False, 0)
-            except UnboundLocalError:                        # (wsdist found nothing to change)
-                best = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(first), buffs=stats, abilities=ab)
+                W.mark_filled(ab, start, first)          # (filled with damage taken gear: wsdist's own random start - #14)
+            want = getattr(req, 'macc', 0) if req else 0
+            floor = 0
+            if want:                                     # (#9: the floor is what he asked, or the most his gear reaches)
+                first = _macc_start(cp, job, sub, ml, first, check, stats, ab, enemy, spell, want)
+                pf = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(first), buffs=stats, abilities=ab)
+                floor = min(want, max(spell_macc(pf, enemy, spell), spell_macc(p0, enemy, spell)))
+                ab[KEEP_MACC] = floor
+            def score(p):
+                return _scored(act, p, enemy, spell), None
+
+            def search(first_):
+                try:
+                    with W._seeded(job, path, spell):
+                        b_, _ = ws_mod.build_set(job.lower(), sub.lower(), ml, stats, ab, enemy, 'None', spell, 'spell cast', 1000,
+                                                 check, dict(first_), rp, rm, 'Damage dealt', False, 0)
+                except UnboundLocalError:                    # (wsdist found nothing to change)
+                    b_ = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(first_), buffs=stats, abilities=ab)
+                return W._no_double(cp, job, sub, ml, stats, ab, check, b_, empty, score, True, rp, rm)[0]
+            best = search(first)
             after = _cast(act, best, enemy, spell)[1][0]
+            meva = enemy.stats.get('Magic Evasion', 0) or 0
+            if not want and meva > 0 and landing(best, enemy, spell)['hit'] < 50:
+                # (#9 verify: far under the monster's Magic Evasion a swap or two changes nothing - at wsdist's 0 % floor every set lands
+                #  1/8 - so the search can't see magic accuracy. A second search starts from his most magic accuracy (up to the cap);
+                #  the one that does more real damage is kept.)
+                alt = search(_macc_start(cp, job, sub, ml, first, check, stats, ab, enemy, spell, meva + 45))
+                a2 = _cast(act, alt, enemy, spell)[1][0]
+                if a2 > after:
+                    best, after = alt, a2
+                    if info is not None:
+                        info['macc_search'] = True
             dt_best = W.dt_of(best)
+            land = {'now': landing(p0, enemy, spell), 'best': landing(best, enemy, spell)}
     finally:
         os.chdir(cwd)
     if info is not None:
-        info.update({'now': dt_now, 'best': dt_best, 'asked': req})
+        info.update({'now': dt_now, 'best': dt_best, 'asked': req, 'landing': land})
+        if want:
+            info['macc'] = {'asked': want, 'floor': floor, 'now': land['now']['macc'], 'best': land['best']['macc']}
+        if exclude:
+            info['excluded'] = sorted(set(exclude))
+        if refilled:
+            info['refilled'] = refilled
     return best.gearset, after, now
+
+
+def _scored(act, player, enemy, spell):
+    """The search's own score of a set: its damage, or under the magic accuracy floor a score below any real set."""
+    floor = (player.abilities or {}).get(KEEP_MACC)
+    if floor:
+        gap = floor - spell_macc(player, enemy, spell)
+        if gap > 0.01:
+            return 0.001 * (1 + 1 / (1 + gap))
+    return _cast(act, player, enemy, spell)[1][0]
+
+
+def _macc_of(e, spell):
+    """A piece's magic accuracy for this spell, roughly (for the starting set only: the search itself counts it exactly): Magic Accuracy, the
+    spell's skill, "all magic skills" and a share of INT (dINT gives 1 to 1/4 Magic Accuracy a point)."""
+    if not e:
+        return 0
+    skill = 'Blue Magic Skill' if spell in BLUE else 'Elemental Magic Skill'
+    return e.get('Magic Accuracy', 0) + e.get(skill, 0) + e.get('Magic Accuracy Skill', 0) + 0.5 * e.get('INT', 0)
+
+
+def _macc_start(cp, job, sub, ml, first, check, stats, ab, enemy, spell, want):
+    """The search's starting set with magic accuracy put in, slot by slot, the biggest gain first, until it has `want` (wsdist only
+    climbs from where it starts: a set far under the floor never gets there)."""
+    out = dict(first)
+    pairs = {'ring1': 'ring2', 'ring2': 'ring1', 'ear1': 'ear2', 'ear2': 'ear1'}
+    for _ in range(len(out)):
+        p = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(out), buffs=stats, abilities=ab)
+        have = spell_macc(p, enemy, spell)
+        if have >= want:
+            break
+        best = None
+        for slot, opts in check.items():
+            if slot in ('main', 'sub', 'ranged'):
+                continue
+            other = (out.get(pairs[slot]) or {}).get('Name') if slot in pairs else None
+            for e in opts:
+                if other and e.get('Name') == other:
+                    continue
+                gain = _macc_of(e, spell) - _macc_of(out.get(slot), spell)
+                if gain > 0 and (best is None or gain > best[0]):
+                    best = (gain, slot, e)
+        if not best:
+            break
+        out[best[1]] = best[2]
+    return out
 
 
 HOODED = ('Cohort Cloak', 'Cohort Cloak +1', 'Crepuscular Cloak', 'Twilight Cloak')

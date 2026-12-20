@@ -108,8 +108,9 @@ FOCUS = {
     'Fast cast, cure cheat': {'fast': 8, 'hp': -0.04, 'phys': 1, 'magic': 1},
     # (BG Wiki Community PLD Guide: Reprisal "spell duration and enmity, with some Fast Cast"; its sets Enm.+63~79, FC+12~27 %, DT capped)
     'Reprisal': {'enmity': 3, 'fast': 2, 'enh_dur': 2, 'phys': 3, 'magic': 3, 'hp': 0.05},
-    # (Finans PLD Stoneskin set: Stoneskin +110, interruption capped too)
-    'Stoneskin': {'ss': 3, 'MND': 1, 'sird': 4, 'phys': 2, 'magic': 2, 'hp': 0.04},
+    # (Finans PLD Stoneskin set: Stoneskin +110, interruption capped too. ss_hp: the HP it absorbs past what no gear gives - a PLD's 350 skill and
+    # its MND already reach the 350 cap, so only Stoneskin+ adds, up to 475: job_sets.stoneskin)
+    'Stoneskin': {'ss_hp': 3, 'sird': 4, 'phys': 2, 'magic': 2, 'hp': 0.04},
     'Covering': {'ja': 60, 'phys': 20, 'magic': 10, 'hp': 0.02},
     'Doom': {'holy_water': 6, 'cursna_rec': 6, 'phys': 1, 'magic': 1},
     'Chivalry': {'ja': 80, 'MND': 2, 'phys': 2, 'magic': 2},
@@ -265,7 +266,15 @@ def numbers(gear, focus=None):
     ability = focus[len('Ability: '):] if focus and focus.startswith('Ability: ') else 'Chivalry' if focus == 'Chivalry' else 'Covering' if focus == 'Covering' else None
     n['ja'] = ja_pieces(gear, ability) if ability else 0
     n['ability'] = ability
+    if focus == 'Stoneskin':
+        # (a PLD casts it from /WHM, /RDM or /SCH with its own 350 skill; /RDM's MND stands in for all three - all of them pass the cap)
+        import job_sets
+        s = job_sets.stoneskin('PLD', SS_SUB, t)
+        n['ss_hp'], n['ss_base'], n['ss_words'] = s['hp'], s['hp'] - s['more'], s['words']
     return n
+
+
+SS_SUB = 'RDM'                 # (the sub job a PLD's Stoneskin is worked out with; WHM and SCH give it about the same MND)
 
 
 HP_FLOOR_PTS = 0.4             # (points lost for each HP a swap set is below the sets you stand in: that much HP is cut every time it goes on)
@@ -282,7 +291,8 @@ def value(gear, focus):
     n = numbers(gear, focus)
     capped = {'enmity': min(ENMITY_SPIKE, n['enmity']), 'enmity_idle': min(ENMITY_IDLE, max(0, n['enmity'])), 'keep': min(KEEP_CAP, n['keep']),
               'sird': min(SIRD_CAP, n['sird']) - sird_merits(), 'fast': min(FAST_CAP, n['fast']), 'potency': min(POTENCY_CAP, n['potency']),
-              'received': min(RECEIVED_CAP, n['received']), 'meva_low': min(MEVA_TANK, n['meva'])}
+              'received': min(RECEIVED_CAP, n['received']), 'meva_low': min(MEVA_TANK, n['meva']),
+              'ss_hp': n.get('ss_hp', 0) - n.get('ss_base', 0)}
     v = 0
     for k, pts in w.items():
         v += pts * capped.get(k, n.get(k, 0))
@@ -319,7 +329,8 @@ def words(n, focus=None):
     if f == 'Reprisal':
         out.append(f"enmity +{n['enmity']}, duration +{n['enh_dur']} %")
     if f == 'Stoneskin':
-        out.append(f"Stoneskin +{n['ss']}, MND +{n['MND']}, interruption -{n['sird']} %")
+        out.append(n.get('ss_words') or f"Stoneskin +{n['ss']}")
+        out.append(f"interruption -{n['sird']} %")
     if n.get('ability'):
         out.append(f"{n['ja']} piece(s) for {n['ability']}" if n['ja'] else f"nothing for {n['ability']}")
     if f == 'Doom':

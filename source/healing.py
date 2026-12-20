@@ -49,6 +49,21 @@ CURAGA = {
     'Curaga IV': ([(80, 0.6666, 330), (160, 1, 410), (280, 2.833, 591.2)], 450, 810),
     'Curaga V': ([(0, 1, 570), (160, 1.278, 655)], 570, 1140),
 }
+# Blue magic cures (math audit #10, 2026-12-19; BG Wiki Cure Formula, "Multiple Target Cure Spells and Blue Magic", rev 2026-02-09): the
+# Curaga formula - Power = 3 x MND + VIT + 3 x floor(Healing Magic skill / 5), Base = floor(Power/2) / Rate + Const - with each spell's own
+# bands. Keyed like CURAGA on floor(Power/2) where a band starts (worked out so each band starts where the one before ends: the wiki's soft
+# caps are HP, but Power for Magic Fruit / Plenilune Embrace, 320 / 560). Lowest; highest: Magic Fruit 610, Plenilune Embrace 710 (their own
+# pages; the formula gives exactly these at floor(Power/2) = 620, where the Curagas stop too); the others have no known top.
+# Healing Magic skill, not Blue Magic skill, counts (Magic Fruit's page: Healing skill "acts as a multiplier"; only Restoral uses Blue Magic
+# skill, its page says, and it has no full formula: job_sets scores it by points).
+BLUE = {
+    'Magic Fruit': ([(0, 0.6666, 130), (160, 1, 210), (280, 2.833, 391.2)], 250, 610),
+    'Plenilune Embrace': ([(0, 0.6666, 230), (160, 1, 310), (280, 2.833, 491.2)], 350, 710),
+    'Wild Carrot': ([(0, 1, 60), (90, 2, 105), (150, 15.66, 170.43)], 120, None),
+    'Healing Breeze': ([(0, 0.6666, -45), (110, 2, 65), (230, 6.5, 144.66)], 60, None),
+    'Pollen': ([(0, 1, -6), (30, 2, 9), (50, 57, 33.125)], 14, None),
+}
+BLUE_DAYWX = ('Plenilune Embrace',)     # (day / weather / obi: Plenilune yes, Magic Fruit and Wild Carrot "not affected" (their pages); the rest unknown)
 WALTZ = {'Curing Waltz': (0.25, 60), 'Curing Waltz II': (0.5, 130), 'Curing Waltz III': (0.75, 270), 'Curing Waltz IV': (1.0, 450),
          'Curing Waltz V': (1.25, 600), 'Divine Waltz': (0.25, 60), 'Divine Waltz II': (0.5, 280)}
 
@@ -218,6 +233,8 @@ def candidate(it, data, augments=None):
     add(st, all_skills(data.text.get(it['id'], '')))
     if it['en'].lower() in job_sets.FAST_NAMED and st.get('fast') == 2:
         st['fast'] = job_sets.FAST_NAMED[it['en'].lower()]
+    if it['en'].lower() in job_sets.SS_NAMED and not st.get('ss'):      # ('Enhances "Stoneskin" effect': Siegel Sash, Earthcry Earring ...)
+        st['ss'] = job_sets.SS_NAMED[it['en'].lower()]
     quoted = job_sets.quoted(data.text.get(it['id'], ''))   # (the abilities its text names: "Chain Affinity"+24, Enhances "Diffusion" effect)
     for a in augments or []:
         add(st, parse_text(str(a)))
@@ -299,6 +316,34 @@ def base_curaga(spell, power):
     return max(low, min(high, math.floor(half / rate + const)))
 
 
+def base_blue(spell, power):
+    """A blue magic cure's HP before potency (BLUE)."""
+    bands, low, high = BLUE[spell]
+    half = math.floor(power / 2)
+    rate, const = bands[0][1], bands[0][2]
+    for start, r, c in bands:
+        if half >= start:
+            rate, const = r, c
+    v = max(low, math.floor(half / rate + const))
+    return min(high, v) if high else v
+
+
+def blue_spell_of(path):
+    """'Magic Fruit' for sets.midcast['Magic Fruit'] / sets.MagicFruit ...: the blue magic cure a set's name says, else None."""
+    low = re.sub(r'[^a-z]', '', (path or '').lower())
+    for sp in BLUE:
+        if re.sub(r'[^a-z]', '', sp.lower()) in low:
+            return sp
+    return None
+
+
+def spells_for(kind, job=None):
+    """The spells a healing set of this kind can be judged by: a Blue Mage's cures are its blue magic (for the Healing tab's list)."""
+    if kind in ('cure', 'selfcure') and (job or '').upper() == 'BLU':
+        return list(BLUE)
+    return list(KINDS[kind]['spells'])
+
+
 def job_base(job, sub):
     """(MND, VIT, CHR) with no gear - wsdist's table of each job at 99, else a middling guess. He can change them."""
     try:
@@ -373,7 +418,11 @@ def _has_obi(gear):
 def healed(spell, t, base, daywx=0, obi=False, self_cast=False):
     """HP healed by a cure with these totals."""
     mnd, vit, skill = base['MND'] + t.get('MND', 0), base['VIT'] + t.get('VIT', 0), base['skill'] + t.get('skill', 0)
-    if spell in CURAGA:
+    if spell in BLUE:
+        b = base_blue(spell, 3 * mnd + vit + 3 * math.floor(skill / 5))
+        if spell not in BLUE_DAYWX:
+            daywx = 0
+    elif spell in CURAGA:
         b = base_curaga(spell, 3 * mnd + vit + 3 * math.floor(skill / 5))
     else:
         b = base_cure(spell, math.floor(mnd / 2) + math.floor(vit / 4) + skill)
@@ -856,6 +905,11 @@ def missing_sets(loaded, job, sub=None):
 def spell_for_set(kind, path, job, sub):
     """Which spell to judge a set by, to start with: the strongest this job has."""
     if kind == 'cure' or kind == 'selfcure':
+        blue = blue_spell_of(path)
+        if blue:
+            return blue
+        if (job or '').upper() == 'BLU':                # (a Blue Mage's cure set is for its blue magic: Magic Fruit, the strongest one it uses)
+            return 'Magic Fruit'
         if job == 'WHM':
             return 'Cure VI'
         return 'Cure IV' if job in ('RDM', 'SCH', 'PLD') else 'Cure III'
@@ -913,9 +967,9 @@ def hints(path, job):
 def power_note(kind, t, base, spell=None):
     """Past this Power, more skill / MND / VIT does nothing for this spell."""
     mnd, vit, skill = base['MND'] + t.get('MND', 0), base['VIT'] + t.get('VIT', 0), base['skill'] + t.get('skill', 0)
-    if kind == 'curaga':
+    if kind == 'curaga' or spell in BLUE:
         p = 3 * mnd + vit + 3 * math.floor(skill / 5)
-        return p, 1240
+        return p, (1240 if kind == 'curaga' or BLUE[spell][2] else None)   # (Wild Carrot, Healing Breeze, Pollen: no known top)
     p = math.floor(mnd / 2) + math.floor(vit / 4) + skill
     return p, CURE[spell or 'Cure IV'][1]
 
@@ -933,7 +987,8 @@ def describe(kind, t, base, value, spell=None):
         out.append(cap('Potency II', t.get('potency2', 0), CAP_POTENCY2))
         p, top = power_note(kind, t, base, spell)
         out.append(f"Healing skill {base['skill'] + t.get('skill', 0)} (+{t.get('skill', 0)} gear)   MND {base['MND'] + t.get('MND', 0)}"
-                   f"   VIT {base['VIT'] + t.get('VIT', 0)}   Power {p} of {top}" + (' (more does nothing)' if p >= top else ''))
+                   f"   VIT {base['VIT'] + t.get('VIT', 0)}   Power {p}" + ('' if top is None else f" of {top}" + (' (more does nothing)' if p >= top else ''))
+                   + (" (blue magic: Healing skill counts, Blue magic skill doesn't)" if spell in BLUE else ''))
     if kind in ('received', 'selfcure'):
         out.append(cap('Potency received', t.get('received', 0), CAP_RECEIVED))
     if kind == 'precast':

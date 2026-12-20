@@ -1,4 +1,4 @@
-# GearSwap Doctor 2.65.0
+# GearSwap Doctor 2.67.0
 
 A free tool for Final Fantasy XI players who use **Windower 4 + GearSwap**. It checks your GearSwap files, fixes what
 can be fixed, and finds better weapon skill sets **from the gear you own**, using **wsdist** (Kastra's FFXI damage
@@ -17,6 +17,7 @@ simulator).
 |---|---|
 | **Jobs** | click a job (or All jobs): its misspelled names, upgrades from your own gear and the things to look at, each ticked or not - **Do everything for that job** at once, or one part at a time (Fix ticked names / Apply ticked upgrades). All jobs: the to-do list, most important first |
 | **Healing** | every healing set of a file - cure, Curaga, cure on yourself, being cured, fast cast, Cursna, Regen, Waltz: what it heals now and what's wasted over a cap (cure potency 50 %, potency II 30 %, casting time 80 %), which sets are missing, and **the best set from your own gear** for the spell you pick, day / weather, keeping your weapons or not, with the enmity, damage taken, Conserve MP or interruption it must have. Put it in the set, or add it as a new one |
+| **Nuking** | every nuke set of a file - Elemental Magic, magic burst, helix, Kaustra, magical blue magic: the damage of one cast now, magic burst damage against its 40 % gear cap (wasted or short), the whole helix (first hit + every 10 s, 9,999 a tock), missing burst / helix sets, and **the best set from your own gear** for the spell you pick, with storm, Klimaform, Ebullience, Dark Arts and the damage taken it must have. Put it in the set, or add it as a new one |
 | **Add features** | adds things your GearSwap may not do yet, with all their options and your own gear in the lists: Doom / Curse gear, sleep gear, Echo Drops when silenced, cancel shadows / Sneak / Stoneskin before a recast, movement speed gear when you run, refresh gear at low MP, a DT key, a DT set at low HP, reraise gear, weapon lock, Treasure Hunter (Tag / Always), Hachirin-no-Obi / Orpheus's Sash, Moonshade swap at high TP, Warp / Dim. / experience ring commands, low ammo warning, a small window with the modes. ★ = suggested for that job and your gear. One click writes them into the file (backed up and checked first); your own rules stay as they are. In game: `//gs c gsd help` |
 | **Overview** | every GearSwap file of a character: loads?, sets, problems, wsdist upgrades, best gain |
 | **Problems** | files that don't load, sets used but never made, misspelled item names (fixable with a click), items in the wrong slot / for the wrong job, items you don't own or left in storage |

@@ -330,7 +330,12 @@ WHY = {
                          "half the time), Lanun Frac (Random Deal), Chasseur's Frac (Triple Shot more often)."),
     ('BLU', 'Blue magic: skill'): ("Blue magic skill: Occultation gives skill / 50 shadows (600 = 12); Diamondhide, Metallic Body, Magic Barrier and "
                                    "Carcharian Verve also grow with it."),
-    ('BLU', 'Blue magic: cures'): 'Magic Fruit, Wild Carrot, Plenilune Embrace: MND and Cure potency (up to 50 %).',
+    ('BLU', 'Blue magic: cures'): ('Magic Fruit, Wild Carrot, Plenilune Embrace: Cure potency to 50 % (potency II past it), then MND (1 MND = 3 VIT = '
+                                   '5 Healing skill). Healing skill, not Blue magic skill, makes them stronger: a /WHM, /RDM, /SCH or /PLD sub adds it.'),
+    ('BLU', 'Blue magic: cures (yourself)'): ('Magic Fruit on yourself: as the cure set, and Cure potency received to 30 % counts too '
+                                             '(Kunaji Ring).'),
+    ('BLU', 'Blue magic: Restoral'): ('Restoral (yourself only): Cure potency and Cure received, then MND; the one blue cure that Blue magic '
+                                      'skill makes stronger (2 skill = 1 HP).'),
     ('BLU', 'Blue magic: White Wind'): 'White Wind heals the party by your max HP: HP first, then Cure potency.',
     ('BLU', 'Blue magic: accuracy'): 'Debuffs (Sheep Song, Dream Flower, Silent Storm, Entomb ...): magic accuracy and blue magic skill.',
     ('BLU', 'Ability'): ("The piece that boosts it: Luhlaza Charuqs (Diffusion duration), Hashishin Kavuk / Assim. Keffiyeh / Mavi Kavuk (Chain Affinity), "
@@ -382,7 +387,8 @@ WHY.update({
     ('WHM', 'Cursna'): "Cursna: Healing magic skill and Cursna+ gear (Gambanteinn with Afterglow, Vanya Hood / Clogs, Ebers Earring, Haoma's and "
                        "Menelaus's Rings, Bishop's Sash, Debilis Medallion) raise the chance it removes Doom; nothing makes it certain.",
     ('WHM', 'Regen'): "Regen: Piety Bliaut for potency (+52 %), Ebers Mitts and Bunzi's Sabots, Theophany Pantaloons for duration.",
-    ('WHM', 'Stoneskin'): 'Stoneskin: Enhancing skill and Stoneskin+ (Nodens Gorget, Earthcry Earring, Siegel Sash, Shedir Seraweels), duration gear in the rest.',
+    ('WHM', 'Stoneskin'): ('Stoneskin: your skill and MND already reach the 350 cap with no gear, so Stoneskin+ is what adds (Nodens Gorget, '
+                           'Earthcry Earring, Siegel Sash, Shedir Seraweels: up to 475), then not interrupted and damage taken.'),
     ('WHM', 'Aquaveil'): 'Aquaveil: Aquaveil+ pieces (Vadose Rod, Chironic Hat, Regal Cuffs, Emphatikos Rope, Shedir Seraweels), then duration.',
     ('WHM', 'Enhancing duration'): 'Enhancing duration multiplies: Telchine pieces (10 % each), Gada, Ammurapi Shield, Embla Sash, Theophany Duckbills.',
     ('WAR', 'Enmity'): "Enmity / Provoke: Pummeler's Mask and Mufflers, Souveran pieces, Moonlight Necklace, Trux and Cryptic Earrings, Trance Belt, "
@@ -421,7 +427,8 @@ WHY.update({
     ('SCH', 'Cursna'): "Cursna: Healing skill and Cursna+ (Gada, Vanya, Haoma's / Menelaus's Rings, Bishop's Sash) - only ever a chance.",
     ('SCH', 'Drain and Aspir'): "Drain / Aspir: Dark magic skill and potency (Merlinic augments, Pixie Hairpin +1, Archon Ring, Fucho-no-Obi); not on undead.",
     ('SCH', 'Impact'): "Impact: Twilight or Crepuscular Cloak (no head), magic accuracy, Academic's Bracers.",
-    ('SCH', 'Stoneskin'): "Stoneskin: Enhancing skill to 500 and Stoneskin+ (Siegel Sash, Earthcry Earring); about 350 HP, up to 475 with gear.",
+    ('SCH', 'Stoneskin'): ("Stoneskin: your skill and MND already reach the 350 cap with no gear, so Stoneskin+ is what adds (Siegel Sash, "
+                           "Earthcry Earring, Nodens Gorget, Shedir Seraweels: up to 475), then not interrupted and damage taken."),
     ('SCH', 'Enhancing duration'): "Embrava, Storms and buffs: Telchine pieces, Musa, Embla Sash; Perpetuance with Arbatel Bracers (+65 %).",
     ('BLM', 'Impact'): "Impact: Twilight or Crepuscular Cloak (no head), then magic accuracy and Elemental skill.",
     ('BLM', 'Fast cast: elemental'): "Fast Cast to 80 %, plus elemental casting time; Wicce Coat cuts elemental recast 16 %.",

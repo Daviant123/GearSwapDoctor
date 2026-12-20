@@ -76,7 +76,7 @@ WHY = {
     'Fast cast': 'Starting a spell: Fast Cast to 80 %, keeping HP within 200 of your idle set (the guide: the lowest-HP set matters most).',
     'Fast cast, cure cheat': 'A cure cheat set: lower max HP on purpose so the cure after it heals (and pulls hate) more. Use with GearSwap only.',
     'Reprisal': 'Reprisal: enmity and duration, with some Fast Cast (BG Wiki Community PLD Guide).',
-    'Stoneskin': 'Stoneskin: Stoneskin+ and MND, not interrupted.',
+    'Stoneskin': 'Stoneskin: Stoneskin+ gear past the 350 cap, then not interrupted and damage taken.',
     'Covering': 'Worn while Cover is up: the pieces that make Cover stronger, then damage taken.',
     'Doom': 'Doomed: Holy Water+ and Cursna received+.',
     'Chivalry': 'Chivalry: the Cab. Gauntlets and MND (TP to MP).',

@@ -4,7 +4,8 @@ GearSwap Doctor: a Blue Mage's real set spells -> its job traits and stat bonuse
 wsdist gives every BLU the same assumed spell set ("Zahak Reborn" in create_player.py): Accuracy +48, Store TP +30, Dual Wield +25,
 Triple Attack +5, Crit Damage +11, Skillchain Bonus +16 and some attributes. Steward 1.2.3 saves the spells he really has set
 (profile.blu, spell ids). Here they become traits, and the difference from wsdist's assumption goes to wsdist as one more buff group
-(wsdist_runner.buff_stats), so every set judged for his BLU uses his own set spells.
+(wsdist_runner.buff_stats), so every set judged for his BLU uses his own set spells. Steward saves them only while BLU is the main
+job (and keeps them on other jobs); until then spells_read() is False and wsdist's assumed set stays (math audit #25, 2026-12-18).
 
 The rules (BG Wiki, read 2026-12-09: Category:Blue_Magic, Blue_Mage, and each trait's page - Dual Wield, Store TP, Double / Triple
 Attack, Critical Attack Bonus, Skillchain Bonus, Accuracy Bonus, Attack Bonus, Magic Attack Bonus, Magic Accuracy Bonus, Fast Cast,
@@ -100,20 +101,25 @@ def _norm(name):
 
 
 _NAMES = None
+_BLUE = set()       # (the ids res/spells.lua marks type="BlueMagic": only those can be set spells)
 
 
 def spell_names(ids):
     """Windower res/spells.lua ids -> English names."""
     global _NAMES
     if _NAMES is None:
-        _NAMES = {}
+        names, blue = {}, set()          # (filled first, then shown: another thread never sees half a list)
         try:
             for line in open(os.path.join(checks.WINDOWER, 'res', 'spells.lua'), encoding='utf-8'):
                 m = re.search(r'\[(\d+)\] = \{id=\d+,en="([^"]+)"', line)
                 if m:
-                    _NAMES[int(m.group(1))] = m.group(2)
+                    names[int(m.group(1))] = m.group(2)
+                    if re.search(r'type\s*=\s*"BlueMagic"', line):
+                        blue.add(int(m.group(1)))
         except OSError:
             pass
+        _BLUE.update(blue)
+        _NAMES = names
     return [_NAMES.get(int(i), str(i)) for i in ids or []]
 
 
@@ -168,25 +174,55 @@ def stats(names, jp_spent=0):
     return out
 
 
+# (math audit #25, 2026-12-18) the line for BLU results while spells_read() is False: wsdist's assumed set is used, not his.
+# Steward saves the set only while BLU is the main job (not /BLU); //stw find saves at once.
+NOT_READ_NOTE = "Your BLU spells aren't saved yet: a usual endgame set is assumed. On BLU main job, type //stw find (Steward)."
+
+
+def _known(profile=None):
+    """(his saved set spells, his BLU job points spent). profile: a character's profile (checks.load_bags -> checks.LAST_PROFILE,
+    the one used when profile is None). Steward saves the set (profile.blu) only while BLU is his main job. Left out: an id that
+    isn't a blue spell (res/spells.lua unreadable, junk, another kind of spell), and a spell saved twice counts once."""
+    pr = (profile if profile is not None else checks.LAST_PROFILE) or {}
+    raw = pr.get('blu') or []
+    ids = []
+    for i in (raw.values() if isinstance(raw, dict) else raw):
+        try:
+            i = int(i)
+        except (TypeError, ValueError):
+            continue
+        if i not in ids:
+            ids.append(i)
+    names = spell_names(ids)
+    blue = _BLUE or None                 # (a spell list without types: any spell it names counts)
+    names = [n for i, n in zip(ids, names) if n != str(i) and (blue is None or i in blue)]
+    return names, (pr.get('jp') or {}).get('BLU', 0)
+
+
+def spells_read(profile=None):
+    """True when his own BLU set spells are known (saved by Steward while BLU was his main job, or an xigear import), so BLU sets
+    are judged with his real traits. False: nothing usable saved, wsdist's assumed endgame set ("Zahak Reborn") is used: show
+    NOT_READ_NOTE. Always the same as delta(profile) is not None. profile: that character's profile; None reads
+    checks.LAST_PROFILE, which checks.load_bags sets from a Steward or imported file (call it right after load_bags for him)."""
+    return bool(_known(profile)[0])
+
+
 def delta(profile=None):
-    """{wsdist stat: change} that turns wsdist's assumed BLU set into his own, or None when his set isn't known."""
-    pr = profile if profile is not None else (checks.LAST_PROFILE or {})
-    ids = pr.get('blu')
-    if not ids:
+    """{wsdist stat: change} that turns wsdist's assumed BLU set into his own, or None when his set isn't known (spells_read)."""
+    names, jp = _known(profile)
+    if not names:
         return None
-    mine = stats(spell_names(ids), (pr.get('jp') or {}).get('BLU', 0))
+    mine = stats(names, jp)
     keys = set(mine) | set(ASSUMED)
     return {k: mine.get(k, 0) - ASSUMED.get(k, 0) for k in keys if mine.get(k, 0) != ASSUMED.get(k, 0)}
 
 
 def summary(profile=None):
-    """One line for the window: his BLU traits from the set spells."""
-    pr = profile if profile is not None else (checks.LAST_PROFILE or {})
-    ids = pr.get('blu')
-    if not ids:
+    """One line for the window: his BLU traits from the set spells ('' when they aren't known)."""
+    names, jp = _known(profile)
+    if not names:
         return ''
-    names = spell_names(ids)
-    t = traits(names, (pr.get('jp') or {}).get('BLU', 0))
+    t = traits(names, jp)
     parts = []
     for trait in ('Dual Wield', 'Store TP', 'Double / Triple Attack', 'Critical Attack Bonus', 'Skillchain Bonus', 'Accuracy Bonus',
                   'Attack Bonus', 'Magic Attack Bonus', 'Fast Cast', 'Magic Burst Bonus'):
