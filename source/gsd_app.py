@@ -62,6 +62,7 @@ import magic  # noqa: E402
 import progression  # noqa: E402
 import idle     # noqa: E402
 import job_rules  # noqa: E402
+import twice      # noqa: E402
 import set_name  # noqa: E402
 import set_paste  # noqa: E402
 import weapons_add  # noqa: E402
@@ -76,16 +77,16 @@ MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in 
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
 NO_PCT = ('meva', 'acc', 'th', 'macc')
-VERSION = '2.68.0'
+VERSION = '2.69.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
 KIND_TEXT = {'broken': 'Broken', 'unknown': 'Misspelled', 'slot': 'Wrong slot', 'job': 'Wrong job',
              'missing': 'Not owned', 'stored': 'In storage', 'ammo': 'Takes your gun / instrument off', 'setname': 'Set never used', 'noset': 'Set missing',
-             'filename': 'File never loads', 'bellammo': 'Ammo takes the handbell off', 'nomodeset': 'Mode has no set'}
+             'filename': 'File never loads', 'bellammo': 'Ammo takes the handbell off', 'nomodeset': 'Mode has no set', 'twice': 'Worn twice'}
 KIND_COLOR = {'broken': '#f4b4b4', 'unknown': '#f4b4b4', 'slot': '#f7d79a', 'job': '#f7d79a', 'missing': '#d9d9f7',
               'stored': '#d9e9f7', 'ammo': '#f4b4b4', 'setname': '#f4b4b4', 'noset': '#f7d79a', 'filename': '#f7d79a',
-              'bellammo': '#f4b4b4', 'nomodeset': '#f7d79a'}
+              'bellammo': '#f4b4b4', 'nomodeset': '#f7d79a', 'twice': '#f7d79a'}
 GRID = [['main', 'sub', 'range', 'ammo'], ['head', 'neck', 'ear1', 'ear2'], ['body', 'hands', 'ring1', 'ring2'],
         ['back', 'waist', 'legs', 'feet']]
 SLOT_TEXT = {'main': 'Main', 'sub': 'Sub', 'range': 'Range', 'ammo': 'Ammo', 'head': 'Head', 'neck': 'Neck', 'ear1': 'Ear 1',
@@ -149,11 +150,14 @@ WPN_AUTO = '(as in the file)'
 # How much each kind matters, and what it means / what to do, in plain words (his request 2026-10-30: "gearswap doctor
 # gui is not very user friendly and hard to understand. add in more things to help the user make decisions")
 KIND_LEVEL = {'broken': 'must', 'unknown': 'must', 'slot': 'should', 'job': 'should', 'stored': 'should', 'missing': 'info', 'ammo': 'must', 'setname': 'must', 'noset': 'should', 'filename': 'should',
-              'bellammo': 'must', 'nomodeset': 'should'}
+              'bellammo': 'must', 'nomodeset': 'should', 'twice': 'should'}
 LEVEL_TEXT = {'must': 'Must fix', 'should': 'Should fix', 'info': 'Just so you know'}
 LEVEL_COLOR = {'must': '#d9534f', 'should': '#e0a030', 'info': '#9a9a9a', 'good': '#4caf50'}
 LEVEL_RANK = {'must': 0, 'should': 1, 'info': 2}
 KIND_HELP = {
+    'twice': ("The set names the same ring, earring or weapon in both slots, but you have one to wear. The game puts it in one slot, and the "
+              "other keeps whatever was there before, so the set is a piece short.",
+              "The fix puts in what your closest set wears there (a backup is made first). No fix shown: pick another piece with Build a set."),
     # (2026-12-24, from mode_checks.py: a GEO handbell set that names ammo, and a mode the file offers with no set behind it)
     'bellammo': ("A handbell (Dunna, Nepote Bell ...) sits in the range slot, and the game can't wear it with ammo. A bell set that names "
                  "ammo, or names none while your idle set wears some, loses the bell, so your luopan and Geo- spells miss its Geomancy +.",
@@ -1347,6 +1351,11 @@ class App(tk.Tk):
                                              values=('no ammo' if p['fix'] == 'empty' else p['fix'], len(p['sets'])))
                     self.job_rowkey[('fix', row)] = (key, (f['path'], ('slots', p['sets'][0], {'ammo': p['fix']}, job_rules.AMMO_FIX)))
                     n_fix += 1
+                elif p['kind'] == 'twice' and p.get('edit'):
+                    key = ('t', f['path'], p['sets'][0], p['slot'])
+                    row = self.jt_fix.insert('', 'end', text=f"{self._box(key)} {p['item']} twice: {p['sets'][0][5:]}", values=(p['fix'], 1))
+                    self.job_rowkey[('fix', row)] = (key, (f['path'], tuple(p['edit'])))
+                    n_fix += 1
                 elif p['kind'] == 'missing':
                     n_missing += 1
                 else:
@@ -1569,6 +1578,8 @@ class App(tk.Tk):
                         by_file.setdefault(f['path'], []).append(('rename', p['item'], p['fix']))
                     if p['kind'] == 'setname' and p.get('edit') and ('n', f['path'], p['item']) in self.job_ticks:
                         by_file.setdefault(f['path'], []).append(tuple(p['edit']))
+                    if p['kind'] == 'twice' and p.get('edit') and ('t', f['path'], p['sets'][0], p['slot']) in self.job_ticks:
+                        by_file.setdefault(f['path'], []).append(tuple(p['edit']))
                     if p['kind'] == 'ammo' and p.get('fix') and ('a', f['path'], p['item']) in self.job_ticks:
                         by_file.setdefault(f['path'], []).extend(('slots', s, {'ammo': p['fix']}, job_rules.AMMO_FIX) for s in p['sets'])
             if part in (None, 'up'):
@@ -1598,20 +1609,21 @@ class App(tk.Tk):
         row = tk.Frame(self.start_cards, background='#ffffff', bd=1, relief='solid', highlightthickness=0)
         row.pack(fill='x', padx=2, pady=4)
         tk.Frame(row, background=LEVEL_COLOR.get(level, '#999'), width=8).pack(side='left', fill='y')
+        bar = tk.Frame(row, background='#ffffff')           # (before the text: the buttons keep their room, the text wraps to what is left)
+        bar.pack(side='right', padx=10)
+        for label, cmd in buttons:
+            ttk.Button(bar, text=label, command=cmd).pack(side='left', padx=3)
         body = tk.Frame(row, background='#ffffff')
         body.pack(side='left', fill='both', expand=True, padx=10, pady=8)
         tag = {'must': 'MUST FIX', 'should': 'SHOULD FIX', 'info': 'JUST SO YOU KNOW', 'good': 'UPGRADE'}.get(level, '')
         tk.Label(body, text=tag, background='#ffffff', foreground=LEVEL_COLOR.get(level, '#999'),
                  font=('Segoe UI', 8, 'bold')).pack(anchor='w')
-        tk.Label(body, text=title, background='#ffffff', font=('Segoe UI', 11, 'bold'), anchor='w', justify='left',
-                 wraplength=820).pack(anchor='w')
+        wrap = [tk.Label(body, text=title, background='#ffffff', font=('Segoe UI', 11, 'bold'), anchor='w', justify='left', wraplength=600)]
+        wrap[0].pack(anchor='w')
         if text:
-            tk.Label(body, text=text, background='#ffffff', foreground='#444', anchor='w', justify='left',
-                     wraplength=820).pack(anchor='w', pady=(2, 0))
-        bar = tk.Frame(row, background='#ffffff')
-        bar.pack(side='right', padx=10)
-        for label, cmd in buttons:
-            ttk.Button(bar, text=label, command=cmd).pack(side='left', padx=3)
+            wrap.append(tk.Label(body, text=text, background='#ffffff', foreground='#444', anchor='w', justify='left', wraplength=600))
+            wrap[1].pack(anchor='w', pady=(2, 0))
+        body.bind('<Configure>', lambda e: [w.config(wraplength=max(200, e.width - 6)) for w in wrap if w.winfo_exists()])
 
     def fill_start(self):
         for w in self.start_cards.winfo_children():
@@ -1731,6 +1743,19 @@ class App(tk.Tk):
                 self._card('should', f"{len(by[kind])} {title}", means + ' ' + todo
                            + ' Items: ' + ', '.join(names[:6]) + (' ...' if len(names) > 6 else ''),
                            [('Show me', lambda k=kind: self.show_problems(k))])
+        if by.get('twice'):                        # one ring / earring owned, named in both slots
+            twins = by['twice']
+            can = [(f, p) for f, p in twins if p.get('edit')]
+
+            def fix_twice(found=can):
+                by_f = {}
+                for f, p in found:
+                    by_f.setdefault(f['path'], []).append(tuple(p['edit']))
+                self._apply(by_f)
+            names = sorted({p['item'] for f, p in twins})
+            self._card('should', f"{len(twins)} set(s) wear one ring or earring twice", KIND_HELP['twice'][0] + ' Items: ' + ', '.join(names[:6])
+                       + (' ...' if len(names) > 6 else '') + '.',
+                       ([(f'Fix {len(can)}', fix_twice)] if can else []) + [('Show me', lambda: self.show_problems('twice'))])
         if by.get('nomodeset'):                    # modes the file offers with no set behind them
             ex = next((p for f, p in by['nomodeset'] if make_text(p)), by['nomodeset'][0][1])
             n = len(by['nomodeset'])
@@ -5577,14 +5602,16 @@ class App(tk.Tk):
         bar.pack(fill='x', pady=(0, 6))
         self.only_fix = tk.BooleanVar(value=False)
         ttk.Checkbutton(bar, text='Only what I can fix with a click', variable=self.only_fix, command=self.fill_problems).pack(side='left', padx=(0, 16))
-        ttk.Label(bar, text='Show').pack(side='left')
+        shown = ttk.Frame(tab)                                    # (rows of boxes: on one line the newer kinds ran off the window, 2026-12-26)
+        shown.pack(fill='x', pady=(0, 6))
+        ttk.Label(shown, text='Show').grid(row=0, column=0, sticky='w')
         self.kind_on = {}
         self.kind_box = {}
-        for k, label in KIND_TEXT.items():
+        for n, (k, label) in enumerate(KIND_TEXT.items()):
             v = tk.BooleanVar(value=(k != 'missing'))        # (Not owned is mostly noise: off until asked for)
             self.kind_on[k] = v
-            cbx = ttk.Checkbutton(bar, text=label, variable=v, command=self.fill_problems)
-            cbx.pack(side='left', padx=4)
+            cbx = ttk.Checkbutton(shown, text=label, variable=v, command=self.fill_problems)
+            cbx.grid(row=n // 5, column=1 + n % 5, sticky='w', padx=4)
             self.kind_box[k] = cbx
         ToolTip(self.kind_box['missing'], 'Gear named in your sets that this character does not have. Usually nothing to do, so '
                                           'it is hidden at first - tick it to see the list.')
@@ -8436,7 +8463,7 @@ class App(tk.Tk):
     def _apply(self, by_file):
         # (an upgrade from an older report can still ask for ammo that takes a gun off)
         items = self.items or checks.Items()
-        by_file = {p: job_rules.safe_edits(checks.job_of(p), e, items) for p, e in by_file.items()}
+        by_file = {p: twice.drop_clashes(job_rules.safe_edits(checks.job_of(p), e, items)) for p, e in by_file.items()}
         by_file = {p: e for p, e in by_file.items() if e}
         if not by_file:
             return False
@@ -8522,14 +8549,20 @@ class App(tk.Tk):
         r = self.report
         if r and by_file:
             done = {(os.path.normcase(path), e[1]) for path, edits in by_file.items() for e in edits if e[0] in ('slots', 'priority')}
+            changed = {}                         # ({(file, set): the slots written}: the 'worn twice' lines those settle)
+            for path, edits in by_file.items():
+                for e in edits:
+                    if e[0] == 'slots':
+                        changed.setdefault((os.path.normcase(path), e[1]), set()).update(e[2])
             for f in r.get('files', []):
                 key = os.path.normcase(f.get('path', ''))
                 if f.get('upgrades'):
                     f['upgrades'] = [u for u in f['upgrades'] if (key, u.get('set')) not in done]
                 if f.get('hp_order'):
                     f['hp_order'] = {k: v for k, v in f['hp_order'].items() if (key, k) not in done}
+                f['problems'] = [p for p in f.get('problems', []) if not (p['kind'] == 'twice' and twice.touched(p, changed.get((key, p['sets'][0]))))]
             self.rows, self.ticked, self.info = {}, set(), {}
-            for fill in (self.fill_jobs, self.fill_overview, self.fill_upgrades):
+            for fill in (self.fill_jobs, self.fill_overview, self.fill_problems, self.fill_upgrades):
                 try:
                     fill()
                 except Exception:

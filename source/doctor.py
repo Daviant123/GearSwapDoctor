@@ -1878,6 +1878,11 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
                 entry['problems'] += mode_checks.problems(path, loaded, job)
             except Exception:
                 pass
+        try:                                  # (his DRK file 2026-12-26: Lehko's Ring in both ring slots of 37 sets, one owned)
+            import twice
+            entry['problems'] += twice.problems(loaded, job, bags, items)
+        except Exception:
+            pass
         if job_rules.nuke_set_missing(loaded, job):
             entry['problems'].append({'kind': 'noset', 'item': 'sets.midcast["Elemental Magic"]', 'slot': '', 'sets': [], 'fix': None,
                                       'detail': "no nuke set: every nuke goes off in the Fast Cast gear put on to start the cast. "
