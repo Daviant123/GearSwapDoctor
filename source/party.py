@@ -106,11 +106,18 @@ def _saved_gear(who, steward_chars=None):
             t = lupa.LuaRuntime(unpack_returned_tuples=True).execute(open(path, encoding='utf-8').read())
         except Exception:
             return ids, augs
-        if t is not None and t.bags is not None:
+        fresh = None if steward_chars else checks.newer_findall(who, path, t)      # (an old Steward file: as checks.load_bags, 2026-12-26)
+        if fresh is not None:
+            for bag, content in fresh.items():
+                if not str(bag).startswith('_') and isinstance(content, dict):
+                    ids |= {int(i) for i in content}
+        elif t is not None and t.bags is not None:
             for _bag, content in t.bags.items():
                 if content:
                     ids |= {int(k) for k in content.keys()}
         augs = checks._augs_of(t, all_bags=True)        # (all_bags: it leaves checks.LAST_UNREAD alone)
+        if fresh is not None:
+            augs = {i: a for i, a in augs.items() if i in ids}
     elif not steward_chars:
         for bag, content in (checks._findall_bags(who) or {}).items():
             if not str(bag).startswith('_') and isinstance(content, dict):

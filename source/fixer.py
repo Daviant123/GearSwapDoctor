@@ -5,10 +5,12 @@ GearSwap Doctor: changes to a GearSwap file, only the ones he approved, always w
   set_slots(src, set_path, changes)   in one set: these slots get these items (a set made with set_combine(base, {..})
                                       gets them in its own {..}, so the shared base set and the other sets built on it
                                       are left alone)
+  set_setting(src, key, value)        one key of the file's gsd_settings = {...} (the GSD library's switches); None takes it out
   apply(path, edits)                  backup -> edit -> load the result again; anything that would stop the file
                                       loading is undone and the file is left as it was
 """
 import datetime
+import hashlib
 import os
 import re
 import shutil
@@ -27,6 +29,69 @@ SLOT_KEYS = {'main': ['main'], 'sub': ['sub'], 'range': ['range', 'ranged'], 'am
 
 class EditError(Exception):
     pass
+
+
+class StaleError(EditError):
+    """The file changed after the check-up read it (he edited it, or another program did): the suggestions may be out of date."""
+    pass
+
+
+WRITES = {}           # {file: {fingerprint before: fingerprint after}} - every change the Doctor itself wrote, this session
+PUT_BACK = '_putback'     # (a backup made just before a backup is put back: Undo skips it, so Undo keeps stepping back)
+NOTE_END = '.changes.txt'          # (beside each backed-up file: what the Doctor changed in it, for the Backups tab)
+
+
+def file_sha(path):
+    """A fingerprint of the file as it is on disk now (None when it can't be read)."""
+    try:
+        return hashlib.sha1(open(path, 'rb').read()).hexdigest()
+    except OSError:
+        return None
+
+
+def backup_files(folder):
+    """The GearSwap files kept in one backup folder (not the notes beside them)."""
+    try:
+        return sorted(f for f in os.listdir(folder) if not f.endswith(NOTE_END))
+    except OSError:
+        return []
+
+
+def backup_note(folder, name):
+    """What the Doctor wrote down about the change that made this backup ('' for backups from before notes were kept)."""
+    try:
+        return open(os.path.join(folder, name + NOTE_END), encoding='utf-8').read().strip()
+    except OSError:
+        return ''
+
+
+def own_change(path, sha):
+    """Follow the Doctor's own writes from this fingerprint: the fingerprint the file has after them (sha itself if none)."""
+    chain = WRITES.get(os.path.normcase(os.path.abspath(path)), {})
+    seen = set()
+    while sha in chain and sha not in seen:
+        seen.add(sha)
+        sha = chain[sha]
+    return sha
+
+
+def write_safely(path, text, newline):
+    """Write beside the file, then swap it in: GearSwap (or the game reloading) never reads a half-written file. The change is
+    remembered as the Doctor's own (WRITES), so Apply doesn't ask about it as if someone else had changed the file."""
+    before = file_sha(path)
+    tmp = path + '.doctor-new'
+    with open(tmp, 'w', encoding='utf-8', newline=newline) as f:
+        f.write(text)
+    try:
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
+    if before:
+        WRITES.setdefault(os.path.normcase(os.path.abspath(path)), {})[before] = file_sha(path)
 
 
 # ---------- reading Lua text: skip strings and comments ----------
@@ -146,13 +211,16 @@ def find_set(src, path):
 
 
 def _value_end(src, i):
-    """End (exclusive) of the Lua value starting at i: a string or a {..} table."""
+    """End (exclusive) of the Lua value starting at i: a string or a {..} table, or a bare word (true, empty, gear.x ...)."""
     if src[i] in '"\'':
         return _skip(src, i)
     if src[i] == '{':
         return _match(src, i, '{', '}') + 1
-    m = re.match(r'[^,}\n]+', src[i:])
-    return i + (m.end() if m else 0)
+    # A bare value stops at the next comma or brace, and also at ; (Lua's other separator) and at a -- comment: else a last key
+    # written "timers = false -- note" read as "false -- note", and "false; hud = false" swallowed the next key (review 2026-12-24).
+    # A single minus (a negative number) is still part of the value. The spaces before a comment are left out too.
+    m = re.match(r'(?:[^,;}\n-]|-(?!-))+', src[i:])
+    return i + (len(m.group(0).rstrip()) if m else 0)
 
 
 def _lua_str(name):
@@ -341,19 +409,181 @@ def rename_key(src, old, new):
     return out
 
 
-def backup(path):
+# ---------- the GSD library's switches: the file's own gsd_settings = {...} table ----------
+# (2026-12-24: the job page's "Library switches..." window changes them with a click, so he never has to edit Lua for them)
+_SETTINGS_RX = re.compile(r'^[ \t]*gsd_settings[ \t]*=(?!=)[ \t]*', re.M)
+_KEY_RX = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+
+
+_LOCAL_SETTINGS_RX = re.compile(r'\blocal[ \t]+gsd_settings\b')
+_LATER_SET_RX = re.compile(r'(?<![A-Za-z0-9_.])gsd_settings[ \t]*(?:\.[ \t]*[A-Za-z_]\w*|\[[^\]\n]*\])[ \t]*=(?!=)')
+
+
+def settings_table(src):
+    """(start, end) of the {..} of the file's top-level gsd_settings = {...}, or None when the file has none. (A line that starts with
+    gsd_settings = is top level in every file the Doctor or the converter writes.)
+    EditError for a hand-written file whose switches can't be read or changed safely here (review 2026-12-24), so the window says so
+    instead of showing the defaults and writing an edit that does nothing:
+      - local gsd_settings = {...}: the library never sees a local table, and adding a second, global one would be confusing;
+      - gsd_settings.timers = true (or gsd_settings['timers'] = ...) on a later line: it would win over what the window writes;
+      - ['timers'] = true keys inside the table, which the window can't read;
+      - the table made twice (the second one replaces the first in Lua)."""
+    mask = _code_positions(src)
+    if any(mask[m.start()] for m in _LOCAL_SETTINGS_RX.finditer(src)):
+        raise EditError('gsd_settings is a local table in this file, so the library never reads it. Take out the word "local" first.')
+    if any(mask[m.start()] for m in _LATER_SET_RX.finditer(src)):
+        raise EditError('this file also sets switches on lines like gsd_settings.x = ..., which would win over a change here. '
+                        'Move them into the gsd_settings = {...} table first.')
+    found = []
+    for m in _SETTINGS_RX.finditer(src):
+        i = m.end()
+        name_at = m.start() + len(m.group(0)) - len(m.group(0).lstrip())       # (where the word gsd_settings starts)
+        if mask[name_at] and src.startswith('{', i):
+            found.append((i, _match(src, i, '{', '}')))
+    if len(found) > 1:
+        raise EditError('gsd_settings = {...} is made more than once in this file (only the last one counts). Keep one table first.')
+    if not found:
+        return None
+    body = src[found[0][0]:found[0][1] + 1]
+    bmask = _code_positions(body)
+    if any(bmask[m.start()] and _depth(body, m.start()) == 1 for m in re.finditer(r'\[', body)):
+        raise EditError("gsd_settings has keys written as ['name'] = ...; write them as name = ... first.")
+    return found[0]
+
+
+def _setting_hits(body, key):
+    """The places key = ... is written at the top level of the table text body (which starts with '{')."""
+    mask = _code_positions(body)
+    rx = re.compile(r'(?<![A-Za-z0-9_.])' + re.escape(key) + r'\s*=(?!=)\s*')
+    return [m for m in rx.finditer(body) if mask[m.start()] and _depth(body, m.start()) == 1]
+
+
+def _last_code(body):
+    """Index of the last character of the table's last value (a string's closing quote counts; a comment after it doesn't), None if empty."""
+    last = None
+    j = 1
+    while j < len(body) - 1:
+        s = _skip(body, j)
+        if s is not None:
+            if not body.startswith('--', j):
+                last = s - 1
+            j = s
+            continue
+        if not body[j].isspace():
+            last = j
+        j += 1
+    return last
+
+
+def read_settings(src):
+    """{key: its value as written ('true', 'false', "'all'", '{...}')} of the top-level keys of gsd_settings; None when there is no table."""
+    t = settings_table(src)
+    if not t:
+        return None
+    body = src[t[0]:t[1] + 1]
+    mask = _code_positions(body)
+    out = {}
+    for m in re.finditer(r'(?<![A-Za-z0-9_.])([A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*', body):
+        if mask[m.start()] and _depth(body, m.start()) == 1:
+            out[m.group(1)] = body[m.end():_value_end(body, m.end())].strip()
+    return out
+
+
+def set_setting(src, key, value):
+    """One key of the file's gsd_settings table: value is Lua text ('true', 'false', "'all'"), or None to take the key out (the library
+    then uses its default). A file without the table gets one, just above function get_sets() (top-level code runs before GearSwap
+    calls get_sets, where the library reads it)."""
+    if not _KEY_RX.match(key or ''):
+        raise EditError(f'"{key}" is not a setting name')
+    t = settings_table(src)
+    if not t:
+        if value is None:
+            raise EditError(f'gsd_settings.{key} is not in the file (it is on the default already)')
+        block = 'gsd_settings = {\n    ' + key + ' = ' + value + ',\n}\n\n'
+        mask = _code_positions(src)
+        spot = next((m.start() for m in re.finditer(r'^function[ \t]+get_sets\b', src, re.M) if mask[m.start()]), None)
+        if spot is None:
+            return src.rstrip('\n') + '\n\n' + block.rstrip('\n') + '\n'
+        return src[:spot] + block + src[spot:]
+    start, end = t
+    body = src[start:end + 1]
+    hits = _setting_hits(body, key)
+    if hits:
+        if value is not None:
+            m = hits[-1]                                 # (Lua keeps the last one written, so that is the one to change)
+            vs = m.end()
+            ve = _value_end(body, vs)
+            body = body[:vs] + value + body[ve:]
+        else:
+            # Back to the default: EVERY copy goes. A key written twice (hud = false ... hud = true) would otherwise leave the earlier
+            # copy in force once the last one is gone (review 2026-12-24). Last first, so the earlier places don't move.
+            for m in reversed(hits):
+                ve = _value_end(body, m.end())
+                ls = body.rfind('\n', 0, m.start()) + 1
+                rest = re.match(r'[ \t]*[,;]?[ \t]*(--[^\n]*)?', body[ve:])
+                if not body[ls:m.start()].strip() and ve + rest.end() < len(body) and body[ve + rest.end()] == '\n':
+                    body = body[:ls] + body[ve + rest.end() + 1:]          # (alone on its line: the whole line goes, its comment too)
+                else:
+                    cut = re.match(r'[ \t]*[,;]?[ \t]*', body[ve:]).end()     # (; is a separator too)
+                    body = body[:m.start()] + body[ve + cut:]
+        return src[:start] + body + src[end + 1:]
+    if value is None:
+        raise EditError(f'gsd_settings.{key} is not in the file (it is on the default already)')
+    last = _last_code(body)
+    mask = _code_positions(body)
+    if '\n' in body:
+        keys = [m for m in re.finditer(r'^([ \t]+)[A-Za-z_]', body, re.M) if mask[m.start(1)] and _depth(body, m.start(1)) == 1]
+        indent = keys[0].group(1) if keys else '    '
+        line_start = body.rfind('\n') + 1
+        own_line = not body[line_start:-1].strip()       # (the closing } on a line of its own, as the Doctor writes it)
+        close = line_start if own_line else len(body) - 1
+        new_line = indent + key + ' = ' + value + ','
+        head = body[:close]
+        if last is not None and body[last] not in ',;{':
+            head = body[:last + 1] + ',' + body[last + 1:close]
+        if own_line:
+            body = head + new_line + '\n' + body[close:]
+        else:
+            body = head.rstrip() + '\n' + new_line + '\n}'
+    else:
+        inner = body[1:-1].strip()
+        body = '{' + (inner + ('' if inner.endswith((',', ';')) else ',') + ' ' if inner else '') + key + ' = ' + value + '}'
+    return src[:start] + body + src[end + 1:]
+
+
+def setting_text(key, value):
+    """A switch change as words, for the lists he sees."""
+    return f'gsd_settings.{key}: back to the default' if value is None else f'gsd_settings.{key} = {value}'
+
+
+def backup(path, note=None, tag=''):
+    """Copy the file into backups/<date_time>/ before it changes; note: what is about to change, kept beside it. tag: PUT_BACK for
+    the copy made just before a backup is put back."""
     stamp = datetime.datetime.now().strftime('%Y-%m-%d_%H%M%S')
-    folder = os.path.join(BACKUPS, stamp)
+    folder = os.path.join(BACKUPS, stamp + tag)
+    n = 2
+    while os.path.exists(os.path.join(folder, os.path.basename(path))):     # (never over an earlier backup made the same second)
+        folder = os.path.join(BACKUPS, f'{stamp}-{n}{tag}')
+        n += 1
     os.makedirs(folder, exist_ok=True)
     dst = os.path.join(folder, os.path.basename(path))
     shutil.copy2(path, dst)
+    if note:
+        try:
+            open(dst + NOTE_END, 'w', encoding='utf-8').write(note if isinstance(note, str) else '\n'.join(note))
+        except OSError:
+            pass
     return dst
 
 
-def apply(path, edits):
-    """edits: [('rename', old, new) | ('slots', set_path, {slot: name})]. Backup first; if the edited file no longer
-    loads (or loads with new problems in how sets are built), nothing is written. Returns (backup path, [messages])."""
+def apply(path, edits, expect=None):
+    """edits: [('rename', old, new) | ('slots', set_path, {slot: name}) | ('setting', key, lua value or None)]. Backup first; if the edited file no longer
+    loads (or loads with new problems in how sets are built), nothing is written. Returns (backup path, [messages]).
+    expect: the file's fingerprint when the check-up read it (file_sha); if the file changed since, StaleError and nothing is
+    written (Gearswap Lab's idea, 2026-12-22: never write over changes made after the suggestions were worked out)."""
     raw = open(path, 'rb').read()
+    if expect and hashlib.sha1(raw).hexdigest() != expect:
+        raise StaleError(os.path.basename(path) + ' was changed after the check-up read it')
     crlf = bytes([13, 10]) in raw                       # (the file's own line endings are kept)
     src = open(path, encoding='utf-8', errors='replace').read()
     before = gs_loader.load(path)
@@ -379,6 +609,9 @@ def apply(path, edits):
             elif e[0] == 'priority':
                 new = set_priority(new, e[1], e[2])
                 done.append(f'{e[1]}: HP order')
+            elif e[0] == 'setting':                    # ('setting', key, Lua value or None = back to the library's default)
+                new = set_setting(new, e[1], e[2])
+                done.append(setting_text(e[1], e[2]))
         except EditError as x:
             failed.append(str(x))
     if new == src:
@@ -394,6 +627,6 @@ def apply(path, edits):
         raise EditError("the changed file wouldn't load (" + after.error + ") - nothing was changed")
     if len(after.broken) > len(before.broken):
         raise EditError('the change would break a set - nothing was changed')
-    bk = backup(path)
-    open(path, 'w', encoding='utf-8', newline=chr(13) + chr(10) if crlf else chr(10)).write(new)
+    bk = backup(path, done)
+    write_safely(path, new, chr(13) + chr(10) if crlf else chr(10))
     return bk, done, failed

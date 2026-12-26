@@ -14,6 +14,8 @@ Floestone and Oshasha's Treatise. Those put in the ammo slot take the gun off. S
 Not a GEO's set with no bell in it: those use stat ammo on purpose.
 Which ammo is which comes from the game's own data (res\\items.lua ammo_type).
 """
+import os
+
 RANGED_JOBS = ('COR', 'RNG')
 KEEPS_RANGE = RANGED_JOBS + ('PUP', 'BRD')        # (no new ammo for these: it takes off what they keep in the range slot)
 MATCHING = ('Bullet', 'Arrow', 'Bolt')
@@ -142,3 +144,58 @@ def nuke_set_missing(loaded, job):
     if not mid:
         return False
     return not any(w in p for p in mid for w in NUKE_WORDS)
+
+
+# A Geomancer's handbell and ammo can't be worn together (the bell sits in the range slot; ammo takes it off). His GEO files 2026-12-24:
+# the luopan sets (sets.idle.Pet, sets.idle.PDT.Pet ...) held Dunna, but the ammo worn from the last set (Staunch Tathlum) kept the bell
+# off, so it was fixed by hand with ammo="empty". GearSwap leaves a slot a set doesn't name as it is, so a bell set with no ammo key
+# still loses the bell when the plain idle / engaged set (worn most of the time) puts ammo on.
+HANDBELLS_KNOWN = ('Dunna', 'Nepote Bell', 'Filiae Bell', 'Eminent Bell', 'Matre Bell')
+_handbells = None
+
+
+def handbells():
+    """Every handbell's name, lower case: the game's own data (res\\items.lua, skill 45 = Handbell), plus the known ones if that can't be read."""
+    global _handbells
+    if _handbells is None:
+        names = {n.lower() for n in HANDBELLS_KNOWN}
+        try:
+            import re
+            import checks
+            for line in open(os.path.join(checks.WINDOWER, 'res', 'items.lua'), encoding='utf-8'):
+                if 'skill=45,' in line:
+                    for k in ('en', 'enl'):
+                        m = re.search(r'(?:\{|,)' + k + r'="([^"]*)"', line)
+                        if m:
+                            names.add(m.group(1).lower())
+        except Exception:
+            pass
+        _handbells = names
+    return _handbells
+
+
+def _real(name):
+    return (name or '').strip().lower() not in ('', 'empty', 'none')
+
+
+def bell_ammo_problems(loaded):
+    """[{'set', 'item' (the bell), 'ammo' (what the set names, or None)}]: sets with a handbell in the range slot whose ammo would take it off -
+    ammo named (not "empty"), or no ammo key while the file's plain idle / engaged set names ammo (that ammo is on most of the time, and
+    stays on into the bell set)."""
+    if loaded.error:
+        return []
+    bells = handbells()
+    others_ammo = any(str(k).lower() == 'ammo' and _real(g.get('name')) for s in loaded.sets if s['path'] in ('sets.idle', 'sets.engaged')
+                      for k, g in s['gear'].items())
+    out = []
+    for s in loaded.sets:
+        bell = next((g['name'] for k, g in s['gear'].items() if str(k).lower() in RANGE_KEYS and (g.get('name') or '').lower() in bells), None)
+        if not bell:
+            continue
+        ammo = next((g.get('name') for k, g in s['gear'].items() if str(k).lower() == 'ammo'), None)
+        if ammo is None:
+            if others_ammo:
+                out.append({'set': s['path'], 'item': bell, 'ammo': None})
+        elif _real(ammo):
+            out.append({'set': s['path'], 'item': bell, 'ammo': ammo})
+    return out

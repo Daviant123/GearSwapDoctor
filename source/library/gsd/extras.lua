@@ -5,6 +5,8 @@
 --   Movement gear while running: idle and moving, sets.Kiting goes on by itself (gsd_settings.auto_move = false turns it off).
 --   Safety: a Reraise reminder when you zone into content without it; charmed: sets.buff.Charm (your weakest gear, so you hit your
 --     party softly) and a warning; Doom: the Doom set and a warning (rules.lua).
+--   Countdowns with Windower's Timers plugin: gsd.timer / gsd.timer_del below; Weakness and Aftermath get one (rules.lua).
+--     gsd_settings.timers = false: none.
 
 local NOT_KEPT = {DefenseMode = true, Kiting = true, PhysicalDefenseMode = false}
 
@@ -41,6 +43,9 @@ function gsd.load_modes()
     local src = f:read('*a')
     f:close()
     if not tostring(src):find('fresh%) v4') then return end   -- (a file from before Auto: Auto is the new start)
+    for k in pairs(gsd.TARGET_MODES or {}) do                     -- (target pickers you changed last time: made again, core.lua)
+        if tostring(src):find('"' .. k .. '"', 1, true) then gsd.target_modes() end
+    end
     local changed = false
     for k, v in tostring(src):gmatch('%[(%b"")%]%s*=%s*([^,\n]+),') do
         local name = k:sub(2, -2)
@@ -120,8 +125,22 @@ end
 
 function gsd.extras_start()
     gsd.load_modes()
+    gsd.call(gsd.job.after_modes)                   -- (the job's say after the saved modes: PUP's automaton head)
     gsd.lockstyle()
     if windower and windower.register_event and not gsd.move_event then
         gsd.move_event = windower.register_event('prerender', prerender)
     end
+end
+
+------------------------------------------------------------------------------------------------ countdowns (Windower's Timers plugin)
+-- gsd.timer('Indi-Fury', 180) shows a countdown; gsd.timer_del(name) takes it away. Nothing happens without the plugin.
+-- gsd_settings.timers = false: no countdowns at all.
+function gsd.timer(name, secs, icon)
+    if (gsd.settings or {}).timers == false or not name or not secs then return end
+    send_command(('timers c "%s" %d down%s'):format(name, math.floor(secs + 0.5), icon and (' ' .. icon) or ''))
+end
+
+function gsd.timer_del(name)
+    if (gsd.settings or {}).timers == false or not name then return end
+    send_command(('timers d "%s"'):format(name))
 end

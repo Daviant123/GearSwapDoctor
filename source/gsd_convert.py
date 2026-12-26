@@ -219,7 +219,7 @@ def write(result):
     """Write the new file (never over the old one; a backup first if a _gsd file is already there)."""
     out = result['out']
     if os.path.exists(out):
-        fixer.backup(out) if hasattr(fixer, 'backup') else None
+        fixer.backup(out, 'Replaced by a new GSD-library file') if hasattr(fixer, 'backup') else None
     open(out, 'w', encoding='utf-8', newline='\n').write(result['text'])
     return out
 

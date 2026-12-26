@@ -1995,20 +1995,27 @@ local function wrap(name, before, after)
     end
 end
 
+-- the GSD library's last word after the features dressed you (GEO: the handbell back in, 2026-12-24 - the heal sets' Impatiens took it off)
+local function lib_after(spell)
+    if type(gsd) == 'table' and gsd ~= G and type(gsd.job) == 'table' and type(gsd.job.after_features) == 'function' then
+        pcall(gsd.job.after_features, spell)
+    end
+end
+
 function G.install()
     if G.installed then return end
     G.installed = true
     G.th_mode = (on('th') and cfg.th.mode) or 'Off'
     wrap('precast', G.pre, function(spell) G.auto_seen(spell) G.heal_pre(spell) G.keep_tp(spell) G.moonshade(spell) G.obi(spell) G.song_gear(spell)
         if spell.action_type ~= 'Magic' and spell.action_type ~= 'Ranged Attack' then G.th_tag(spell) end
-        G.overlay(true) end)
+        G.overlay(true) lib_after(spell) end)
     wrap('midcast', nil, function(spell) G.mid(spell) G.heal_mid(spell) G.keep_tp(spell) G.song_gear(spell)
         if spell.action_type == 'Magic' then G.obi(spell) end
         if spell.action_type == 'Magic' or spell.action_type == 'Ranged Attack' then G.th_tag(spell) end
-        G.overlay(true) end)
-    wrap('aftercast', nil, function(spell) G.ammo(spell) G.tools_after(spell) G.overlay() G.box_update() end)
-    wrap('status_change', nil, function() G.overlay() G.box_update() end)
-    wrap('buff_change', nil, function(name, gain) G.buff(name, gain) G.overlay() end)
+        G.overlay(true) lib_after(spell) end)
+    wrap('aftercast', nil, function(spell) G.ammo(spell) G.tools_after(spell) G.overlay() G.box_update() lib_after(nil) end)
+    wrap('status_change', nil, function() G.overlay() G.box_update() lib_after(nil) end)
+    wrap('buff_change', nil, function(name, gain) G.buff(name, gain) G.overlay() lib_after(nil) end)
     -- //gs c gsd ... is ours; everything else goes to your self_command as before
     local orig_cmd = rawget(_G, 'self_command')
     if type(orig_cmd) ~= 'function' then orig_cmd = nil end

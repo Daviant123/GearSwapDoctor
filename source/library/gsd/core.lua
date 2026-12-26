@@ -223,6 +223,25 @@ local DESCRIPTIONS = {OffenseMode = 'Fight', HybridMode = 'Damage taken', Weapon
     IdleMode = 'Idle', RangedMode = 'Ranged', RestingMode = 'Resting', DefenseMode = 'Defense', PhysicalDefenseMode = 'Physical defense',
     MagicalDefenseMode = 'Magic defense', Weapons = 'Weapons', Kiting = 'Kiting', MagicBurst = 'Magic burst', TH = 'Treasure Hunter'}
 
+-- The macro book and page: gsd_settings.macro = {book = 1, page = 1, by_sub = {NIN = {2, 1}, DNC = {book = 2, page = 3}}} (by_sub: a book /
+-- page for that sub job; it changes with your sub job too)
+function gsd.set_macro()
+    local mb = gsd.settings.macro
+    if type(mb) ~= 'table' then return end
+    local book, page = mb.book, mb.page
+    local by = type(mb.by_sub) == 'table' and player and mb.by_sub[player.sub_job or ''] or nil
+    if type(by) == 'table' then book, page = by.book or by[1] or book, by.page or by[2] or page end
+    if book then pcall(set_macro_page, page or 1, book) end
+end
+
+-- Target pickers (Mote's PCTargetMode / SelectNPCTargets, used by pretarget in sets.lua): off until you change one, so they stay out of
+-- the box. //gs c set PCTargetMode stpt (or stal / stpc): a <stpt> ... <t> stays <t>; //gs c toggle SelectNPCTargets: <t> becomes <stnpc>.
+gsd.TARGET_MODES = {PCTargetMode = true, SelectNPCTargets = true}
+function gsd.target_modes()
+    if not state.PCTargetMode then state.PCTargetMode = gsd.mode({'default', 'stpt', 'stal', 'stpc'}, 'Player target') end
+    if not state.SelectNPCTargets then state.SelectNPCTargets = gsd.mode(false, 'Pick monster target') end
+end
+
 function gsd.start()
     state = state or {}
     sets = sets or {}
@@ -251,6 +270,7 @@ function gsd.start()
     state.Kiting = gsd.mode(false, 'Kiting')
     state.MagicBurst = gsd.mode(false, 'Magic burst')
     state.TH = gsd.mode(gsd.job.th == true, 'Treasure Hunter')
+    for name in pairs(gsd.TARGET_MODES) do if (gsd.settings.modes or {})[name] ~= nil then gsd.target_modes() end end
     gsd.content_start()                             -- (state.Content: content.lua)
     state.Buff = {}
     for _, b in ipairs(gsd.job.buffs or {}) do state.Buff[b] = gsd.buff(b) and true or false end
@@ -274,8 +294,7 @@ function gsd.start()
     end
 
     gsd.bind_keys()
-    local mb = gsd.settings.macro
-    if type(mb) == 'table' and mb.book then pcall(set_macro_page, mb.page or 1, mb.book) end
+    gsd.set_macro()
     if type(gsd_features) == 'table' and not gsd_feat then                          -- (GearSwap Doctor's features, on top, if the file hasn't read them)
         local lib = gsd
         pcall(include, 'gsd-features.lua')

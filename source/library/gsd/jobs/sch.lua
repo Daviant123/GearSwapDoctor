@@ -6,10 +6,16 @@
 --   sets.buff.Celerity / .Alacrity                    casting white / black magic under them (cast time)
 --   sets.buff.Penury / .Parsimony                     casting under them (MP)
 --   sets.buff.Sublimation                             idle while Sublimation charges
+-- //gs c scholar <kind>: the stratagem of that kind for the Arts you're in (Light Arts / Addendum: White, or Dark Arts / Addendum: Black),
+--   as Kinematics' SCH file does. Kinds: cost, speed, aoe, power, duration, accuracy, enmity, skillchain, addendum; light / dark use
+--   Light Arts / Dark Arts. One macro each works in both Arts.
 gsd.job = {
     buffs = {'Ebullience', 'Rapture', 'Perpetuance', 'Immanence', 'Klimaform', 'Light Arts', 'Dark Arts', 'Addendum: White',
              'Addendum: Black', 'Sublimation: Activated', 'Celerity', 'Alacrity', 'Penury', 'Parsimony'},
     modes = {CastingMode = {'Normal', 'Resistant'}, IdleMode = {'Normal', 'DT', 'Refresh'}},
+    help = {'//gs c reraise: Light Arts + Addendum: White, then your best Reraise',
+            '//gs c scholar cost | speed | aoe | power | duration | accuracy | enmity | skillchain | addendum | light | dark:',
+            '  the stratagem for the Arts you are in (cost: Penury / Parsimony, speed: Celerity / Alacrity ...)'},
 }
 
 local LOW_TIER = {Stone = true, Water = true, Aero = true, Fire = true, Blizzard = true, Thunder = true}
@@ -65,8 +71,37 @@ function gsd.job.precast(spell, map, ev)
     gsd.reraise(spell.english)
 end
 
+-- stratagems by kind (res/job_abilities.lua names); a kind one side doesn't have is left out
+local STRATAGEMS = {
+    light = {cost = 'Penury', speed = 'Celerity', aoe = 'Accession', power = 'Rapture', duration = 'Perpetuance', accuracy = 'Altruism',
+             enmity = 'Tranquility', addendum = 'Addendum: White'},
+    dark = {cost = 'Parsimony', speed = 'Alacrity', aoe = 'Manifestation', power = 'Ebullience', accuracy = 'Focalization',
+            enmity = 'Equanimity', skillchain = 'Immanence', addendum = 'Addendum: Black'},
+}
+gsd.job.stratagems = STRATAGEMS
+
+function gsd.scholar(kind)
+    kind = (kind or ''):lower()
+    if kind == 'light' or kind == 'dark' then
+        send_command('input /ja "' .. (kind == 'light' and 'Light Arts' or 'Dark Arts') .. '" <me>')
+        return
+    end
+    local side = (gsd.buff('Light Arts') or gsd.buff('Addendum: White')) and 'light'
+        or (gsd.buff('Dark Arts') or gsd.buff('Addendum: Black')) and 'dark' or nil
+    if not STRATAGEMS.light[kind] and not STRATAGEMS.dark[kind] then
+        gsd.say('scholar: cost, speed, aoe, power, duration, accuracy, enmity, skillchain, addendum, light or dark')
+        return
+    end
+    if not side then gsd.say('no Light Arts or Dark Arts up: use one first (//gs c scholar light / dark)') return end
+    local ja = STRATAGEMS[side][kind]
+    if not ja then gsd.say((side == 'light' and 'Light' or 'Dark') .. ' Arts has no ' .. kind .. ' stratagem') return end
+    send_command('input /ja "' .. ja .. '" <me>')
+end
+
 function gsd.job.command(args)
-    if (args[1] or ''):lower() == 'reraise' then gsd.reraise() return true end
+    local c = (args[1] or ''):lower()
+    if c == 'reraise' then gsd.reraise() return true end
+    if c == 'scholar' then gsd.scholar(args[2]) return true end
 end
 
 function gsd.job.post_precast(spell, map, ev)

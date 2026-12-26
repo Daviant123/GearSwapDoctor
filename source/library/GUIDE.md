@@ -25,7 +25,7 @@ GearSwap Doctor's own GearSwap library. A job file is its sets and a few setting
 
 Also: the on-screen box (click a mode to change it, right click back, drag it; `//gs c hud` hides it), your modes kept for next time, content sets (`sets.idle.Sortie`, `sets.engaged.Odyssey` ...) worn by themselves in that zone (`//gs c set Content None` stops it), `sets.Kiting` while running idle, Doom / charm / Reraise warnings.
 
-Settings (`gsd_settings = {...}` in the job file): `modes = {OffenseMode = {...}}`, `macro = {book = 1, page = 1}`, `lockstyle = 3`, `hud = false`, `remember_modes = false`, `auto_move = false`, `content = 'None'`, `keys = {{'^`', 'cycle X'}}`, `auto = false` (or `auto = {DefenseMode = false}`).
+Settings (`gsd_settings = {...}` in the job file): `modes = {OffenseMode = {...}}`, `macro = {book = 1, page = 1}`, `lockstyle = 3`, `hud = false`, `remember_modes = false`, `auto_move = false`, `auto_dismiss = false` (no Full Circle / Release before a new Geo- bubble or avatar), `content = 'None'`, `keys = {{'^`', 'cycle X'}}`, `auto = false` (or `auto = {DefenseMode = false}`).
 
 **Auto** (every mode starts on it): Fight steps up to Acc when you miss (under 85%) and back down when you hit everything; Weapon skill follows it; Damage taken and Idle go DT while a monster hits you, under 60% / 75% HP or in content; Idle goes Refresh under 70% MP; Casting goes Resistant after your target resists you (SIRD while hit); Defense goes on under 35% HP while hit and off over 70%; Magic burst is on 9 s after a skillchain on your target; Treasure Hunter is on until you have hit your target once; Kiting is on while you run. A key or click picks by hand; after the last value comes Auto again.
 
@@ -46,7 +46,7 @@ Sets this uses, besides the usual ones:
 Spells go to a set by group:
 
 - your own groups when the file has gsd_settings.blue_groups = { {set = 'STR', kind = 'physical', 'Vertical Cleave', ...}, ... }
-- (each group's set: sets.midcast.<set>; kind: physical / magical / cure / buff / other) otherwise: sets.midcast.BluePhysical / BlueMagical / BlueAccuracy / BlueSkill / BlueHealing / BlueBuff On top: sets.buff['Chain Affinity'] / sets.buff.Efflux (physical), sets.buff['Burst Affinity'] (magical; the burst set while magic burst is on), sets.buff.Diffusion (buffs), sets.midcast.SelfCures (a cure on yourself), sets.precast.FC['Blue Magic'] (casting blue magic).
+- (each group's set: sets.midcast.<set>; kind: physical / magical / cure / buff / other) otherwise: sets.midcast.BluePhysical / BlueMagical / BlueAccuracy / BlueSkill / BlueHealing / BlueBuff On top: sets.buff['Chain Affinity'] / sets.buff.Efflux (physical), sets.buff['Burst Affinity'] (magical; the burst set while magic burst is on), sets.buff.Diffusion (buffs), sets.midcast.SelfCures (a cure on yourself), sets.precast.FC['Blue Magic'] (casting blue magic). Unbridled spells (Mighty Guard, Carcharian Verve, Harden Shell ...) cast without Unbridled Learning up: Unbridled Learning goes off first, then the spell again (as Kinematics' BLU file does). gsd_settings.auto_unbridled = false turns it off.
 
 ## Bard (BRD)
 
@@ -61,8 +61,8 @@ Sets this uses, besides the usual ones:
 - sets.midcast.March, .Minuet, .Ballad, .Paeon ...)
 - sets.midcast.SongEnfeeble           enemy songs: magic accuracy, CHR, skill (Lullaby, Elegy, Threnody ...)
 - sets.midcast.SongPlaceholder        dummy songs (Song mode Placeholder, Ctrl+`): the harp, no duration gear, so they're overwritten
-- sets.MeleeWeapons                   Melee mode (Alt+M): these weapons go on and stay locked; songs keep your TP Rules (BG Wiki / the Bard guides): Honor March only with Marsyas, Aria of Passion only with Loughnashade; Horde Lullaby with the harp
-- (Lullaby mode Harp) for range, else Gjallarhorn; a song on one other player gets Pianissimo first; in Melee mode, under Nightingale or Troubadour, buff songs put Carnwenhan in hand (+50 % duration) until both wear off.
+- sets.MeleeWeapons                   Melee mode (Alt+M): these weapons go on and stay locked (buff songs still swap, below) Rules (BG Wiki / the Bard guides): Honor March only with Marsyas, Aria of Passion only with Loughnashade; Horde Lullaby with the harp
+- (Lullaby mode Harp) for range, else Gjallarhorn; a song on one other player gets Pianissimo first. Song weapon (his ask 2026-12-25: "use carnwhen whenever a buff song is cast, regardless of if the lock is on"): every buff song puts Carnwenhan in hand (+50 % duration), even with your weapons locked (Weapons mode, Melee mode, //gs c lock, the Doctor's weapon lock) and even while fighting. Changing the main weapon costs your TP. Enemy songs and dummies (Paeon, Song mode Placeholder) keep what's in hand. After the song a locked weapon goes back on and stays locked; in Melee mode under Nightingale / Troubadour Carnwenhan stays until both wear off (a chain of songs). gsd_settings.song_weapon = 'Name': another weapon; false: never swap. Only if you own it. Song mode (Ctrl+`): Placeholder = a dummy song in the harp, no duration gear; FullLength = your full buff song set, but in the extra-song harp (gsd_settings.extra_harp, Daurdabla by default) for the extra song. FullLength goes back to None after one song (as Kinematics' ExtraSongsMode does); Placeholder stays for the next dummy. gsd_settings.song_reset = 'all': both reset, false: neither. Song countdowns (Windower's Timers plugin; gsd_settings.timers = false: none): each buff song you sing gets one, by target. When a new song would make more than you can hold (gsd_settings.song_slots, 2; +1 under Clarion Call, + gsd_settings.harp_slots (Daurdabla 2, Terpander 1) with the extra harp in hand), the oldest countdown goes. Length: gsd_settings.song_duration (your song length with your gear, 120 s if not set), doubled under Troubadour.
 
 ## Beastmaster (BST)
 
@@ -85,7 +85,8 @@ Ranged mode: Alt+F9; Luzaf's Ring on / off: Ctrl+`. Sets this uses, besides the 
 - sets.precast.CorsairShot       Quick Draw damage shots (the obi goes on when the day / weather helps)
 - sets.precast.CorsairShot.Debuff    Light Shot / Dark Shot (magic accuracy)
 - sets.precast.RA [.Flurry1 / .Flurry2], sets.midcast.RA [.Acc], sets.buff['Triple Shot']
-- sets.precast.WS['Leaden Salute' / 'Last Stand' / 'Wildfire' / 'Savage Blade' ...]
+- sets.precast.WS['Leaden Salute' / 'Last Stand' / 'Wildfire' / 'Savage Blade' ...] After each roll: what it boosts and its lucky / unlucky numbers (gsd_settings.roll_info = false: not). Bullets (gsd_settings.ammo_check = false turns these off):
+- gsd_settings.ammo = {ra = 'Chrono Bullet', ws = 'Chrono Bullet', mws = 'Living Bullet', qd = 'Hauksbok Bullet', warn = 15, keep = {'Animikii Bullet'}}   (all optional) ra / ws / mws / qd: the bullet put on for shots, ranged weapon skills, magic weapon skills (Leaden Salute, Wildfire, Hot Shot) and Quick Draw. A shot or Quick Draw is stopped when you have none of its bullet left, with a warning once at <warn> or fewer (15). The Quick Draw bullet, Hauksbok and Animikii Bullets and the keep list are never fired by a shot or weapon skill (they cost a lot).
 
 ## Dancer (DNC)
 
@@ -94,7 +95,7 @@ Sets this uses, besides the usual ones (Waltz, Samba, Jig, Step, Flourish1-3 are
 - sets.precast.Waltz ['Healing Waltz'], sets.precast.Samba, sets.precast.Jig, sets.precast.Step, sets.precast.Flourish1/2/3
 - sets.buff['Climactic Flourish']   weapon skills under Climactic Flourish (crit damage)
 - sets.buff['Saber Dance']          fighting under Saber Dance;  sets.buff['Fan Dance'] too
-- sets.precast.JA.Trance / ['No Foot Rise'] / ['Grand Pas'] ...
+- sets.precast.JA.Trance / ['No Foot Rise'] / ['Grand Pas'] ... //gs c step: your main step on <t> (mode MainStep); with AltStep mode on (UseAltStep), main and alt steps take turns (as Kinematics' DNC file does).
 
 ## Dragoon (DRG)
 
@@ -128,8 +129,8 @@ Sets this uses, besides the usual ones (BG Wiki Category:Geomancy, FFXIAH Bubble
 - sets.midcast.Geomancy.DW / .Indi.DW         the same while fighting with your weapons locked (no main / sub in them)
 - sets.buff.Entrust (.DW)                     an Indi- spell under Entrust (skill and duration; Geomancy + does nothing for it)
 - sets.buff['Blaze of Glory']                 a Geo- spell under Blaze of Glory
-- sets.idle.Pet                               a luopan out: its damage taken and Pet: Regen (your damage taken too)
-- sets.midcast['Elemental Magic'].HighTierNuke / .LowTierNuke   (as Selindrile names them) Every Geo- / Indi- cast wears a handbell (its Geomancy + and Handbell skill make the bubble stronger): the one the set names when you have it, else the best one you have (Dunna, Nepote Bell, Filiae Bell, Eminent Bell, Matre Bell); the ammo slot is emptied for it.
+- sets.idle.Pet                               a luopan out: its damage taken and Pet: Regen (your damage taken too) A set with a handbell in it always gets an empty ammo slot (the two can't be worn together); gsd_settings.keep_handbell = true keeps the bell in all the time, luopan or not, through other spells and weapon skills too (their ammo would take it off).
+- sets.midcast['Elemental Magic'].HighTierNuke / .LowTierNuke   (as Selindrile names them) Every Geo- / Indi- cast wears a handbell (its Geomancy + and Handbell skill make the bubble stronger): the one the set names when you have it, else the best one you have (Dunna, Nepote Bell, Filiae Bell, Eminent Bell, Matre Bell); the ammo slot is emptied for it. Indi- countdown: a finished Indi- spell shows a Timers countdown (the old one goes); an Entrusted one gets its own, with the target's name. gsd_settings.indi_duration = <seconds> when your gear makes it last longer than 180; gsd_settings.timers = false: none.
 
 ## Monk (MNK)
 
@@ -170,7 +171,9 @@ Automaton mode: Ctrl+` (Melee, Tank, Ranged, Nuke, Heal). Sets this uses, beside
 - sets.engaged.Pet                     you and the automaton both fighting
 - sets.midcast.Pet.PetWSGear           the automaton's weapon skills (it uses them on its own: pet midcast)
 - sets.midcast.Pet.Magic               the automaton's spells
-- sets.precast.JA.Maneuver / .Repair / ['Deus Ex Automata'] / .Overdrive ...;  sets.buff.Overdrive
+- sets.precast.JA.Maneuver / .Repair / ['Deus Ex Automata'] / .Overdrive ...;  sets.buff.Overdrive The automaton mode follows the head you put on it (Harlequin: Melee, Valoredge: Tank, Sharpshot: Ranged, Stormwaker / Spiritreaver:
+- Nuke, Soulsoother: Heal; as Kinematics' PUP file does) when it's called; gsd_settings.pup_head_mode = false: you pick it by hand. //gs c maneuver 1-4: that maneuver for the automaton mode (Melee: Fire, Thunder, Wind, Light ...). Your own lists:
+- gsd_settings.maneuvers = {Melee = {'Fire', 'Thunder', 'Wind', 'Light'}, Tank = {...}, ...}
 
 ## Red Mage (RDM)
 
@@ -193,7 +196,8 @@ Ranged mode: Alt+F9. Sets this uses, besides the usual ones:
 - sets.midcast.RA [.Acc]              the shot (Ranged mode Acc)
 - sets.buff.Barrage / sets.buff['Double Shot']   the shot under Barrage / Double Shot
 - sets.precast.WS['Last Stand' / 'Trueflight' / 'Wildfire' / 'Jishnu's Radiance' / 'Coronach' / 'Apex Arrow' ...]
-- sets.precast.JA['Eagle Eye Shot' / 'Sharpshot' / 'Barrage' / 'Velocity Shot' / 'Unlimited Shot' / 'Double Shot' / 'Decoy Shot' ...]
+- sets.precast.JA['Eagle Eye Shot' / 'Sharpshot' / 'Barrage' / 'Velocity Shot' / 'Unlimited Shot' / 'Double Shot' / 'Decoy Shot' ...] Ammo (gsd_settings.ammo_check = false turns these off):
+- gsd_settings.ammo = {ra = 'Chrono Arrow', ws = 'Chrono Arrow', mws = 'Chrono Arrow', us = 'Hauksbok Arrow', warn = 15, keep = {"Yoichi's Arrow"}}   (all optional) ra / ws / mws: the ammo put on for shots, ranged weapon skills and magic ones (Trueflight, Wildfire). us: your Unlimited Shot ammo, put on while Unlimited Shot is up (it isn't used up then) and never fired without it. A shot is stopped when you have none of its ammo left, with a warning once at <warn> or fewer (15). Hauksbok Arrows / Bullets, Animikii Bullets and the keep list are never fired without Unlimited Shot.
 
 ## Rune Fencer (RUN)
 
@@ -208,7 +212,7 @@ Ctrl+` uses the rune picked with Ctrl+- / Ctrl+= (//gs c rune). Sets this uses, 
 - sets.midcast.Phalanx / .Enmity / .Temper / .Regen / .Refresh / ['Enhancing Magic'] ...
 - sets.midcast.SIRD                      casting mode SIRD: any spell but Phalanx keeps interruption down
 - sets.buff.Embolden                     enhancing magic under Embolden;  sets.buff.Battuta: fighting under Battuta (parry)
-- sets.engaged.Tank, sets.idle.Tank      damage taken mode Tank / idle mode Tank
+- sets.engaged.Tank, sets.idle.Tank      damage taken mode Tank / idle mode Tank Rune countdowns (Windower's Timers plugin; gsd_settings.timers = false: none): each rune gets 5 minutes; a fourth rune pushes the oldest off (gsd_settings.rune_slots changes the 3), Lunge clears them all and Swipe the oldest.
 
 ## Samurai (SAM)
 
@@ -218,7 +222,7 @@ Sets this uses, besides the usual ones:
 - sets.buff.Sekkanoki / .Sengikori    weapon skills under them
 - sets.buff['Meikyo Shisui']    weapon skills under Meikyo Shisui
 - sets.precast.JA['Meikyo Shisui' / 'Warding Circle' / 'Third Eye' / 'Hasso' / 'Meditate' / 'Seigan' / 'Sekkanoki' / 'Konzen-ittai' ...]
-- sets.precast.WS['Tachi: Fudo' / 'Tachi: Shoha' / 'Tachi: Kasha' / 'Tachi: Jinpu' ...]
+- sets.precast.WS['Tachi: Fudo' / 'Tachi: Shoha' / 'Tachi: Kasha' / 'Tachi: Jinpu' ...] A Tachi: weapon skill with a Quint Spear in hand becomes Penta Thrust (a polearm can't use great katana weapon skills; as Kinematics' SAM file does); gsd_settings.quint_remap = false: left alone.
 
 ## Scholar (SCH)
 
@@ -230,7 +234,7 @@ Sets this uses, besides the usual ones (the usual Selindrile / Mote names):
 - sets.buff.Perpetuance                             on enhancing magic       sets.buff.Rapture   on cures
 - sets.buff.Celerity / .Alacrity                    casting white / black magic under them (cast time)
 - sets.buff.Penury / .Parsimony                     casting under them (MP)
-- sets.buff.Sublimation                             idle while Sublimation charges
+- sets.buff.Sublimation                             idle while Sublimation charges //gs c scholar <kind>: the stratagem of that kind for the Arts you're in (Light Arts / Addendum: White, or Dark Arts / Addendum: Black), as Kinematics' SCH file does. Kinds: cost, speed, aoe, power, duration, accuracy, enmity, skillchain, addendum; light / dark use Light Arts / Dark Arts. One macro each works in both Arts.
 
 ## Summoner (SMN)
 
@@ -240,8 +244,10 @@ Sets this uses, besides the usual ones:
 - sets.midcast.Pet.PhysicalBloodPact / .MagicalBloodPact / .BloodPactWard / .DebuffBloodPact   the avatar's Blood Pact
 - (the older names work too: PhysicalBloodPactRage / MagicalBloodPactRage / DebuffBloodPactWard, then BloodPactRage); a pact's own set first: sets.midcast.Pet['Ruinous Omen']; a .Acc sub-set is laid over it when F9 is on Acc one delay set is enough: a missing sets.precast.BloodPactRage uses .BloodPactWard (and the other way round)
 - sets.idle.Avatar                 idle with an avatar out (perpetuation, avatar refresh); sets.perp too, as older files name it
+- sets.idle.PDT.Avatar / .TPEat.Avatar ...   the same for that idle mode (the idle mode's own avatar set wins over sets.idle.Avatar)
 - sets.midcast['Summoning Magic']  summoning
-- sets.precast.JA['Astral Flow' / 'Elemental Siphon' / "Avatar's Favor" / 'Mana Cede' / 'Astral Conduit' / 'Apogee']
+- sets.precast.JA['Astral Flow' / 'Elemental Siphon' / "Avatar's Favor" / 'Mana Cede' / 'Astral Conduit' / 'Apogee'] What it does for you (each can be turned off in gsd_settings):
+- Astral Conduit: while the avatar is in a pact, your own actions don't swap gear (the pact keeps its Blood Pact gear). gsd_settings.conduit_hold = false: swap as usual. Ward countdowns: a ward (Shining Ruby, Hastega, Crimson Howl ...) shows a Timers countdown; gsd_settings.timers = false: none. //gs c pact <kind> [<target>]: the pact of that kind for whichever avatar is out (one macro for every avatar). //gs c siphon: Release, (a storm with /SCH), the spirit of the day or weather, Elemental Siphon, Release, the avatar again. Not in town. gsd_settings.siphon_storm = false: no storm first.
 
 ## Thief (THF)
 
@@ -268,4 +274,4 @@ Sets this uses, besides the usual ones:
 - sets.midcast.CureSolace       Cure under Afflatus Solace (Stoneskin from the cure)
 - sets.midcast.CureWeather      a cure on a Light day / in Light weather (the obi / Hachirin-no-Obi adds potency)
 - sets.buff['Divine Caress']    a status removal under Divine Caress
-- sets.precast.JA['Benediction' / 'Devotion' / 'Martyr' / 'Divine Seal' / 'Afflatus Solace' / 'Afflatus Misery' ...]
+- sets.precast.JA['Benediction' / 'Devotion' / 'Martyr' / 'Divine Seal' / 'Afflatus Solace' / 'Afflatus Misery' ...] Paralyna while you're paralyzed: no fast cast swap, so it goes off as quickly as it can (as Kinematics' WHM file does); gsd_settings.paralyna_skip = false: the usual swap.

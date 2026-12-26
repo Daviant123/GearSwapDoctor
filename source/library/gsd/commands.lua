@@ -5,10 +5,14 @@
 --   cycle <mode> / cycleback <mode> / set <mode> <value> / toggle <mode> / reset <mode>
 --   lock / unlock              lock or free your weapons (main, sub) where they are
 --   update                     put your gear back on for what you're doing now
+--   naked                      free every slot the library locked (weapons, rings, Doom) and take all your gear off
+--   stop precast|midcast|pet_midcast / stop off   gear stays as it is after that step, to look at it (Mote's EquipStop)
+--   showtp                     put your engaged set on while standing, to look at it
 -- The job adds its own (gsd.job.command), and so can you (user_command(args)); GearSwap Doctor's features answer //gs c gsd ...
 
 local function mode_of(name)
     if not name then return nil end
+    for k in pairs(gsd.TARGET_MODES or {}) do if k:lower() == name:lower() then gsd.target_modes() end end   -- (made when first changed)
     if state[name] and getmetatable(state[name]) then return state[name], name end
     for k, m in pairs(state) do
         if type(m) == 'table' and k:lower() == name:lower() and m.value ~= nil then return m, k end
@@ -63,6 +67,13 @@ local HELP = {
     '  Auto: every mode starts on Auto and picks for you (misses -> Acc, hit -> DT, low HP -> defense, skillchain -> burst ...);',
     '    a key or click picks by hand, after the last value comes Auto again (gsd_settings.auto = false: start by hand)',
     '  Content sets (sets.idle.Sortie, sets.engaged.Odyssey ...) go on by themselves in that zone; //gs c set Content None stops it',
+    '  //gs c naked: frees every slot and takes all gear off | showtp: your engaged set while standing',
+    '  //gs c stop precast / midcast / pet_midcast: gear stays after that step, to look at it; //gs c stop off: back to normal',
+    '  //gs c set PCTargetMode stpt / stal / stpc: party spells pick their target (<stpt> ...); toggle SelectNPCTargets: <t> -> <stnpc>',
+    '  Shared rules, each with an off switch in gsd_settings: auto_cancel (Sneak / Stoneskin / shadows / Saber or Fan Dance cancelled',
+    '    just before the new one, stopped if it is on recast), auto_waltz (Curing Waltz tier by HP missing and TP), fast_recast_base',
+    '    (sets.midcast.FastRecast under spells), weak_idle (sets.idle.Weak), subjob_refresh (macro by_sub, keys, weapons on sub change),',
+    '    interrupt_filter (ignore GearSwap\'s Unknown Interrupt), timers (Weakness / Aftermath countdowns: Timers plugin)',
 }
 
 function self_command(command)
@@ -72,6 +83,7 @@ function self_command(command)
     if c == 'help' then
         for _, l in ipairs(HELP) do gsd.say(l) end
         for _, k in ipairs(gsd.job.keys or {}) do gsd.say('  ' .. k[1] .. ': ' .. k[2]) end
+        for _, l in ipairs(gsd.job.help or {}) do gsd.say('  ' .. l) end        -- (the job's own commands: gsd.job.help = {'//gs c pact ...'})
         return
     elseif c == 'modes' then
         local names = {}
@@ -83,6 +95,7 @@ function self_command(command)
         gsd.show()
         return
     elseif c == 'update' then
+        if gsd.stop then gsd.say('gear swaps are stopped (//gs c stop ' .. gsd.stop .. '): //gs c stop off first') return end
         gsd.update_haste()
         gsd.equip_status()
         gsd.call(gsd.hud_update)
@@ -93,6 +106,35 @@ function self_command(command)
     elseif c == 'hud' then
         local w = (args[2] or ''):lower()
         if w == 'min' or w == 'small' or w == 'big' then gsd.hud_minimize(w == 'small' and 'on' or w == 'big' and 'off' or nil) else gsd.hud_toggle() end
+        return
+    elseif c == 'naked' then
+        enable('main', 'sub', 'range', 'ammo', 'head', 'neck', 'ear1', 'ear2', 'body', 'hands', 'ring1', 'ring2', 'back', 'waist', 'legs', 'feet')
+        gsd.held = nil
+        if state.Weapons and state.Weapons.value ~= 'None' then state.Weapons:reset() gsd.call(gsd.save_modes) end   -- (None: weapons free)
+        local e = empty or 'empty'
+        local bare = {}
+        for _, k in ipairs({'main', 'sub', 'range', 'ammo', 'head', 'neck', 'ear1', 'ear2', 'body', 'hands', 'ring1', 'ring2', 'back', 'waist',
+                            'legs', 'feet'}) do bare[k] = e end
+        equip(type(sets.naked) == 'table' and sets.naked or bare)
+        gsd.call(gsd.hud_update)
+        gsd.say('every slot free, gear off (//gs c update puts it back on)')
+        return
+    elseif c == 'stop' then
+        local w = (args[2] or ''):lower()
+        if w == 'precast' or w == 'midcast' or w == 'pet_midcast' then
+            gsd.stop = w
+            gsd.say('gear stays as it is after ' .. w .. ' (//gs c stop off: back to normal)')
+        else
+            gsd.stop = nil
+            gsd.say('gear changes again')
+            gsd.equip_status()
+        end
+        return
+    elseif c == 'showtp' then
+        equip(gsd.melee_set())
+        gsd.now_set = gsd.trail_name()
+        gsd.call(gsd.hud_update)
+        gsd.say('engaged set on: ' .. gsd.trail_name())
         return
     elseif c == 'lock' then
         disable('main', 'sub')

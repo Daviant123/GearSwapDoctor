@@ -13,7 +13,9 @@ A job file is short - its sets and a few settings:
     end
 
 The library does the rest: which set goes on for every action, modes and keys, the job's own rules (gsd\jobs\<job>.lua), the shared
-rules (dual wield tier from your haste, obi, magic burst, Treasure Hunter, Doom, sleep, low MP refresh, Utsusemi), and, if the file has
+rules (dual wield tier from your haste, obi, magic burst, Treasure Hunter, Doom, sleep, low MP refresh, Utsusemi, buffs that block the
+new one cancelled first, Curing Waltz tier, Fast Recast under spells, a Weak idle set, Weakness / Aftermath countdowns; each has an off
+switch in gsd_settings, listed by //gs c help), and, if the file has
 a gsd_features table, GearSwap Doctor's features on top. Your own extra rules can go in <Name>_<JOB>_rules.lua (optional): user_precast,
 user_midcast, user_aftercast, user_idle(set), user_melee(set), user_buff_change, user_command(args).
 
@@ -21,7 +23,7 @@ Written for GearSwap Doctor; set names follow the usual GearSwap style (Mote's o
 Updated by GearSwap Doctor: don't edit it - your files are the job file and the _rules file.
 ]]
 
-GSD_VERSION = 6
+GSD_VERSION = 7
 
 if type(gsd) == 'table' and gsd.install and gsd.cfg then gsd_feat, gsd = gsd, nil end   -- (the Doctor's features file was read first: it keeps its own table)
 gsd = gsd or {}

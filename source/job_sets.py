@@ -7,6 +7,7 @@ wsdist judges weapon skill, TP and nuke sets by damage; idle.py idle sets; pld.p
 ability sets, Diffusion / Chain Affinity / Efflux ...) is judged here: what the set is for comes from its name and the job (focus_for), and each kind of set
 has its points per stat and the game's caps (FOCUS). Numbers and sources: RESEARCH.md, "Every job's sets". Cures, Cursna, Regen and Waltz use healing.py's
 formulas (the same as its Healing tab).
+A Geomancer's luopan-out sets (sets.idle.Pet ...) are judged here too, by luopan.py: the luopan's damage taken to its cap, then its Regen, then yours.
 
 The points are my judgement from the guides' orders (BG Wiki's spell / ability pages, FFXIAH's job guides and forum posts): the caps are the game's.
   Fast Cast        gear up to 80 % less what the job has (RDM 38, /RDM 15); song / enhancing / elemental casting time share the cap
@@ -26,6 +27,7 @@ import re
 import checks
 import fixer
 import healing
+import luopan
 
 # ------------------------------------------------------------------ what the item text says that the other modules don't read
 RX = [(k, re.compile(rx)) for k, rx in [
@@ -358,6 +360,8 @@ FOCUS = {
              'how': 'Holy Water + and Cursna received + (removing Doom).'},
     'Charm': {'pts': {'charm': 3, 'CHR': 1, 'ja': 30}, 'show': ['charm', 'CHR'], 'how': 'Charm + and CHR.'},
 }
+# (a Geomancer's luopan-out sets: luopan.py - its damage taken to the cap, then its Regen, then yours)
+FOCUS['Luopan'] = luopan.FOCUS_ENTRY
 for _k, _v in list(FOCUS.items()):
     _v.setdefault('caps', {})
 
@@ -617,6 +621,8 @@ def ability_of(path):
 def focus_for(path, job=None):
     """What a set is for (a FOCUS name), or None: the sets wsdist / idle / PLD / PUP / nukes judge, and the add-on sets for one or two items."""
     job = (job or '').upper()
+    if luopan.is_luopan_set(path, job):        # (before idle.py's turn: it skips pet sets on purpose, they are judged here)
+        return 'Luopan'
     if handled_elsewhere(path, job):
         return None
     w = _words(path)
@@ -1041,6 +1047,8 @@ def numbers(gear, focus, ctx=None):
     """What a set has, as this kind of set is judged."""
     ctx = ctx or {}
     f = FOCUS.get(focus) or FOCUS['Ability']
+    if focus == 'Luopan':                   # (the luopan's part of each piece apart from yours: luopan.retag)
+        gear = {s: luopan.retag(c) for s, c in gear.items()}
     t = healing.totals(gear)
     pd, md = healing.dt_totals(t)
     n = dict(t)
@@ -1093,6 +1101,8 @@ def numbers(gear, focus, ctx=None):
             cut = min(over, n['bell'])
             n['bell'] -= cut
             n['geo_skill'] -= over - cut
+    if focus == 'Luopan':
+        n.update(luopan.numbers(gear))
     n['ability'] = a
     n['hp'] = sum(pld.hp_of(c) for c in gear.values() if c)
     n['ds_absorb'] = round((pld.BASE_HP + n['hp']) * 0.5 * (1 + t.get('ds_pot', 0) / 100))
@@ -1163,6 +1173,8 @@ def capped(n, focus):
     c['enmity_down'] = min(n.get('enmity_down', 0), healing.CAP_ENMITY)
     c['aquaveil'] = min(n.get('aquaveil', 0), 1)
     c['mbb'] = min(n.get('mbb', 0), 40)
+    if focus == 'Luopan':
+        luopan.capped(c)
     return c
 
 
@@ -1185,6 +1197,8 @@ def main_value(gear, focus):
         focus, ctx = focus
     f = FOCUS.get(focus) or FOCUS['Ability']
     c = capped(numbers(gear, focus, ctx), focus)
+    if focus == 'Luopan':                   # (its own scale: PTS puts 100 on each % of luopan damage taken, so a Regen gain never reached 1 % - luopan.py)
+        return luopan.main_points(c)
     keys = set(f['show']) | ({'jan'} if 'ja' in f['show'] else set()) | ({'song_one'} if 'songs' in f['show'] else set()) |         ({'song_skill_use'} if 'song_skill' in f['show'] else set())
     if 'phys' in keys:
         keys.add('magic')
@@ -1194,6 +1208,8 @@ def main_value(gear, focus):
 
 def words(n, focus=None):
     """'Fast Cast 64 % of 80, Quick Magic 2 %': what matters for the set."""
+    if focus == 'Luopan':
+        return luopan.words(n)
     f = FOCUS.get(focus or '') or FOCUS['Ability']
     out = []
     gone = ()
@@ -1261,6 +1277,8 @@ def words(n, focus=None):
 
 def advice(n, focus):
     """A line about the set's numbers against the caps; '' when there's nothing to say."""
+    if focus == 'Luopan':
+        return luopan.advice(n)
     tips = []
     f = focus or ''
     fz = FOCUS.get(f) or {}
@@ -1313,6 +1331,8 @@ def useful(cands, focus, ctx=None):
     keys |= {'dt', 'pdt', 'mdt', 'dt2', 'pdt2', 'mdt2'} if ('phys' in keys or 'magic' in keys) else set()
     if 'enmity_down' in keys:
         keys.add('enmity')
+    if focus == 'Luopan':                   # (its points are on lu_phys / lu_magic, worked out from each piece's lu_dt / lu_pdt / lu_mdt)
+        keys |= set(luopan.POOL_KEYS)
     a = (ctx or {}).get('ability')
     s = (ctx or {}).get('song')
     return [c for c in cands if any(c['stats'].get(k) for k in keys) or (a and boosts(c, a)) or (s and boosts(c, s))]
@@ -1425,6 +1445,8 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
     ideas: (all candidates for the job) to say which gear he doesn't own would do better."""
     job, sub = (job or '').upper(), (sub or '').upper()
     focus = focus or focus_for(path, job) or 'Ability'
+    if focus == 'Luopan':                   # (a luopan-out set: its own builder keeps the handbell and empties the ammo - luopan.py)
+        return luopan.judge(path, set_gear, job, sub, cands, counts, items, data, need=need, build=build, ideas=ideas, keep=keep)
     ab = ability_of(path)
     song = song_of(path, focus)
     if not song and focus in ('Songs: enfeeble', 'Songs: Horde Lullaby'):        # (so Lullaby + / Threnody + pieces count)
@@ -1580,6 +1602,12 @@ def upgrade_ideas(best, spec, every, counts, only=None, keep_weapons=True, n=3, 
     a time (the set as built, that piece swapped in)."""
     import job_rules
     focus, ctx = spec
+    if focus == 'Luopan':
+        # (Gear Optimization passes every piece as healing read it: read each again so its luopan part counts - Psycloth Lappas, Isa Belt, Bagua
+        #  Sandals +3 had no luopan numbers and were never suggested. A handbell's ammo rule: the ammo slot stays out while a bell is in range.)
+        every = [luopan.retag(c) for c in every]
+        if luopan.is_bell(best.get('range')):
+            only = (set(only) if only is not None else set(healing.SLOTS)) - {'ammo'}
     v0 = main_value(best, spec)
     no_ammo = job_rules.lock_ammo(job) if job else False
     pool = useful([c for c in every if c['name'] not in (counts or {})], focus, ctx)

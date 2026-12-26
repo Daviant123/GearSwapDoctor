@@ -102,7 +102,7 @@ def guide(src=None):
             'next time, content sets (`sets.idle.Sortie`, `sets.engaged.Odyssey` ...) worn by themselves in that zone (`//gs c set Content None` '
             'stops it), `sets.Kiting` while running idle, Doom / charm / Reraise warnings.', '',
             'Settings (`gsd_settings = {...}` in the job file): `modes = {OffenseMode = {...}}`, `macro = {book = 1, page = 1}`, '
-            '`lockstyle = 3`, `hud = false`, `remember_modes = false`, `auto_move = false`, `content = \'None\'`, `keys = {{\'^`\', \'cycle X\'}}`, '
+            '`lockstyle = 3`, `hud = false`, `remember_modes = false`, `auto_move = false`, `auto_dismiss = false` (no Full Circle / Release before a new Geo- bubble or avatar), `content = \'None\'`, `keys = {{\'^`\', \'cycle X\'}}`, '
             '`auto = false` (or `auto = {DefenseMode = false}`).',
             '', '**Auto** (every mode starts on it): Fight steps up to Acc when you miss (under 85%) and back down when you hit everything; '
             'Weapon skill follows it; Damage taken and Idle go DT while a monster hits you, under 60% / 75% HP or in content; Idle goes '

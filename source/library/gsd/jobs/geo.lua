@@ -6,9 +6,13 @@
 --   sets.buff.Entrust (.DW)                     an Indi- spell under Entrust (skill and duration; Geomancy + does nothing for it)
 --   sets.buff['Blaze of Glory']                 a Geo- spell under Blaze of Glory
 --   sets.idle.Pet                               a luopan out: its damage taken and Pet: Regen (your damage taken too)
+-- A set with a handbell in it always gets an empty ammo slot (the two can't be worn together); gsd_settings.keep_handbell = true keeps
+-- the bell in all the time, luopan or not, through other spells and weapon skills too (their ammo would take it off).
 --   sets.midcast['Elemental Magic'].HighTierNuke / .LowTierNuke   (as Selindrile names them)
 -- Every Geo- / Indi- cast wears a handbell (its Geomancy + and Handbell skill make the bubble stronger): the one the set names when
 -- you have it, else the best one you have (Dunna, Nepote Bell, Filiae Bell, Eminent Bell, Matre Bell); the ammo slot is emptied for it.
+-- Indi- countdown: a finished Indi- spell shows a Timers countdown (the old one goes); an Entrusted one gets its own, with the
+-- target's name. gsd_settings.indi_duration = <seconds> when your gear makes it last longer than 180; gsd_settings.timers = false: none.
 gsd.job = {
     buffs = {'Entrust', 'Bolster', 'Blaze of Glory', 'Ecliptic Attrition', 'Theurgic Focus', 'Collimated Fervor'},
     modes = {CastingMode = {'Normal', 'Resistant'}, IdleMode = {'Normal', 'DT', 'Refresh'}},
@@ -62,8 +66,40 @@ local function wear_bell(set)
     if bell then equip({range = bell, ammo = empty or 'empty'}) end   -- (ammo and a handbell can't both be worn)
 end
 
+-- Every idle / fighting set that puts a handbell in the range slot also empties the ammo slot (2026-12-24, his report: "geo still seems
+-- to not equip handbell ... it keeps trying to do staunch tathlum"). A set like sets.idle.Pet names the bell but no ammo, so the
+-- Staunch Tathlum from the plain idle set stayed in, and the game can't wear both: the bell was refused.
+-- gsd_settings.keep_handbell = true: the handbell stays in even with no luopan out (your best one; the ammo stays empty).
+function gsd.job.last(s)
+    local r = type(s) == 'table' and (s.range or s.ranged)
+    local name = type(r) == 'table' and r.name or r
+    if not is_bell(name) and (gsd.settings or {}).keep_handbell then
+        local bell = gsd.job.handbell(nil)
+        if bell then s = set_combine(s, {range = bell}) name = bell end
+    end
+    if is_bell(name) and s.ammo ~= (empty or 'empty') then
+        s = set_combine(s, {ammo = empty or 'empty'})
+    end
+    return s
+end
+
+local function keep_bell() return (gsd.settings or {}).keep_handbell and true or false end
+
+-- GearSwap Doctor's features (gsd-features.lua) dress you after the library: its heal sets / TH / defense swaps can carry ammo. Afterwards
+-- the bell goes back in for a Geo- / Indi- cast, with a luopan out while idle, and always with keep_handbell.
+function gsd.job.after_features(spell)
+    if spell then
+        if spell.skill == 'Geomancy' or keep_bell() then wear_bell(nil) end
+    elseif keep_bell() or (pet and pet.isvalid) then
+        wear_bell(nil)
+    end
+end
+
 function gsd.job.post_precast(spell, map, ev)
-    if spell.skill ~= 'Geomancy' then return end
+    if spell.skill ~= 'Geomancy' then
+        if keep_bell() then wear_bell(nil) end       -- (keep_handbell: other casts keep it too - their ammo would take it off)
+        return
+    end
     local fc = sets.precast and sets.precast.FC
     wear_bell(type(fc) == 'table' and fc.Geomancy)
 end
@@ -73,7 +109,10 @@ local function locked()
 end
 
 function gsd.job.post_midcast(spell, map, ev)
-    if spell.skill ~= 'Geomancy' then return end
+    if spell.skill ~= 'Geomancy' then
+        if keep_bell() then wear_bell(nil) end
+        return
+    end
     local g = sets.midcast.Geomancy
     if type(g) ~= 'table' then wear_bell(nil) return end
     if map == 'Indi' then
@@ -90,4 +129,31 @@ function gsd.job.post_midcast(spell, map, ev)
     local s = map == 'Indi' and type(g.Indi) == 'table' and g.Indi or g
     if locked() and type(s.DW) == 'table' then s = s.DW end
     wear_bell(s)
+end
+
+------------------------------------------------------------------------------------------------ Indi- countdown
+local indi_now, indi_at = nil, 0                       -- (the countdown on screen for your own Indi-, and when it was cast)
+
+function gsd.job.aftercast(spell, map, ev)
+    if spell.interrupted or not (spell.english or ''):find('^Indi%-') then return end
+    local secs = tonumber((gsd.settings or {}).indi_duration) or 180
+    local t = spell.target
+    local me = not t or t.type == 'SELF' or (player and t.name == player.name)
+    if me then
+        if indi_now then gsd.timer_del(indi_now) end   -- (a new Indi- replaces the old one)
+        indi_now, indi_at = spell.english, os.clock()
+        gsd.timer(indi_now, secs)
+    else
+        local name = ('%s (%s)'):format(spell.english, t.name or '?')   -- (Entrust: on a party member, yours keeps going)
+        gsd.timer_del(name)
+        gsd.timer(name, secs)
+    end
+end
+
+-- your Indi- wore off (Colure Active gone): its countdown goes too. (Not right after a new cast: the old bubble's end can arrive late.)
+function gsd.job.buff_change(buff, gain)
+    if gain or (buff or ''):lower() ~= 'colure active' or not indi_now then return end
+    if os.clock() - indi_at < 3 then return end
+    gsd.timer_del(indi_now)
+    indi_now = nil
 end

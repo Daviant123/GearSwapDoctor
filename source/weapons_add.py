@@ -133,9 +133,9 @@ def write(res):
     """Backup, write, and check the new file loads with every added weapon set in it; if not, the old file is put back."""
     path = res['path']
     old = open(path, 'rb').read()
-    bak = fixer.backup(path)
+    bak = fixer.backup(path, 'Added weapon sets: ' + ', '.join(res['added']))
     data = res['text'].replace('\n', '\r\n') if res['crlf'] else res['text']
-    open(path, 'w', encoding='utf-8', newline='').write(data)
+    fixer.write_safely(path, data, '')
     ld = gs_loader.load(path)
     got = {s['path'] for s in ld.sets}
     missing = [k for k in res['added'] if f'sets.weapons.{k}' not in got]

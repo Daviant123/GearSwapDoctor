@@ -856,9 +856,9 @@ def apply(path, conf, gs_data=None):
         if errs:
             raise fixer.EditError('the features failed a test run (' + errs[0] + ') - nothing was changed')
         install_engine(gs_data or os.path.dirname(path))     # (GearSwap looks for includes next to the job file too)
-    bk = fixer.backup(path)
-    open(path, 'w', encoding='utf-8', newline='\r\n' if crlf else '\n').write(new)
     names = [BY_KEY[k]['title'] for k in c if k in BY_KEY]
+    bk = fixer.backup(path, 'Features: ' + (', '.join(names) if names else 'removed'))
+    fixer.write_safely(path, new, '\r\n' if crlf else '\n')
     return bk, names
 
 

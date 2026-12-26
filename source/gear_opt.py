@@ -15,6 +15,7 @@ import healing
 import idle
 import job_guides
 import job_sets
+import luopan
 import real
 import pld
 import pup
@@ -108,7 +109,7 @@ def _group_job(focus, job=None, path=''):
         return 'Casting fast'
     if 'cure' in f or 'curaga' in f or 'regen' in f or 'cursna' in f or 'waltz' in f:
         return 'Cures'
-    if any(x in f for x in ('blood pact', 'ready', 'pet')):
+    if any(x in f for x in ('blood pact', 'ready', 'pet', 'luopan')):      # (a GEO's luopan-out sets are pet sets, not spells)
         return 'Pets'
     if any(x in f for x in ('ability', 'step', 'jump', 'roll', 'quick draw', 'flourish', 'treasure', 'sneak', 'trick', 'charm', 'doom')):
         return 'Job abilities'
@@ -646,6 +647,8 @@ def edit_for(row, loaded):
         return None
     if row.get('new'):
         gear = {s: healing.gs_name(c) for s, c in r['best'].items() if c and s not in ('main', 'sub')}
+        if gear and luopan.is_bell(r['best'].get('range')):     # (a handbell can't be worn with ammo: the new set says so, as the changes of an old one do)
+            gear['ammo'] = 'empty'
         return ('new', row['path'], gear, [s['path'] for s in loaded.sets]) if gear else None
     if not r['changes']:
         return None

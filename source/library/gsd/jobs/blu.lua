@@ -4,6 +4,8 @@
 --   otherwise: sets.midcast.BluePhysical / BlueMagical / BlueAccuracy / BlueSkill / BlueHealing / BlueBuff
 -- On top: sets.buff['Chain Affinity'] / sets.buff.Efflux (physical), sets.buff['Burst Affinity'] (magical; the burst set while magic burst
 -- is on), sets.buff.Diffusion (buffs), sets.midcast.SelfCures (a cure on yourself), sets.precast.FC['Blue Magic'] (casting blue magic).
+-- Unbridled spells (Mighty Guard, Carcharian Verve, Harden Shell ...) cast without Unbridled Learning up: Unbridled Learning goes off first,
+-- then the spell again (as Kinematics' BLU file does). gsd_settings.auto_unbridled = false turns it off.
 gsd.job = {
     buffs = {'Chain Affinity', 'Burst Affinity', 'Diffusion', 'Efflux', 'Unbridled Learning', 'Convergence'},
     modes = {CastingMode = {'Normal', 'Resistant'}},
@@ -85,4 +87,31 @@ function gsd.job.post_midcast(spell, map, ev)
     elseif k == 'buff' then
         if gsd.buff('Diffusion') and sets.buff.Diffusion then equip(sets.buff.Diffusion) end
     end
+end
+
+------------------------------------------------------------------------------------------------ Unbridled Learning first
+-- The spells that need Unbridled Learning (or Unbridled Wisdom): every blue spell in res/spells.lua that can't be set (blu_points 0).
+local UNBRIDLED = {}
+for _, n in ipairs({'Thunderbolt', 'Harden Shell', 'Absolute Terror', 'Gates of Hades', 'Tourbillion', 'Pyric Bulwark', 'Bilgestorm',
+    'Bloodrake', 'Droning Whirlwind', 'Carcharian Verve', 'Blistering Roar', 'Uproot', 'Crashing Thunder', 'Polar Roar', 'Mighty Guard',
+    'Cruel Joke', 'Cesspool', 'Tearing Gust'}) do UNBRIDLED[n] = true end
+gsd.job.unbridled = UNBRIDLED
+local UL_RECAST = 81                                   -- (Unbridled Learning's recast id, res/job_abilities.lua)
+local asked = {}                                       -- {spell: time}: the cast sent after Unbridled Learning goes through, even with lag
+
+function gsd.job.precast(spell, map, ev)
+    if (gsd.settings or {}).auto_unbridled == false or not UNBRIDLED[spell.english or ''] then return end
+    if gsd.buff('Unbridled Learning') or gsd.buff('Unbridled Wisdom') then return end
+    local t = os.time()
+    if asked[spell.english] and t - asked[spell.english] < 8 then asked[spell.english] = nil return end
+    local rc = windower.ffxi.get_ability_recasts and windower.ffxi.get_ability_recasts() or {}
+    ev.cancel = true                                   -- (without the buff the game refuses the spell anyway)
+    if (rc[UL_RECAST] or 0) > 0 then
+        gsd.say(('Unbridled Learning is not ready (%d s), so %s can\'t be cast yet'):format(math.ceil(rc[UL_RECAST]), spell.english))
+        return
+    end
+    asked[spell.english] = t
+    local tg = spell.target and spell.target.raw or (spell.target and spell.target.type == 'MONSTER' and '<t>') or '<me>'
+    gsd.say('Unbridled Learning first, then ' .. spell.english)
+    send_command(('input /ja "Unbridled Learning" <me>; wait 1.5; input /ma "%s" %s'):format(spell.english, tg))
 end

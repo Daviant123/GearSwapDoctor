@@ -106,11 +106,173 @@ local function nuke(spell, map)
     return spell.skill == 'Elemental Magic' or spell.type == 'CorsairShot' or NUKE_MAPS[map or ''] or false
 end
 
-function gsd.shared_precast(spell, map, ev)
-    -- Utsusemi: Ichi can't overwrite Ni's shadows: they're cancelled just before it lands (BG Wiki Utsusemi)
-    if spell.english == 'Utsusemi: Ichi' and (gsd.buff('Copy Image') or gsd.buff('Copy Image (2)') or gsd.buff('Copy Image (3)')) then
-        send_command('@wait 1.7; cancel 66; cancel 444; cancel Copy Image; cancel Copy Image (2); cancel Copy Image (3)')
+-- A second luopan or avatar can't be called while one is out. Casting a Geo- spell with a luopan out, or summoning another avatar or
+-- spirit, first uses Full Circle / Release, then casts the spell again (his ask 2026-12-22). gsd_settings.auto_dismiss = false turns it off.
+local DISMISS = {geo = {'/ja', 'Full Circle', 243, 2}, smn = {'/pet', 'Release', 172, 1.5}}
+local dismissed = {}                                -- {spell name: time}: the recast after the dismiss goes through, even with lag
+
+-- (a chain the library sends itself, like SMN's siphon, lets these casts through without a Full Circle / Release first)
+function gsd.dismiss_skip(name, secs)
+    dismissed[name] = os.time() + (secs or 0)        -- (secs: a cast that comes later in the chain gets that much longer)
+end
+
+function gsd.dismiss_first(spell, ev)
+    if (gsd.settings or {}).auto_dismiss == false then return end
+    if not (pet and pet.isvalid) then return end
+    local d
+    if spell.skill == 'Geomancy' and spell.english:find('^Geo%-') then
+        d = DISMISS.geo
+    elseif spell.type == 'SummonerPact' then
+        if pet.name == spell.english then return end    -- (the same avatar again: the game says it's out already)
+        d = DISMISS.smn
     end
+    if not d then return end
+    local t = os.time()
+    if dismissed[spell.english] and t - dismissed[spell.english] < 8 then dismissed[spell.english] = nil return end
+    local rc = windower.ffxi.get_ability_recasts and windower.ffxi.get_ability_recasts() or {}
+    if (rc[d[3]] or 0) > 0 then
+        add_to_chat(123, ('GSD: %s is not ready (%d s), so %s can\'t replace your %s yet.'):format(d[2], math.ceil(rc[d[3]]), spell.english,
+            pet.name or 'pet'))
+        ev.cancel = true
+        return
+    end
+    dismissed[spell.english] = t
+    ev.cancel = true
+    local target = spell.type == 'SummonerPact' and '<me>' or (spell.target and spell.target.raw) or '<t>'
+    add_to_chat(207, ('GSD: %s first, then %s'):format(d[2], spell.english))
+    send_command(('input %s "%s" <me>; wait %s; input /ma "%s" %s'):format(d[1], d[2], d[4], spell.english, target))
+end
+
+-- Is this action still on recast? (seconds left; 0 = ready). Abilities count in seconds, spells in the game's own units: only "> 0" is used.
+function gsd.recast_left(spell)
+    local id = spell.recast_id or (spell.action_type == 'Magic' and spell.id) or nil
+    if not id or not windower or not windower.ffxi then return 0 end
+    local rc
+    if spell.action_type == 'Magic' then rc = windower.ffxi.get_spell_recasts and windower.ffxi.get_spell_recasts()
+    else rc = windower.ffxi.get_ability_recasts and windower.ffxi.get_ability_recasts() end
+    return (type(rc) == 'table' and tonumber(rc[id])) or 0
+end
+
+-- Buffs the new action can't overwrite: the old one is cancelled just before it lands (as Mote's cancel_conflicting_buffs does), using
+-- "cancel <buff id>", the command of Windower's Cancel addon (it has to be loaded: without it nothing is cancelled). If the action is still on recast it is stopped instead, so the buff isn't
+-- thrown away for nothing. Buff ids from res\buffs.lua: Sneak 71, Stoneskin 37, Copy Image 66 / 444 / 445 / 446, Saber Dance 410,
+-- Fan Dance 411. gsd_settings.auto_cancel = false turns all of it off (the Utsusemi: Ichi one too).
+local function conflict(spell)
+    local n, t = spell.english or '', spell.type
+    if (n == 'Spectral Jig') and gsd.buff('Sneak') then
+        return {cmd = 'cancel 71', delay = 0.2, buff = 'Sneak'}
+    elseif n == 'Sneak' and spell.target and spell.target.type == 'SELF' and gsd.buff('Sneak') then
+        return {cmd = 'cancel 71', buff = 'Sneak'}
+    elseif n == 'Monomi: Ichi' and gsd.buff('Sneak') then
+        return {cmd = '@wait 1.7; cancel 71', buff = 'Sneak'}                 -- (Monomi takes 1.5 s to cast)
+    elseif n == 'Stoneskin' and gsd.buff('Stoneskin') then
+        return {cmd = '@wait 1; cancel 37', buff = 'Stoneskin'}
+    elseif n == 'Utsusemi: Ichi' and (gsd.buff('Copy Image') or gsd.buff('Copy Image (2)') or gsd.buff('Copy Image (3)')
+        or gsd.buff('Copy Image (4+)')) then
+        -- Utsusemi: Ichi can't overwrite Ni's shadows: they're cancelled just before it lands (BG Wiki Utsusemi)
+        return {cmd = '@wait 1.7; cancel 66; cancel 444; cancel 445; cancel 446; cancel Copy Image; cancel Copy Image (2); cancel Copy Image (3)',
+                buff = 'your shadows'}
+    elseif (n == 'Trance' or t == 'Waltz') and gsd.buff('Saber Dance') then
+        return {cmd = 'cancel 410', delay = 0.2, buff = 'Saber Dance'}      -- (no waltz while Saber Dance is up)
+    elseif t == 'Samba' and gsd.buff('Fan Dance') then
+        return {cmd = 'cancel 411', delay = 0.2, buff = 'Fan Dance'}        -- (no samba while Fan Dance is up)
+    end
+    return nil
+end
+
+function gsd.cancel_conflicts(spell, ev)
+    if (gsd.settings or {}).auto_cancel == false then return end
+    local c = conflict(spell)
+    if not c then return end
+    if gsd.recast_left(spell) > 0 then
+        add_to_chat(123, ('GSD: %s is not ready: %s kept.'):format(spell.english, c.buff))
+        ev.cancel = true
+        return
+    end
+    if c.delay and type(cast_delay) == 'function' then pcall(cast_delay, c.delay) end   -- (the cancel lands first)
+    send_command(c.cmd)
+end
+
+-- One Curing Waltz macro picks the tier (Mote's refine_waltz): by the HP missing (yours exactly; a party or alliance member's from their
+-- HP %), your Dancer level (main or sub) and your TP: short on TP it drops a tier (not under Trance), under 200 TP it stops, and a waltz
+-- on yourself at (nearly) full HP is stopped. A different tier is sent again as a normal /ja. gsd_settings.auto_waltz = false: off.
+local WALTZ = {{'Curing Waltz', 200, 15}, {'Curing Waltz II', 350, 30}, {'Curing Waltz III', 500, 45}, {'Curing Waltz IV', 650, 70},
+               {'Curing Waltz V', 800, 87}}                                   -- (name, TP cost, Dancer level)
+local MAIN_HP = {200, 600, 1100, 1500}                                        -- (missing HP under these: tier 1, 2, 3, 4; more: 5)
+local SUB_HP = {150, 300}
+local waltz_sent = {}                                                         -- {tier: time}: the one we sent goes straight through
+
+local function missing_hp(spell)
+    local tg = spell.target or {}
+    if tg.type == 'SELF' or (player and tg.name == player.name) then
+        if player and player.max_hp and player.hp then return player.max_hp - player.hp end
+        return nil
+    end
+    local party = windower and windower.ffxi and windower.ffxi.get_party and windower.ffxi.get_party()
+    if type(party) ~= 'table' then return nil end
+    for _, k in ipairs({'p0', 'p1', 'p2', 'p3', 'p4', 'p5', 'a10', 'a11', 'a12', 'a13', 'a14', 'a15', 'a20', 'a21', 'a22', 'a23', 'a24', 'a25'}) do
+        local m = party[k]
+        if type(m) == 'table' and m.name == tg.name and m.hp and m.hpp and m.hpp > 0 then
+            return math.floor(m.hp / (m.hpp / 100) - m.hp)
+        end
+    end
+    return nil
+end
+
+function gsd.refine_waltz(spell, ev)
+    if (gsd.settings or {}).auto_waltz == false or not player then return end
+    local n = spell.english or ''
+    if not n:find('^Curing Waltz') then return end
+    local main = player.main_job == 'DNC'
+    if not main and player.sub_job ~= 'DNC' then return end
+    local tp = player.tp or 0
+    if tp < 200 and not gsd.buff('Trance') then
+        gsd.say(('not enough TP for a waltz (%d)'):format(tp))
+        ev.cancel = true
+        return
+    end
+    local t = os.time()
+    if waltz_sent[n] and t - waltz_sent[n] < 3 then waltz_sent[n] = nil return end   -- (the one we just sent: no second guess, no loop)
+    local lvl = main and player.main_job_level or (not main and player.sub_job_level) or nil
+    local top = main and 5 or 3
+    if lvl then while top > 1 and WALTZ[top][3] > lvl do top = top - 1 end end
+    local cur = 1
+    for i, w in ipairs(WALTZ) do if w[1] == n then cur = i end end
+    local want = cur
+    local miss = missing_hp(spell)
+    if miss then
+        local tg = spell.target or {}
+        if miss < 40 and (tg.type == 'SELF' or tg.name == player.name) then   -- (others are still waltzed: it wakes them up)
+            gsd.say('your HP is full: no waltz')
+            ev.cancel = true
+            return
+        end
+        local steps = main and MAIN_HP or SUB_HP
+        want = #steps + 1
+        for i, hp in ipairs(steps) do if miss < hp then want = i break end end
+    end
+    want = math.min(want, top)
+    local note
+    if tp < WALTZ[want][2] and not gsd.buff('Trance') then
+        while want > 1 and WALTZ[want][2] > tp do want = want - 1 end
+        note = ('not enough TP (%d): %s'):format(tp, WALTZ[want][1])
+    end
+    if note then gsd.say(note) end
+    if WALTZ[want][1] ~= n then
+        waltz_sent[WALTZ[want][1]] = t
+        ev.cancel = true
+        send_command(('input /ja "%s" %s'):format(WALTZ[want][1], (spell.target and spell.target.raw)
+            or ((spell.target or {}).type == 'SELF' and '<me>' or '<t>')))
+    end
+end
+
+function gsd.shared_precast(spell, map, ev)
+    gsd.dismiss_first(spell, ev)
+    if ev.cancel then return end
+    gsd.refine_waltz(spell, ev)
+    if ev.cancel then return end
+    -- (the conflicting buffs are cancelled in precast() once the job's and your own rules have run: one of them may still stop it)
+    if spell.type == 'WeaponSkill' and player then gsd.last_ws = {name = spell.english, tp = player.tp or 0} end   -- (Aftermath timers)
 end
 
 function gsd.shared_post_precast(spell, map)
@@ -160,14 +322,41 @@ end
 function gsd.shared_last(s)
     gsd.hold_rings()
     if gsd.buff('Doom') and sets.buff.Doom then s = set_combine(s, sets.buff.Doom) end
+    if gsd.job.last then s = gsd.call(gsd.job.last, s) or s end      -- (the job's final word: GEO empties the ammo for a handbell)
     return s
 end
 
 local HASTE_BUFFS = {haste = true, march = true, embrava = true, ['mighty guard'] = true, ['geo-haste'] = true, ['indi-haste'] = true}
 
-function gsd.shared_buff_change(buff, gain)
+-- Countdowns (Windower's Timers plugin; gsd_settings.timers = false: none): Weakness and Aftermath, from the buff's real time left when
+-- GearSwap gives it (buff details), else Weakness 300 s / relic Aftermath 20 s per 1000 TP (Mote's numbers, at today's TP scale).
+local AFTERMATH = {['aftermath'] = 'Aftermath', ['aftermath: lv.1'] = 'Aftermath: Lv.1', ['aftermath: lv.2'] = 'Aftermath: Lv.2',
+                   ['aftermath: lv.3'] = 'Aftermath: Lv.3'}
+local function time_left(details)
+    local d = type(details) == 'table' and tonumber(details.duration) or nil
+    if d and d > 0 and d < 7200 then return d end
+    return nil
+end
+
+local function buff_timers(b, gain, details)
+    if b == 'weakness' then
+        if gain then gsd.timer('Weakness', time_left(details) or 300) else gsd.timer_del('Weakness') end
+    elseif AFTERMATH[b] then
+        local name = AFTERMATH[b]
+        if not gain then gsd.timer_del(name) return end
+        for _, other in pairs(AFTERMATH) do if other ~= name then gsd.timer_del(other) end end   -- (a new level replaces the old one)
+        local secs = time_left(details)
+        if not secs and b == 'aftermath' and gsd.last_ws then secs = math.max(20, math.floor(gsd.last_ws.tp * 0.02)) end
+        if secs then gsd.timer(name, secs) end
+    end
+end
+
+function gsd.shared_buff_change(buff, gain, details)
     local b = (buff or ''):lower()
-    if b == 'doom' then
+    buff_timers(b, gain, details)
+    if b == 'weakness' then
+        gsd.equip_status()                          -- (sets.idle.Weak while weakened, the normal idle after: sets.lua)
+    elseif b == 'doom' then
         if gain then
             if sets.buff.Doom then equip(sets.buff.Doom) disable('neck', 'ring1', 'ring2', 'waist') end
             add_to_chat(167, 'DOOM: Cursna / Holy Water now')

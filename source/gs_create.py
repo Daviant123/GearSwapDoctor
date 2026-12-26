@@ -609,7 +609,11 @@ def build_one(rec, ctx):
         best = {s: c for s, c in (r.get('best') or {}).items() if s not in ('main', 'sub') or not keep_weapons}
         if not best:
             return {}, 'none of your gear does anything for it'
-        return _names(best), job_sets.words(r['n_best'], r['focus'])
+        out = _names(best)
+        import luopan
+        if luopan.is_bell(best.get('range')):       # (a luopan set's handbell: ammo would knock it off, so the written set empties the ammo slot)
+            out['ammo'] = 'empty'
+        return out, job_sets.words(r['n_best'], r['focus'])
     if how == 'pup':
         r = pup.judge(rec['path'], {}, job, sub, cands, counts, items, data)
         return _names(r['best']), pup.words(r['n_best'], r['focus'])

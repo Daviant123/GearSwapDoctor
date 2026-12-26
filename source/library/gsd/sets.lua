@@ -5,9 +5,16 @@
 --             its kind (gsd.spell_map: Cure, Curaga, Utsusemi, Minuet ...), its skill, its type; then the mode (CastingMode,
 --             WeaponskillMode, RangedMode).
 --   midcast:  sets.midcast (.RA for shots), then the same names, then CastingMode / RangedMode.
---   idle:     sets.idle [.Town] [.<IdleMode>] [.Pet [.Engaged]]  then defense, kiting, the job's and your own changes.
+--   idle:     sets.idle [.Weak (weakened) or .Town] [.<IdleMode>] [.Pet [.Engaged]]  then defense, kiting, the job's and your own changes.
 --   engaged:  sets.engaged [.DW] [.<Weapons>] [.<OffenseMode>] [.<HybridMode>] [.<haste tier>]  then the same.
 -- A set that isn't there is skipped: the one above it is used.
+--   Spells: sets.midcast.FastRecast (when you have one) goes on under the midcast set, so a slot that set leaves empty gets your recast
+--     gear, not the precast fast cast piece (Mote's way; gsd_settings.fast_recast_base = false: not).
+--   Weakened (after a raise): sets.idle.Weak (gsd_settings.weak_idle = false: not).
+--   GearSwap's "Unknown Interrupt" aftercast is a false one: it changes nothing (gsd_settings.interrupt_filter = false: it re-dresses).
+--   Changing your sub job: the job's and your sub_job_change(new, old) run, the macro book for that sub (gsd_settings.macro.by_sub), the
+--     weapons lock is checked again and the keys bound again (gsd_settings.subjob_refresh = false: only the hooks).
+--   //gs c stop precast | midcast | pet_midcast: gear stays as it is after that step, to look at it (//gs c stop off: back to normal).
 
 gsd.trail = {}                     -- (the names of the last set picked: //gs c show)
 gsd.now_set = ''                   -- (the set worn now, as a name: the box shows it on top, his ask 2026-12-02)
@@ -134,10 +141,14 @@ end
 function gsd.idle_set()
     gsd.trail = {'sets', 'idle'}
     local s = sets.idle or {}
-    if gsd.in_town() then s = step(s, 'Town') end
+    local weak = (gsd.settings or {}).weak_idle ~= false and gsd.buff('Weakness')
+    local ok = false
+    if weak then s, ok = step(s, 'Weak') end            -- (weakened: your refresh / regen / DT set, as Mote's idle scope)
+    if not ok and gsd.in_town() then s = step(s, 'Town') end
     s = step(s, state.IdleMode.value)
     if pet and pet.isvalid then
         local p, ok = step(s, 'Pet')
+        if not ok then p, ok = step(s, 'Avatar') end    -- (a Summoner's avatar: sets.idle.Avatar / sets.idle.PDT.Avatar, by the idle mode)
         if ok then
             s = p
             if pet.status == 'Engaged' then s = step(s, 'Engaged') end
@@ -185,6 +196,7 @@ end
 
 function gsd.equip_status()
     if midaction and midaction() then return end   -- (never in the middle of an action: aftercast does it)
+    if gsd.stop then return end                     -- (//gs c stop: you're looking at a set)
     equip(gsd.status_set())
     worn()
 end
@@ -196,31 +208,64 @@ local function run(hook, spell, map, ev)
     if type(u) == 'function' then gsd.call(u, spell, map, ev) end
 end
 
+-- A spell, ability, weapon skill or item pressed while a spell is still being cast: the game refuses it ("Unable to cast spells at this
+-- time"), but GearSwap had already dressed for it, so the spell being cast finished in that gear (his report 2026-12-25: Valor Minuet V
+-- lasted 3 minutes, Minuet IV 5 - a second press during the song put the fast cast set on). Such a press is dropped before any swap.
+-- (Both checks: GearSwap's own midaction and the cast's length plus a little, so a lost aftercast can never block you for long.)
+-- gsd_settings.busy_guard = false: off.
+local function busy(spell)
+    local c = gsd.casting
+    if not c or (gsd.settings or {}).busy_guard == false then return false end
+    if os.clock() > c.ends or not (midaction and midaction()) then gsd.casting = nil return false end
+    local now = os.clock()
+    if now - (gsd.busy_said or 0) > 3 then
+        gsd.busy_said = now
+        gsd.say(('still casting %s: %s ignored'):format(c.name, spell.english or spell.name or '?'))
+    end
+    return true
+end
+
 function precast(spell)
+    if busy(spell) then cancel_spell() return end
     gsd.call(gsd.care_seen, spell)
     local map = gsd.spell_map(spell)
     local ev = {cancel = false, handled = false}
     gsd.shared_precast(spell, map, ev)
     if not ev.cancel then run('precast', spell, map, ev) end
+    if not ev.cancel then gsd.cancel_conflicts(spell, ev) end      -- (Sneak / Stoneskin / shadows: only once nothing else stops the action)
     if ev.cancel then cancel_spell() return end
     if not ev.handled then equip(gsd.precast_set(spell, map)) worn() end
     run('post_precast', spell, map, ev)
-    gsd.shared_post_precast(spell, map)
+    if not ev.hold then gsd.shared_post_precast(spell, map) end   -- (ev.hold: SMN's Astral Conduit - no swaps at all)
 end
 
 function midcast(spell)
+    if spell.action_type == 'Magic' then                -- (for busy(): until aftercast, or the full cast time + 1.5 s at most)
+        gsd.casting = {name = spell.english or spell.name or '?', ends = os.clock() + (tonumber(spell.cast_time) or 8) + 1.5}
+    end
+    if gsd.stop == 'precast' then return end
     local map = gsd.spell_map(spell)
     local ev = {cancel = false, handled = false}
     run('midcast', spell, map, ev)
     if not ev.handled then
         local s = gsd.midcast_set(spell, map)
+        local fr = sets.midcast and sets.midcast.FastRecast
+        if spell.action_type == 'Magic' and type(fr) == 'table' and (gsd.settings or {}).fast_recast_base ~= false then
+            if s then s = set_combine(fr, s)
+            else s = fr gsd.trail = {'sets', 'midcast', 'FastRecast'} end
+        end
         if s then equip(s) worn() end
     end
     run('post_midcast', spell, map, ev)
-    gsd.shared_post_midcast(spell, map)
+    if not ev.hold then gsd.shared_post_midcast(spell, map) end
 end
 
 function aftercast(spell)
+    if not (spell.english == 'Unknown Interrupt' or spell.name == 'Unknown Interrupt') then gsd.casting = nil end
+    if gsd.stop then return end                     -- (//gs c stop ...: what that step put on stays on to be looked at)
+    if (spell.english == 'Unknown Interrupt' or spell.name == 'Unknown Interrupt') and (gsd.settings or {}).interrupt_filter ~= false then
+        return                                      -- (GearSwap's false interrupt: the action is still going)
+    end
     local map = gsd.spell_map(spell)
     local ev = {cancel = false, handled = false}
     run('aftercast', spell, map, ev)
@@ -228,6 +273,7 @@ function aftercast(spell)
 end
 
 function pet_midcast(spell)
+    if gsd.stop == 'precast' or gsd.stop == 'midcast' then return end
     local map = gsd.spell_map(spell)
     local ev = {cancel = false, handled = false}
     run('pet_midcast', spell, map, ev)
@@ -238,6 +284,7 @@ function pet_midcast(spell)
 end
 
 function pet_aftercast(spell)
+    if gsd.stop then return end
     equip(gsd.status_set())
     worn()
 end
@@ -257,17 +304,53 @@ function pet_status_change(new, old)
     gsd.equip_status()
 end
 
-function buff_change(buff, gain)
+function buff_change(buff, gain, details)
     if state.Buff[buff] ~= nil then state.Buff[buff] = gain end
-    gsd.shared_buff_change(buff, gain)
+    gsd.shared_buff_change(buff, gain, details)
     gsd.call(gsd.extras_buff_change, buff, gain)
     gsd.call(gsd.job.buff_change, buff, gain)
     if type(user_buff_change) == 'function' then gsd.call(user_buff_change, buff, gain) end
 end
 
+-- a buff you already have put on again (a second weapon skill under Aftermath): GearSwap calls this, not buff_change
+function buff_refresh(name, details)
+    gsd.call(gsd.shared_buff_change, name, true, details)
+end
+
 function sub_job_change(new, old)
+    if (gsd.settings or {}).subjob_refresh ~= false then
+        gsd.set_macro()                             -- (gsd_settings.macro.by_sub: that sub job's book)
+        if state.Weapons and state.Weapons.value ~= 'None' then gsd.apply_weapons() end   -- (a DW weapon set without /NIN or /DNC is freed)
+        gsd.unbind_keys()
+        gsd.bind_keys()
+    end
+    gsd.call(gsd.job.sub_job_change, new, old)
+    if type(user_sub_job_change) == 'function' then gsd.call(user_sub_job_change, new, old) end
     gsd.update_haste()
     gsd.equip_status()
+    gsd.call(gsd.hud_update)
+end
+
+-- Target pickers (off until you change them: core.lua gsd.target_modes). Only a macro target like <t> / <stpc> is changed, never <me>,
+-- <lastst> or a name; a player spell sent at <t> keeps <t> (Mote's auto_change_target).
+function pretarget(spell)
+    local pc = state.PCTargetMode and state.PCTargetMode.value or 'default'
+    local npc = state.SelectNPCTargets and state.SelectNPCTargets.value or false
+    if pc == 'default' and not npc then return end
+    local raw = spell.target and spell.target.raw
+    if type(raw) ~= 'string' or raw:sub(1, 1) ~= '<' or raw == '<me>' or raw == '<lastst>' then return end
+    local tg = spell.targets or {}
+    local new
+    if (tg.Self or tg.Player or tg.Party or tg.Ally or tg.NPC) and pc ~= 'default' then
+        if raw ~= '<t>' then
+            if pc == 'stal' then new = tg.Ally and '<stal>' or tg.Party and '<stpt>' or nil
+            elseif pc == 'stpt' then new = (tg.Ally or tg.Party) and '<stpt>' or nil
+            elseif pc == 'stpc' then new = (tg.Player or tg.Party or tg.Ally or tg.NPC) and '<stpc>' or nil end
+        end
+    elseif tg.Enemy and npc then
+        new = '<stnpc>'
+    end
+    if new and new ~= raw and type(change_target) == 'function' then change_target(new) end
 end
 
 function file_unload()

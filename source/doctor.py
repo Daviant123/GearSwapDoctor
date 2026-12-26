@@ -59,7 +59,8 @@ def snapshot(character, items=None, bags=None):
     bags = bags if bags is not None else checks.load_bags(character)
     if bags is None:
         return None
-    out = {'character': character, 'time': int(time.time()), 'from_steward': bags.get('_time'), 'nation': bags.get('_nation'), 'bags': {}}
+    out = {'character': character, 'time': int(time.time()), 'from_steward': bags.get('_time'), 'source': bags.get('_source'), 'old_file': bags.get('_old_file'), 'old_from': bags.get('_old_from'),
+           'nation': bags.get('_nation'), 'bags': {}}
     for bag, content in bags.items():
         if bag.startswith('_'):
             continue
@@ -1119,8 +1120,10 @@ def job_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, only=N
             progress(f'job sets {i + 1} of {len(rows)}')
         target = (targets or {}).get(s['path']) or {}
         need = need_of(target, sird=True)
+        # ('tpeat' in the path is part of the key: a TPEat luopan set keeps its TP weapons, an idle.Pet one doesn't, so two luopan sets
+        # with the same gear but different purposes - e.g. TPEat.Pet = set_combine(sets.idle.Pet, {}) - must each be judged on their own)
         key = (job_sets.focus_for(s['path'], job), job_sets.ability_of(s['path']), real_results.spell_of(s['path']), job_sets.song_of(s['path'], job_sets.focus_for(s['path'], job)), tuple(sorted((k, g['name'], tuple(g.get('augments') or ())) for k, g in s['gear'].items())),
-               tuple(sorted(need.items())))
+               tuple(sorted(need.items())), 'tpeat' in s['path'].lower())
         try:
             if key in done:
                 r = done[key]
@@ -1820,6 +1823,7 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
     real_results.ENEMY = enemy                      # (what a spell does is worked out against the monster he picked)
     real = checks.load_augments(character)          # (augments on his gear, as Steward saved them: the item-text judges use them)
     report = {'character': character, 'time': int(time.time()), 'bags_time': bags.get('_time') if bags else None,
+              'bags_from': bags.get('_source') if bags else None,
               'tp': tp, 'enemy': enemy, 'tp_sets': tp_sets, 'ws_tp': ws_tp, 'tp_metric': tp_metric, 'buffs': buffs,
               'buffs_text': W.buff_text(buffs, spec), 'buffs_spec': spec, 'aftermath': aftermath,
               'aftermath_text': W.AM_TEXT.get(aftermath, ''), 'files': []}
@@ -1841,7 +1845,12 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
         loaded = gs_loader.load(path)
         job = checks.job_of(path)
         entry = {'file': os.path.basename(path), 'path': path, 'job': job, 'sets': len(loaded.sets),
-                 'problems': checks.check(loaded, items, bags, job), 'upgrades': []}
+                 'problems': checks.check(loaded, items, bags, job), 'upgrades': [],
+                 'sha': __import__('fixer').file_sha(path)}          # (what the file was when read: Apply refuses to write over a later change)
+        why = checks.file_name_problem(path, character)
+        if why:                                   # (Gearswap Lab's file-name check, 2026-12-22: MyBard_PUPrrrrrrrrr.lua)
+            entry['problems'].insert(0, {'kind': 'filename', 'item': os.path.basename(path), 'slot': '', 'sets': [], 'fix': None,
+                                         'detail': why})
         import job_rules
         if job == 'PLD' and not loaded.error:            # (the guide's HP order: GearSwap puts the highest priority on first)
             import pld
@@ -1858,6 +1867,15 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
                     entry['problems'].append({'kind': 'setname', 'item': wrong, 'slot': '', 'sets': [old], 'fix': real_,
                                               'edit': job_guides.rename_edits([(old, new, wrong, real_)])[0],
                                               'detail': f'is not a real name, so GearSwap never uses this set. Rename: {new[5:]}'})
+            except Exception:
+                pass
+        if not loaded.error:
+            # (his GEO files 2026-12-24: a handbell set whose ammo takes the bell off - fix ammo="empty"; and GSD-library modes with no set
+            # behind them - IdleMode DT, HybridMode DT, a pet job's sets.idle.<mode>.Pet - so pressing the mode, or Auto, changes nothing)
+            try:
+                import mode_checks         # (inside the try too: if this module ever fails to load, the rest of the check-up still runs)
+                entry['problems'] += mode_checks.bell_problems(loaded, path)
+                entry['problems'] += mode_checks.problems(path, loaded, job)
             except Exception:
                 pass
         if job_rules.nuke_set_missing(loaded, job):

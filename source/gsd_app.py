@@ -76,14 +76,16 @@ MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in 
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
 NO_PCT = ('meva', 'acc', 'th', 'macc')
-VERSION = '2.67.0'
+VERSION = '2.68.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
 KIND_TEXT = {'broken': 'Broken', 'unknown': 'Misspelled', 'slot': 'Wrong slot', 'job': 'Wrong job',
-             'missing': 'Not owned', 'stored': 'In storage', 'ammo': 'Takes your gun / instrument off', 'setname': 'Set never used', 'noset': 'Set missing'}
+             'missing': 'Not owned', 'stored': 'In storage', 'ammo': 'Takes your gun / instrument off', 'setname': 'Set never used', 'noset': 'Set missing',
+             'filename': 'File never loads', 'bellammo': 'Ammo takes the handbell off', 'nomodeset': 'Mode has no set'}
 KIND_COLOR = {'broken': '#f4b4b4', 'unknown': '#f4b4b4', 'slot': '#f7d79a', 'job': '#f7d79a', 'missing': '#d9d9f7',
-              'stored': '#d9e9f7', 'ammo': '#f4b4b4', 'setname': '#f4b4b4', 'noset': '#f7d79a'}
+              'stored': '#d9e9f7', 'ammo': '#f4b4b4', 'setname': '#f4b4b4', 'noset': '#f7d79a', 'filename': '#f7d79a',
+              'bellammo': '#f4b4b4', 'nomodeset': '#f7d79a'}
 GRID = [['main', 'sub', 'range', 'ammo'], ['head', 'neck', 'ear1', 'ear2'], ['body', 'hands', 'ring1', 'ring2'],
         ['back', 'waist', 'legs', 'feet']]
 SLOT_TEXT = {'main': 'Main', 'sub': 'Sub', 'range': 'Range', 'ammo': 'Ammo', 'head': 'Head', 'neck': 'Neck', 'ear1': 'Ear 1',
@@ -146,11 +148,22 @@ WPN_AUTO = '(as in the file)'
 
 # How much each kind matters, and what it means / what to do, in plain words (his request 2026-10-30: "gearswap doctor
 # gui is not very user friendly and hard to understand. add in more things to help the user make decisions")
-KIND_LEVEL = {'broken': 'must', 'unknown': 'must', 'slot': 'should', 'job': 'should', 'stored': 'should', 'missing': 'info', 'ammo': 'must', 'setname': 'must', 'noset': 'should'}
+KIND_LEVEL = {'broken': 'must', 'unknown': 'must', 'slot': 'should', 'job': 'should', 'stored': 'should', 'missing': 'info', 'ammo': 'must', 'setname': 'must', 'noset': 'should', 'filename': 'should',
+              'bellammo': 'must', 'nomodeset': 'should'}
 LEVEL_TEXT = {'must': 'Must fix', 'should': 'Should fix', 'info': 'Just so you know'}
 LEVEL_COLOR = {'must': '#d9534f', 'should': '#e0a030', 'info': '#9a9a9a', 'good': '#4caf50'}
 LEVEL_RANK = {'must': 0, 'should': 1, 'info': 2}
 KIND_HELP = {
+    # (2026-12-24, from mode_checks.py: a GEO handbell set that names ammo, and a mode the file offers with no set behind it)
+    'bellammo': ("A handbell (Dunna, Nepote Bell ...) sits in the range slot, and the game can't wear it with ammo. A bell set that names "
+                 "ammo, or names none while your idle set wears some, loses the bell, so your luopan and Geo- spells miss its Geomancy +.",
+                 'Fix puts ammo="empty" in that set (a backup is made first).'),
+    'nomodeset': ("Your file offers this mode, but no set is behind it, so pressing it (or Auto picking it, e.g. DT when you're hit) "
+                  "changes nothing. Pet jobs also need the pet-out set (sets.idle.DT.Pet, or .Avatar for a Summoner).",
+                  'Make the set the problem names; Build a set can fill it from your gear.'),
+    'filename': ("GearSwap only loads a file named <Name>_<JOB>.lua (like MyAlt_COR.lua). A file with any other name (a \"- Copy\", "
+                 "extra letters) is never loaded, so nothing in it reaches the game.",
+                 "Rename the file in the GearSwap data folder (or delete the spare copy). The Doctor doesn't rename files for you."),
     'setname': ("GearSwap finds a weapon skill, ability or spell set only by its exact name (sets.precast.WS[\"Savage Blade\"]). A name run "
                 "together or misspelled (SavageBlade, Weapn Bash) is never used: the general set goes on instead.",
                 'Tick it and click Apply ticked: the set gets its real name, everywhere the file names it (a backup is made first).'),
@@ -179,6 +192,132 @@ KIND_HELP = {
                 "Usually nothing to do: sets copied from a guide often name gear you don't have. Only matters if you "
                 "plan to get it - until then GearSwap just skips that slot."),
 }
+
+def prob_level(p):
+    """How much a problem matters: its kind's level, except a handbell-ammo problem in a GSD-library file ('covered'): the library
+    already empties the ammo in game there, so the file only needs to say it too - just so you know, not a must fix."""
+    if p.get('kind') == 'bellammo' and p.get('covered'):
+        return 'info'
+    return KIND_LEVEL.get(p.get('kind'), 'info')
+
+
+def make_text(p):
+    """The sets a "mode has no set" problem asks for, in words. Read from 'make' (its own sentence), else from the list in 'to_make';
+    never from 'sets', which on every other problem means sets that already exist (and is empty here)."""
+    if p.get('make'):
+        return p['make']
+    names = p.get('to_make') or []
+    return ('Make ' + ' and '.join(names)) if names else ''
+
+
+# ---- the GSD library's switches (gsd_settings in a job file on GSD-Include), for the job page's "Library switches..." window ----
+# (2026-12-24: so he can turn the library's own helpers on and off with a tick, without editing Lua.) Taken from the headers of
+# library\gsd\*.lua and library\gsd\jobs\*.lua: the name, the jobs it is for (None: every job), what it does in plain words, and the
+# choices as (label, Lua value written; None = the key is taken out and the library's default is used). The first choice is the default.
+_ON_OFF = (('On (the default)', None), ('Off', 'false'))
+LIB_SWITCHES = [
+    {'key': 'auto', 'jobs': None, 'title': 'Modes start on Auto',
+     'means': 'Every mode starts on Auto and picks for you (misses: Acc, hit or in content: DT, low HP: defense ...). Off: you pick by hand.',
+     'choices': _ON_OFF},
+    {'key': 'remember_modes', 'jobs': None, 'title': 'Remember my modes',
+     'means': 'Your modes are kept for next time (a reload or job change keeps Fight Acc, Idle DT, your weapons ...).', 'choices': _ON_OFF},
+    {'key': 'auto_move', 'jobs': None, 'title': 'Movement gear while running',
+     'means': 'Running while idle puts sets.Kiting on by itself.', 'choices': _ON_OFF},
+    {'key': 'hud', 'jobs': None, 'title': 'Show the on-screen box',
+     'means': 'The box with your modes shows when GearSwap loads (//gs c hud shows / hides it any time).', 'choices': _ON_OFF},
+    {'key': 'timers', 'jobs': None, 'title': 'Countdowns',
+     'means': "Countdowns in Windower's Timers plugin: Weakness, Aftermath, and the job's own (songs, runes, Indi- spells, wards).",
+     'choices': _ON_OFF},
+    {'key': 'auto_cancel', 'jobs': None, 'title': 'Cancel a buff the new one cannot overwrite',
+     'means': "Sneak, Stoneskin, Utsusemi shadows, Saber / Fan Dance are cancelled just before the new one lands (stopped if it's on "
+              "recast). Needs Windower's Cancel addon loaded (//lua load cancel), else nothing is cancelled.", 'choices': _ON_OFF},
+    {'key': 'auto_waltz', 'jobs': None, 'title': 'Curing Waltz picks its tier',
+     'means': 'One Curing Waltz macro picks the tier by the HP missing and your TP (main or sub Dancer); a waltz on yourself at full HP is stopped.',
+     'choices': _ON_OFF},
+    {'key': 'fast_recast_base', 'jobs': None, 'title': 'Fast recast gear under spells',
+     'means': 'sets.midcast.FastRecast (when you have one) goes on under each spell set, so a slot that set leaves empty gets recast gear.',
+     'choices': _ON_OFF},
+    {'key': 'weak_idle', 'jobs': None, 'title': 'Weakened idle set',
+     'means': 'After a raise (Weakened), sets.idle.Weak is your idle set.', 'choices': _ON_OFF},
+    {'key': 'subjob_refresh', 'jobs': None, 'title': 'Refresh on sub job change',
+     'means': 'Changing your sub job also switches the macro book for it, checks the weapons lock and binds the keys again.', 'choices': _ON_OFF},
+    {'key': 'interrupt_filter', 'jobs': None, 'title': 'Ignore false interrupts',
+     'means': "GearSwap's \"Unknown Interrupt\" is a false one: off, your gear is changed again after it.", 'choices': _ON_OFF},
+    {'key': 'keep_handbell', 'jobs': ('GEO',), 'title': 'Keep the handbell in',
+     'means': 'Your handbell stays in all the time, luopan out or not, through other spells and weapon skills too (the ammo slot stays '
+              'empty for it). Off: the bell goes on for Geo- / Indi- casts.',
+     'choices': (('Off (the default)', None), ('On', 'true'))},
+    {'key': 'auto_dismiss', 'jobs': ('GEO', 'SMN'), 'title': 'Full Circle / Release first',
+     'means': 'Casting a Geo- spell with a luopan out (or calling another avatar) first uses Full Circle / Release, then casts it again.',
+     'choices': _ON_OFF},
+    {'key': 'conduit_hold', 'jobs': ('SMN',), 'title': 'Astral Conduit holds the pact gear',
+     'means': "Under Astral Conduit, while the avatar is in a pact, your own actions don't swap gear.", 'choices': _ON_OFF},
+    {'key': 'siphon_storm', 'jobs': ('SMN',), 'title': 'Storm before Elemental Siphon',
+     'means': '//gs c siphon casts a storm first when you are /SCH (for the weather).', 'choices': _ON_OFF},
+    {'key': 'auto_unbridled', 'jobs': ('BLU',), 'title': 'Unbridled Learning first',
+     'means': 'An Unbridled spell (Mighty Guard ...) uses Unbridled Learning first, then the spell again.', 'choices': _ON_OFF},
+    {'key': 'roll_info', 'jobs': ('COR',), 'title': 'Roll info',
+     'means': 'After each roll: what it boosts and its lucky / unlucky numbers.', 'choices': _ON_OFF},
+    {'key': 'ammo_check', 'jobs': ('COR', 'RNG'), 'title': 'Ammo checks',
+     'means': 'The right bullet / arrow for shots, weapon skills and Quick Draw goes on, and a warning when you run low.', 'choices': _ON_OFF},
+    {'key': 'song_reset', 'jobs': ('BRD',), 'title': 'Song modes go back after one song',
+     'means': 'FullLength (the extra harp song) goes back to None after one song. Both: Placeholder too. Never: they stay.',
+     'choices': (('FullLength only (the default)', None), ('Both reset', "'all'"), ('Never', 'false'))},
+    {'key': 'pup_head_mode', 'jobs': ('PUP',), 'title': 'Automaton mode follows its head',
+     'means': 'When the automaton is called, its mode follows the head (Valoredge: Tank, Sharpshot: Ranged ...). Off: you pick it by hand.',
+     'choices': _ON_OFF},
+    {'key': 'paralyna_skip', 'jobs': ('WHM',), 'title': 'Fast Paralyna while paralyzed',
+     'means': "Paralyna while you're paralyzed skips the fast cast swap, so it goes off as quickly as it can.", 'choices': _ON_OFF},
+    {'key': 'quint_remap', 'jobs': ('SAM',), 'title': 'Tachi: becomes Penta Thrust with a Quint Spear',
+     'means': "A Tachi: weapon skill with a Quint Spear in hand becomes Penta Thrust (a polearm can't use great katana weapon skills).",
+     'choices': _ON_OFF},
+]
+
+
+def switches_for(job):
+    """The library switches that do something on this job (every job's first, then the job's own)."""
+    job = (job or '').upper()
+    return [sw for sw in LIB_SWITCHES if sw['jobs'] is None or job in sw['jobs']]
+
+
+def _lua_norm(v):
+    """A Lua value as written, compared loosely: "all" and 'all' are the same."""
+    v = (v or '').strip()
+    return "'" + v[1:-1] + "'" if len(v) >= 2 and v[0] == v[-1] and v[0] in '"\'' else v
+
+
+def switch_choice(sw, written):
+    """Which of the switch's choices the file is on now (its index), from the value written in gsd_settings (None: not written).
+    None when the file has something the window can't show (a table, a variable): that one is left exactly as it is."""
+    if written is None:
+        return 0
+    w = _lua_norm(written)
+    for i, (_label, lua) in enumerate(sw['choices']):
+        if lua is not None and _lua_norm(lua) == w:
+            return i
+    if w == 'true' and sw['choices'][0][1] is None and 'Off' not in sw['choices'][0][0]:      # (true on a switch that is on anyway)
+        return 0
+    if w in ('false', 'nil') and sw['choices'][0][1] is None and sw['choices'][0][0].startswith('Off'):      # (false on one that is off anyway)
+        return 0
+    return None
+
+
+def switch_edits(job, written, picked):
+    """The fixer edits that make the file's gsd_settings match what he picked: written {key: Lua text} (fixer.read_settings), picked
+    {key: choice index}. A switch put back on its default is taken out of the table (the library's default then applies)."""
+    out = []
+    for sw in switches_for(job):
+        k = sw['key']
+        if k not in picked:
+            continue
+        now = switch_choice(sw, (written or {}).get(k))
+        if now is None or picked[k] == now:
+            continue
+        lua = sw['choices'][picked[k]][1]
+        if lua is None and k not in (written or {}):
+            continue
+        out.append(('setting', k, lua))
+    return out
 
 
 def _squash(s):
@@ -1096,6 +1235,10 @@ class App(tk.Tk):
         ttk.Button(s4, text='Healing sets...', command=lambda: self.open_healing(self.cur_job)).pack(side='right', padx=(0, 6))
         ttk.Button(s4, text='Nuking sets...', command=lambda: self.open_nuking(self.cur_job)).pack(side='right', padx=(0, 6))
         ttk.Button(s4, text='Choose features...', command=lambda: self.open_features(self.cur_job)).pack(side='right', padx=6)
+        lib_btn = ttk.Button(s4, text='Library switches...', command=lambda: self.open_switches(self.cur_job))
+        lib_btn.pack(side='right', padx=(0, 6))
+        ToolTip(lib_btn, "For a file on the GSD library (GSD-Include): turn the library's own helpers on or off with a tick - Auto modes, "
+                         "countdowns, keep the handbell in, Full Circle first ... Saved into the file's gsd_settings (a backup first).")
         self.cur_job = None
         self.job_ticks = set()          # keys of the ticked rows: ('r', path, old) / ('u', path, set)
         self.job_rowkey = {}            # tree row -> (key, edit)
@@ -1120,8 +1263,8 @@ class App(tk.Tk):
         for f in r['files']:
             jobs.setdefault(f.get('job') or '?', []).append(f)
         for job in sorted(jobs):
-            must = sum(1 for f in jobs[job] for p in f['problems'] if KIND_LEVEL.get(p['kind']) == 'must')
-            should = (sum(1 for f in jobs[job] for p in f['problems'] if KIND_LEVEL.get(p['kind']) == 'should')
+            must = sum(1 for f in jobs[job] for p in f['problems'] if prob_level(p) == 'must')
+            should = (sum(1 for f in jobs[job] for p in f['problems'] if prob_level(p) == 'should')
                       + sum(len(melee_notes(f)) for f in jobs[job]))
             up = sum(1 for f in jobs[job] for u in f['upgrades'] if 'error' not in u)
             t.insert('', 'end', iid='job:' + job, text=job, values=(must or '', should or '', up or ''),
@@ -1207,9 +1350,10 @@ class App(tk.Tk):
                 elif p['kind'] == 'missing':
                     n_missing += 1
                 else:
-                    lv = KIND_LEVEL.get(p['kind'], 'info')
+                    lv = prob_level(p)
+                    todo = (make_text(p) or KIND_HELP['nomodeset'][1]) if p['kind'] == 'nomodeset' else KIND_HELP.get(p['kind'], ('', ''))[1]
                     self.jt_look.insert('', 'end', text=p['item'], values=(LEVEL_TEXT[lv], KIND_TEXT.get(p['kind'], p['kind']),
-                                        KIND_HELP.get(p['kind'], ('', ''))[1] + (f"  ({p['detail']})" if p['kind'] == 'broken' else '')),
+                                        todo + (f"  ({p['detail']})" if p['kind'] == 'broken' else '')),
                                         tags=(lv,))
                     n_look += 1
             for title, lv, what, todo, _sets in melee_notes(f):       # (a melee Bard: sets that cost her TP, DW sets her sub can't use)
@@ -1491,7 +1635,8 @@ class App(tk.Tk):
         for f, p in probs:
             by.setdefault(p['kind'], []).append((f, p))
         ups = sorted(((f, u) for f in r['files'] for u in f['upgrades'] if 'error' not in u), key=lambda x: -x[1]['gain'])
-        must = len(by.get('broken', [])) + len(by.get('unknown', []))
+        bell_must = [(f, p) for f, p in by.get('bellammo', []) if prob_level(p) == 'must']      # (covered ones: info, not counted)
+        must = len(by.get('broken', [])) + len(by.get('unknown', [])) + len(bell_must)
         self.start_head.config(text=f'{who}: ' + ('everything works' if not must else f'{must} thing(s) to fix first'))
         self.start_sub.config(text=f"Checked {ago(r['time'])}. {len(r['files'])} GearSwap files. Most important first; each line "
                                    "has a button for the next step. Nothing is changed until you click Apply / Fix.")
@@ -1522,6 +1667,23 @@ class App(tk.Tk):
                 self._card('must', f"{n_sets} set(s) take your instrument off", KIND_HELP['ammo_brd'][0], [('Take the ammo off', fix_ammo)])
             else:
                 self._card('must', f"{n_sets} set(s) take your gun off", KIND_HELP['ammo'][0], [('Put bullets back', fix_ammo)])
+        # a GEO handbell set that loses the bell to ammo: a must only where nothing else empties the ammo; in a GSD-library file
+        # ('covered') the library already does it in game, so that card is just so you know
+        bell_info = [(f, p) for f, p in by.get('bellammo', []) if prob_level(p) != 'must']
+        for found, lv, title in ((bell_must, 'must', f"{len(bell_must)} handbell set(s) lose the bell to ammo"),
+                                 (bell_info, 'info', f"{len(bell_info)} handbell set(s) name ammo (the library empties it in game)")):
+            if not found:
+                continue
+            def fix_bell(found=found):
+                by_f = {}
+                for f, p in found:
+                    if p.get('edit'):
+                        by_f.setdefault(f['path'], []).append(tuple(p['edit']))
+                if by_f:
+                    self._apply(by_f)
+            text = KIND_HELP['bellammo'][0] + (' Your GSD library already empties the ammo in game, so the fix only makes the file '
+                                               'say it too.' if lv == 'info' else '')
+            self._card(lv, title, text, [('Fix the ammo', fix_bell), ('Show me', lambda: self.show_problems('bellammo'))])
         order = [(f, f['hp_order']) for f in r['files'] if f.get('hp_order')]
         if order:
             def fix_order(found=order):
@@ -1561,12 +1723,20 @@ class App(tk.Tk):
                        'The Upgrades tab lists them all with how big each gain is.', [('Open Upgrades', lambda: self.nb.select(self.tab_upgrades))])
         # 4. should fix
         for kind, title in (('stored', "item(s) are in storage, so GearSwap can't use them"), ('slot', 'item(s) are in the wrong slot'),
-                            ('job', "item(s) can't be worn by this job"), ('noset', 'nuking job(s) with no nuke set')):
+                            ('job', "item(s) can't be worn by this job"), ('noset', 'nuking job(s) with no nuke set'),
+                            ('filename', 'file(s) GearSwap never loads (wrong file name)')):
             if by.get(kind):
                 names = sorted({p['item'] for f, p in by[kind]})
-                self._card('should', f"{len(by[kind])} {title}", KIND_HELP[kind][0] + ' ' + KIND_HELP[kind][1]
+                means, todo = KIND_HELP.get(kind, ('', ''))
+                self._card('should', f"{len(by[kind])} {title}", means + ' ' + todo
                            + ' Items: ' + ', '.join(names[:6]) + (' ...' if len(names) > 6 else ''),
                            [('Show me', lambda k=kind: self.show_problems(k))])
+        if by.get('nomodeset'):                    # modes the file offers with no set behind them
+            ex = next((p for f, p in by['nomodeset'] if make_text(p)), by['nomodeset'][0][1])
+            n = len(by['nomodeset'])
+            self._card('should', f"{n} mode(s) have no set behind them", f"{n} mode(s) have no set, so pressing them (or Auto picking "
+                       f"them) changes nothing. For example: {ex['item']}" + (f": {make_text(ex)}." if make_text(ex) else '.'),
+                       [('Show me', lambda: self.show_problems('nomodeset'))])
         for f in r['files']:                       # (#25) a BLU file judged with wsdist's assumed blue spells
             if f.get('blu_note'):
                 self._card('info', f"{f['file']}: your BLU spells aren't saved", f['blu_note'], [])
@@ -1759,6 +1929,118 @@ class App(tk.Tk):
         self._feat_dirty = True
         if str(self.nb.select()) == str(self.tab_feat):
             self.feat_load()
+
+    # ---- the GSD library's switches for one job file ----
+    def _gsd_files(self, job):
+        """This job's GearSwap files that are on GSD-Include (the checked ones, then any added since the check-up)."""
+        out = []
+        for p in [f['path'] for f in self._files_of(job)] + list(self._unchecked(job)):
+            try:
+                if p in out:
+                    continue
+                src = open(p, encoding='utf-8', errors='replace').read()
+                mask = fixer._code_positions(src)
+                # (only a real include counts: "-- include('GSD-Include.lua')" left in a comment doesn't make it a GSD file - review 2026-12-24)
+                if any(mask[m.start()] for m in re.finditer(r"""include\(\s*['"]GSD-Include""", src)):
+                    out.append(p)
+            except OSError:
+                pass
+        return out
+
+    def open_switches(self, job, path=None):
+        """A small window: the library switches that apply to this job, what each does, its default and what the file has now; Save
+        writes only the changed ones into the file's gsd_settings (confirm list, backup and load check as every change)."""
+        files = [path] if path else self._gsd_files(job)
+        if not files:
+            messagebox.showinfo('GearSwap Doctor', f"No {job or ''} file here is on the GSD library (GSD-Include), so it has no library "
+                                'switches. Convert it on the Create tab (GSD library) first.')
+            return None
+        old = getattr(self, 'sw_win', None)
+        if old is not None:
+            try:
+                old.destroy()
+            except tk.TclError:
+                pass
+        w = tk.Toplevel(self)
+        self.sw_win = w
+        w.title(f'Library switches - {job}')
+        w.geometry('900x640')
+        w.transient(self)
+        top = ttk.Frame(w, padding=(10, 8))
+        top.pack(fill='x')
+        ttk.Label(top, text='File:').pack(side='left')
+        self.sw_file = ttk.Combobox(top, values=files, state='readonly', width=80)
+        self.sw_file.set(files[0])
+        self.sw_file.pack(side='left', padx=6)
+        self.sw_file.bind('<<ComboboxSelected>>', lambda e: self._switches_fill(job))
+        ttk.Label(w, text='Tick or pick, then Save. Only what you change is written (into gsd_settings at the top of the file); a switch put '
+                          'back on its default is taken out of the file. In game: //gs reload afterwards.',
+                  foreground='#555', wraplength=860, justify='left').pack(anchor='w', padx=10)
+        self.sw_body = ttk.Frame(w, padding=(10, 6))
+        self.sw_body.pack(fill='both', expand=True)
+        bar = ttk.Frame(w, padding=(10, 0, 10, 10))
+        bar.pack(fill='x')
+        ttk.Button(bar, text='Save', style='Big.TButton', command=lambda: self._switches_save(job)).pack(side='left')
+        ttk.Button(bar, text='Close', command=w.destroy).pack(side='left', padx=6)
+        self._switches_fill(job)
+        return w
+
+    def _switches_fill(self, job):
+        """The rows for the file picked: each switch with its choice as the file has it now."""
+        for c in self.sw_body.winfo_children():
+            c.destroy()
+        path = self.sw_file.get()
+        self.sw_written = {}
+        self.sw_vars = {}
+        try:
+            written = fixer.read_settings(open(path, encoding='utf-8', errors='replace').read()) or {}
+        except OSError:
+            written = {}
+        except fixer.EditError as e:
+            # (a hand-written table the window can't read safely: say why and offer nothing to change, rather than show defaults
+            # that aren't what the file really uses)
+            self.sw_refused = str(e)
+            ttk.Label(self.sw_body, text="This file's switches can't be changed here: " + str(e), foreground='#c0392b',
+                      wraplength=840, justify='left').grid(row=0, column=0, sticky='w')
+            return
+        self.sw_refused = None
+        self.sw_written = written
+        for r, sw in enumerate(switches_for(job)):
+            now = switch_choice(sw, written.get(sw['key']))
+            labels = [c[0] for c in sw['choices']]
+            if now is None:                          # (something the window can't show: left exactly as it is)
+                ttk.Label(self.sw_body, text=sw['title']).grid(row=r, column=0, sticky='w')
+                ttk.Label(self.sw_body, text=f"in the file: {written[sw['key']][:40]} (kept)", foreground='#666').grid(row=r, column=1, sticky='w')
+            elif len(labels) == 2 and labels[1] in ('On', 'Off'):
+                on_is = 1 if labels[1] == 'On' else 0          # (which choice the tick means: On for a switch that is off by default)
+                v = tk.BooleanVar(value=(now == on_is))
+                self.sw_vars[sw['key']] = (v, lambda v=v, on_is=on_is: on_is if v.get() else 1 - on_is)
+                ttk.Checkbutton(self.sw_body, text=sw['title'], variable=v).grid(row=r, column=0, sticky='w')
+                ttk.Label(self.sw_body, text='default: ' + ('on' if labels[0].startswith('On') else 'off'),
+                          foreground='#666').grid(row=r, column=1, sticky='w')
+            else:
+                v = tk.StringVar(value=labels[now])
+                self.sw_vars[sw['key']] = (v, lambda v=v, labels=labels: labels.index(v.get()) if v.get() in labels else 0)
+                ttk.Label(self.sw_body, text=sw['title']).grid(row=r, column=0, sticky='w')
+                ttk.Combobox(self.sw_body, values=labels, textvariable=v, state='readonly', width=26).grid(row=r, column=1, sticky='w')
+            ttk.Label(self.sw_body, text=sw['means'], foreground='#555', wraplength=520, justify='left').grid(row=r, column=2, sticky='w', padx=(10, 0), pady=1)
+
+    def _switches_save(self, job):
+        """Write the switches he changed (nothing else) through the usual Apply: confirm list, backup, load check."""
+        path = self.sw_file.get()
+        picked = {k: get() for k, (_v, get) in self.sw_vars.items()}
+        edits = switch_edits(job, self.sw_written, picked)
+        if not edits and getattr(self, 'sw_refused', None):
+            messagebox.showinfo('GearSwap Doctor', "Nothing was saved: this file's switches can't be changed here. " + self.sw_refused)
+            return False
+        if not edits:
+            messagebox.showinfo('GearSwap Doctor', 'Nothing changed: every switch is as the file has it.')
+            return False
+        self._switch_now = {(path, k): v for k, v in (self.sw_written or {}).items()}       # (the confirm list's "Now" column)
+        ok = self._apply({path: edits})
+        if ok and getattr(self, 'sw_win', None) is not None and self.sw_win.winfo_exists():
+            self._switches_fill(job)
+        return ok
 
     def open_features(self, job):
         files = self._files_of(job)
@@ -7264,7 +7546,7 @@ class App(tk.Tk):
         try:
             snap = json.load(open(p, encoding='utf-8'))
         except (OSError, ValueError):
-            self.gear_info.config(text='No saved bags yet - Check now makes the list (from Steward).')
+            self.gear_info.config(text='No saved bags yet - Check now makes the list (from Steward or findAll).')
             return
         used = {}
         for f in (self.report or {}).get('files', []):
@@ -7285,20 +7567,27 @@ class App(tk.Tk):
                     continue
                 t.insert('', 'end', text=name, values=(bag, count, ', '.join(sorted(used.get(name.lower(), [])))))
                 n += 1
-        self.gear_info.config(text=f'{n} items - bags saved by Steward {ago(snap.get("from_steward"))}')
+        old = snap.get('old_file')
+        self.gear_info.config(text=f'{n} items - bags {checks.source_words(snap.get("source"))} {ago(snap.get("from_steward"))}'
+                                   + (f" ({snap.get('old_from') or 'Steward'}'s list is from {ago(old)}, so it isn't used)" if old else ''))
 
     # ------------------------------------------------------------------ Backups
+    # (Gearswap Lab's history idea, 2026-12-22: each backup says what the Doctor changed, the change can be looked at line by line, and
+    # putting a backup back is itself backed up first - so it can be undone too, and nothing is ever lost)
     def _backups_tab(self):
         tab = ttk.Frame(self.nb, padding=8)
         self.nb.add(tab, text='Backups')
-        frame, self.bk_tree = self._tree(tab, ('files',), ('Files',), (700,), tree_width=220)
+        frame, self.bk_tree = self._tree(tab, ('file', 'what'), ('File', 'What the Doctor changed'), (200, 560), tree_width=170)
         self.bk_tree.heading('#0', text='When')
         frame.pack(fill='both', expand=True)
+        self.bk_tree.bind('<Double-1>', lambda e: self.show_backup())
         bar = ttk.Frame(tab)
         bar.pack(fill='x', pady=(6, 0))
-        ttk.Button(bar, text='Put this backup back', command=self.restore).pack(side='left')
-        ttk.Button(bar, text='Open the backups folder', command=lambda: open_folder(self._backups())).pack(side='left', padx=8)
-        ttk.Label(bar, text='Every change GearSwap Doctor makes saves the file here first.', foreground='#666').pack(side='left', padx=8)
+        ttk.Button(bar, text='Show what changed', command=self.show_backup).pack(side='left')
+        ttk.Button(bar, text='Put this backup back', command=self.restore).pack(side='left', padx=8)
+        ttk.Button(bar, text='Open the backups folder', command=lambda: open_folder(self._backups())).pack(side='left')
+        ttk.Label(bar, text='Every change GearSwap Doctor makes saves the file here first. Putting one back saves the file as it is '
+                            'now first, so that can be undone too.', foreground='#666', wraplength=520, justify='left').pack(side='left', padx=8)
 
     def _backups(self):
         os.makedirs(fixer.BACKUPS, exist_ok=True)
@@ -7308,24 +7597,79 @@ class App(tk.Tk):
         t = self.bk_tree
         t.delete(*t.get_children())
         for folder in sorted(glob.glob(os.path.join(self._backups(), '*')), reverse=True):
-            if os.path.isdir(folder):
-                name = os.path.basename(folder)
-                t.insert('', 'end', iid=folder, text=name.replace('_undone', '  (put back)'), values=(', '.join(os.listdir(folder)),))
+            if not os.path.isdir(folder):
+                continue
+            when = os.path.basename(folder).replace('_undone', '  (put back)').replace(fixer.PUT_BACK, '')
+            for name in fixer.backup_files(folder):
+                note = fixer.backup_note(folder, name)
+                first = note.splitlines()[0] if note else '(from before the Doctor kept notes)'
+                more = len(note.splitlines()) - 1 if note else 0
+                t.insert('', 'end', iid=os.path.join(folder, name), text=when,
+                         values=(name, first + (f'   (+{more} more)' if more > 0 else '')))
 
-    def restore(self):
+    def _picked_backup(self):
         sel = self.bk_tree.selection()
         if not sel:
             messagebox.showinfo('GearSwap Doctor', 'Click a backup first.')
-            return
-        folder = sel[0]
-        files = os.listdir(folder)
-        if not messagebox.askyesno('GearSwap Doctor', 'Put back these files from ' + os.path.basename(folder) + '?\n\n' + '\n'.join(files)):
-            return
+            return None
+        return sel[0]
+
+    def show_backup(self, path=None):
+        """What one backup's change did: the Doctor's note, then the lines that differ between the backup and the file now."""
+        import difflib
+        path = path or self._picked_backup()
+        if not path:
+            return None
+        folder, name = os.path.dirname(path), os.path.basename(path)
+        now_path = os.path.join(doctor.GS_DATA, name)
+        old = open(path, encoding='utf-8', errors='replace').read().splitlines()
+        now = open(now_path, encoding='utf-8', errors='replace').read().splitlines() if os.path.exists(now_path) else []
+        diff = list(difflib.unified_diff(old, now, 'the backup (before the change)', 'the file now', n=1, lineterm=''))
+        w = tk.Toplevel(self)
+        w.title(f'{name} - backup from {os.path.basename(folder)}')
+        w.geometry('980x560')
+        note = fixer.backup_note(folder, name)
+        ttk.Label(w, text='What the Doctor changed: ' + (note.replace('\n', ';  ') if note else '(no notes - an older backup)'),
+                  wraplength=940, justify='left').pack(anchor='w', padx=10, pady=(10, 2))
+        ttk.Label(w, text=('Red lines (-) are in the backup but not in the file now; green lines (+) are in the file now. '
+                           'Later changes to the file show here too.') if diff else 'The file now is the same as this backup.',
+                  foreground='#555', wraplength=940, justify='left').pack(anchor='w', padx=10, pady=(0, 6))
+        box = tk.Text(w, wrap='none', font=('Consolas', 9))
+        box.tag_config('old', background='#fbe3e3')
+        box.tag_config('new', background='#e2f4e2')
+        box.tag_config('at', foreground='#888')
+        for line in diff[2:]:
+            box.insert('end', line + '\n', 'old' if line.startswith('-') else 'new' if line.startswith('+') else 'at' if line.startswith('@@') else '')
+        box.config(state='disabled')
+        box.pack(fill='both', expand=True, padx=10)
+        bar = ttk.Frame(w)
+        bar.pack(pady=8)
+        ttk.Button(bar, text='Put this backup back', command=lambda: (w.destroy(), self.restore(path))).pack(side='left', padx=6)
+        ttk.Button(bar, text='Close', command=w.destroy).pack(side='left', padx=6)
+        return diff
+
+    def _put_back(self, folder, files):
+        """Copy backed-up files over the GearSwap files - after backing up the files as they are now."""
+        stamp = os.path.basename(folder)
         for f in files:
-            shutil.copy2(os.path.join(folder, f), os.path.join(doctor.GS_DATA, f))
+            dst = os.path.join(doctor.GS_DATA, f)
+            if os.path.exists(dst):
+                fixer.backup(dst, f'Before putting back the backup from {stamp}', tag=fixer.PUT_BACK)
+            shutil.copy2(os.path.join(folder, f), dst)
+
+    def restore(self, path=None):
+        path = path or self._picked_backup()
+        if not path:
+            return
+        folder, name = os.path.dirname(path), os.path.basename(path)
+        if not messagebox.askyesno('GearSwap Doctor', f'Put back {name} as it was on {os.path.basename(folder)}?\n\n'
+                                   'The file as it is now is backed up first, so this can be undone.'):
+            return
+        self._put_back(folder, [name])
         self.loaded.clear()
-        messagebox.showinfo('GearSwap Doctor', 'Put back: ' + ', '.join(files) + '\n\nIn game: //gs reload')
+        messagebox.showinfo('GearSwap Doctor', 'Put back: ' + name + '\n\nIn game: //gs reload')
         self._files_changed()
+        self.fill_backups()
 
     # ------------------------------------------------------------------ Settings
     def _settings_tab(self):
@@ -7874,7 +8218,7 @@ class App(tk.Tk):
         if not r:
             self.status.config(text=f'No check-up yet for {self.who.get()} - click Check now')
         else:
-            self.status.config(text=f"Checked {ago(r['time'])}  -  bags saved by Steward {ago(r.get('bags_time'))}"
+            self.status.config(text=f"Checked {ago(r['time'])}  -  bags {checks.source_words(r.get('bags_from'))} {ago(r.get('bags_time'))}"
                                     + (f"  -  wsdist: {r.get('tp', 1500)} TP on {r.get('enemy', 'Apex Toad')}, {r.get('buffs_text', 'no buffs')}" + (f", {r['aftermath_text']}" if r.get('aftermath_text') else '')))
 
     def fill_overview(self):
@@ -7917,10 +8261,11 @@ class App(tk.Tk):
         for k, cbx in self.kind_box.items():
             cbx.config(text=f"{KIND_TEXT[k]} ({counts.get(k, 0)})")
         for f in r['files']:
-            probs = [p for p in f['problems'] if self.kind_on[p['kind']].get()] if f['problems'] else []
+            # (a kind with no tickbox yet - new from another part of the check-up - is always shown, never a crash)
+            probs = [p for p in f['problems'] if p['kind'] not in self.kind_on or self.kind_on[p['kind']].get()] if f['problems'] else []
             if self.only_fix.get():
                 probs = [p for p in probs if (p['kind'] == 'unknown' or p.get('edit')) and p.get('fix')]
-            probs.sort(key=lambda p: (LEVEL_RANK[KIND_LEVEL.get(p['kind'], 'info')], p['kind'], p['item']))
+            probs.sort(key=lambda p: (LEVEL_RANK[prob_level(p)], p['kind'], p['item']))
             if not probs:
                 continue
             fid = t.insert('', 'end', iid=self._iid('p'), text=f"{f['file']}  ({len(probs)})", open=any(p['kind'] in ('broken', 'unknown') for p in probs))
@@ -7928,7 +8273,9 @@ class App(tk.Tk):
                 fix = p.get('fix')
                 fixable = (p['kind'] == 'unknown' or p.get('edit')) and fix
                 detail = p['detail'] + (f'   [fix: {fix}]' if fixable else '')
-                lv = KIND_LEVEL.get(p['kind'], 'info')
+                if p['kind'] == 'nomodeset' and make_text(p) and make_text(p) not in detail:
+                    detail += '   [' + make_text(p) + ']'          # (the sets to make: they don't exist yet, so not under "Sets")
+                lv = prob_level(p)
                 row = t.insert(fid, 'end', iid=self._iid('p'), text=(OFF + ' ' if fixable else '   ') + KIND_TEXT.get(p['kind'], p['kind']),
                                values=(LEVEL_TEXT[lv], KIND_TEXT.get(p['kind'], p['kind']), p['item'], p['slot'], detail, len(p['sets'])),
                                tags=(lv,))
@@ -7938,6 +8285,9 @@ class App(tk.Tk):
                 means, todo = KIND_HELP.get('ammo_brd' if p['kind'] == 'ammo' and p.get('what') == 'instrument' else p['kind'], ('', ''))
                 self.info[row] = (f"{LEVEL_TEXT[lv]} - {KIND_TEXT.get(p['kind'], p['kind'])}: {p['item']} {p['detail']}"
                                   + (('\nIn: ' + where) if where else '')
+                                  + (('\nTo make: ' + make_text(p)) if p['kind'] == 'nomodeset' and make_text(p) else '')
+                                  + ('\n(Your GSD library already empties the ammo in game, so this only makes the file say it too.)'
+                                     if p['kind'] == 'bellammo' and p.get('covered') else '')
                                   + f'\nWhat it means: {means}\nWhat to do: {todo}'
                                   + (f' (the fix: {fix})' if fixable else ''))
         self._update_tick_label()
@@ -8096,13 +8446,23 @@ class App(tk.Tk):
             for e in edits:
                 lines.append(f'   {e[1]} -> {e[2]}' if e[0] in ('rename', 'rename_key') else f'   new set {e[2]}' if e[0] == 'add'
                              else f'   new set {e[1]}' if e[0] == 'new' else f'   {e[1]}: HP order' if e[0] == 'priority'
+                             else '   ' + fixer.setting_text(e[1], e[2]) if e[0] == 'setting'
                              else f'   {e[1]}: ' + ', '.join(f'{k} {fixer.item_text(v)}' for k, v in e[2].items()))
         if not self.confirm_changes(by_file):
             return False
         out, written = [], {}
         for path, edits in by_file.items():
             try:
-                bk, done, failed = fixer.apply(path, edits)
+                try:
+                    exp = self._read_sha(path)
+                    bk, done, failed = fixer.apply(path, edits, expect=exp) if exp else fixer.apply(path, edits)
+                except fixer.StaleError:
+                    # (Gearswap Lab's idea, 2026-12-22: the file changed after the check-up read it - his own edit in Notepad, or another
+                    # program. Ask before writing over it; the suggestions came from the old file.)
+                    if not self._ask_stale(path):
+                        out.append(f'{os.path.basename(path)}: not changed - it was changed after the check-up (click Check now)')
+                        continue
+                    bk, done, failed = fixer.apply(path, edits)
                 out.append(f"{os.path.basename(path)}: {len(done)} changed" + (f", {len(failed)} skipped: " + '; '.join(failed) if failed else ''))
                 written[path] = [e for e in edits if not any(str(e[1]) in f for f in failed)]
             except fixer.EditError as e:
@@ -8111,11 +8471,54 @@ class App(tk.Tk):
         self._files_changed(written)
         return True
 
+    def _report_entry(self, path):
+        key = os.path.normcase(os.path.abspath(path))
+        for f in (self.report or {}).get('files', []):
+            if os.path.normcase(os.path.abspath(f.get('path', ''))) == key:
+                return f
+        return None
+
+    def _read_sha(self, path):
+        """The fingerprint the file should have now: as the check-up read it, plus the Doctor's own changes since (None: an old
+        report, or a file the check-up didn't read - no check)."""
+        self._own_changes_seen()
+        f = self._report_entry(path)
+        return f.get('sha') if f else None
+
+    def _own_changes_seen(self):
+        """The Doctor's own changes are no reason to ask before the next Apply: the report follows the Doctor's own writes from what
+        the check-up read. A change from outside (Notepad), or a backup put back, still asks."""
+        seen = False
+        for f in (self.report or {}).get('files', []):
+            old = f.get('sha')
+            if not old:
+                continue
+            new = fixer.own_change(f.get('path', ''), old)      # (only the Doctor's own writes; a put-back backup is not one of them)
+            if new != old:
+                f['sha'] = new
+                seen = True
+        if seen and self.report.get('character'):           # (kept for next time the window opens too)
+            try:
+                with open(os.path.join(doctor.DATA, f"report_{self.report['character']}.json"), 'w', encoding='utf-8') as fh:
+                    json.dump(self.report, fh, indent=1)
+            except OSError:
+                pass
+
+    def _ask_stale(self, path):
+        if getattr(self, 'auto_stale', None) is not None:              # (the tests answer for the user)
+            return self.auto_stale
+        when = ago((self.report or {}).get('time'))
+        return messagebox.askyesno('GearSwap Doctor', f'{os.path.basename(path)} was changed after the check-up read it ({when}) - '
+                                   'by you in a text editor, or by another program.\n\nThe suggestions were worked out from the old file. '
+                                   'Click No, then Check now, to get fresh ones (safest).\n\nChange it anyway? (A backup is made first.)',
+                                   icon='warning')
+
     def _files_changed(self, by_file=None):
         """His request 2026-11-11: "after i save a set or add it to the gearswap the program seems to do an entire recheck of the files, i do not want that to
         be automatic i want to be able to decide when that happens". No check-up here: the files are read again when needed, the upgrades just written
         come off the lists, and the status line says the rest of the check-up is from before (Check now when he wants it)."""
         self.loaded.clear()
+        self._own_changes_seen()
         r = self.report
         if r and by_file:
             done = {(os.path.normcase(path), e[1]) for path, edits in by_file.items() for e in edits if e[0] in ('slots', 'priority')}
@@ -8179,6 +8582,10 @@ class App(tk.Tk):
                         g = gains.get((path, e[1], slot))
                         t.insert('', 'end', text=os.path.basename(path), values=(e[1] + '  (new set)', slot, fixer.item_text(old_.get(slot, '')),
                                                                                  fixer.item_text(new), '' if g is None else f'{g:+,.0f}'))
+                elif e[0] == 'setting':                 # (a GSD library switch: one key of the file's gsd_settings)
+                    now = self._switch_now.get((path, e[1]), '(the default)') if hasattr(self, '_switch_now') else ''
+                    t.insert('', 'end', text=os.path.basename(path), values=('library switch (gsd_settings)', e[1], now,
+                                                                             '(the default)' if e[2] is None else e[2]))
                 elif e[0] == 'priority':
                     cur = self.set_gear(path, e[1]) if path in self.loaded or os.path.exists(path) else {}
                     for slot, n in sorted(e[2].items(), key=lambda x: -x[1]):
@@ -8203,16 +8610,16 @@ class App(tk.Tk):
         return res['ok']
 
     def undo(self):
-        folders = sorted(f for f in glob.glob(os.path.join(self._backups(), '*')) if not f.endswith('_undone'))
+        folders = sorted(f for f in glob.glob(os.path.join(self._backups(), '*'))
+                         if os.path.isdir(f) and not f.endswith(('_undone', fixer.PUT_BACK)))
         if not folders:
             messagebox.showinfo('GearSwap Doctor', 'No backups to put back.')
             return
         last = folders[-1]
-        files = os.listdir(last)
+        files = fixer.backup_files(last)
         if not messagebox.askyesno('GearSwap Doctor', 'Put back the files from ' + os.path.basename(last) + '?\n\n' + '\n'.join(files)):
             return
-        for f in files:
-            shutil.copy2(os.path.join(last, f), os.path.join(doctor.GS_DATA, f))
+        self._put_back(last, files)
         shutil.move(last, last + '_undone')
         self.loaded.clear()
         messagebox.showinfo('GearSwap Doctor', 'Put back: ' + ', '.join(files))

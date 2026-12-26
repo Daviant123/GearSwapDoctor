@@ -129,6 +129,29 @@ def _findall_bags(character):
     return out
 
 
+STALE_AFTER = 3 * 86400     # (as the "Your bags were saved ... ago" card)
+
+
+def newer_findall(character, path, t=None):
+    """findAll's copy when it was saved more than 3 days after the Steward (or xigear) file at path, else None (2026-12-26). Somebody who
+    stopped using Steward kept its old file, and it won over findAll's fresh list for good. While Steward is loaded its file is never that
+    far behind. The files' own dates are compared, so a Windower folder copied to another PC doesn't make an old findAll file look new."""
+    fa = os.path.join(WINDOWER, 'addons', 'findAll', 'data', character + '.lua')
+    try:
+        saved = max(os.path.getmtime(path), float((t.time if t is not None else 0) or 0))
+        if os.path.getmtime(fa) - saved <= STALE_AFTER:
+            return None
+    except (OSError, TypeError, ValueError):
+        return None
+    bags = _findall_bags(character)
+    return bags if bags and any(bags.get(b) for b in EQUIP_BAGS) else None      # (an empty or unreadable copy never wins)
+
+
+def source_words(source):
+    """'saved by findAll' for a bags' _source; just 'saved' when it isn't known (a check-up made before 2.68.0)."""
+    return {'Steward': 'saved by Steward', 'findAll': 'saved by findAll', 'xigear': 'from your xigear export'}.get(source, 'saved')
+
+
 def load_bags(character, steward_chars=None):
     """{bag: {item id: count}} from Steward's saved copy (or findAll's), or None when there isn't one.
     LAST_PROFILE / LAST_AUGS / LAST_STORED / LAST_RANKED / LAST_UNREAD / LAST_COUNTS start empty for each character (2026-12-19, lane S's
@@ -149,13 +172,33 @@ def load_bags(character, steward_chars=None):
     L = lupa.LuaRuntime(unpack_returned_tuples=True)
     t = L.execute(open(path, encoding='utf-8').read())
     out = {}
-    if t is None or t.bags is None:
+    fresh = None if steward_chars else newer_findall(character, path, t)
+    if fresh is None and (t is None or t.bags is None):
         _count_copies(out)
         return out
+    if fresh is not None:
+        # (an old Steward file: what he owns comes from findAll; levels, merits, nation and the augments of gear he still has - which
+        # findAll doesn't save - from the old file. LAST_RANKED / LAST_RAW_AWARE stay off: new gear with no saved rank isn't rank 0)
+        _count_copies(fresh)
+        if t is not None:
+            fresh['_old_file'] = int(t.time or 0) or int(os.path.getmtime(path))
+            fresh['_old_from'] = 'xigear' if str(t.source or '') == 'xigear export' else 'Steward'
+            if t.nation is not None:
+                fresh['_nation'] = NATIONS.get(int(t.nation))
+            try:
+                LAST_PROFILE = _profile_of(t)
+            except Exception:
+                LAST_PROFILE = {}
+            try:
+                LAST_AUGS = {iid: a for iid, a in _augs_of(t, all_bags=True).items() if iid in LAST_COUNTS}
+            except Exception:
+                LAST_AUGS = {}
+        return fresh
     for bag, items in t.bags.items():
         out[str(bag)] = {int(k): int(v) for k, v in items.items()} if items else {}
     _count_copies(out)
     out['_time'] = int(t.time or 0)
+    out['_source'] = 'xigear' if str(t.source or '') == 'xigear export' else 'Steward'
     if t.nation is not None:                   # (Steward 1.2.2+: 0 San d'Oria, 1 Bastok, 2 Windurst)
         out['_nation'] = NATIONS.get(int(t.nation))
     try:                                       # (Steward 1.2.3+: levels, job points, merits, master levels, race, Mastery Rank, a BLU's spells)
@@ -327,6 +370,122 @@ def equipment_tests(loaded):
     return out
 
 
+def _edits(a, b):
+    """Typing mistakes between two names: letters changed, added, dropped or swapped (Hybird / Hybrid = 1)."""
+    d = [[i + j if not i or not j else 0 for j in range(len(b) + 1)] for i in range(len(a) + 1)]
+    for i in range(1, len(a) + 1):
+        for j in range(1, len(b) + 1):
+            d[i][j] = min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] != b[j - 1]))
+            if i > 1 and j > 1 and a[i - 1] == b[j - 2] and a[i - 2] == b[j - 1]:
+                d[i][j] = min(d[i][j], d[i - 2][j - 2] + 1)
+    return d[-1][-1]
+
+
+_LEAF = re.compile(r'^(.*?)(?:\.([A-Za-z_]\w*)|\[\s*["\']([^"\']*)["\']\s*\])$')
+
+
+def _split_leaf(path):
+    m = _LEAF.match(path)
+    return (m.group(1), m.group(2) if m.group(2) is not None else m.group(3)) if m else (None, None)
+
+
+def set_close(path, made):
+    """The set the file probably meant, for a set it uses but never makes (sets.engaged.Hybird -> sets.engaged.Hybrid): a set the file
+    does make under the same parent whose last name differs only by capitals, or by one typing mistake in a name of 5+ letters (two in
+    10+). Not just any similar set: Cure is not Curaga, DW is not DT."""
+    if not path.startswith('sets'):
+        return None
+    parent, leaf = _split_leaf(path)
+    if leaf is None:
+        return None
+    best = None
+    for m in made:
+        if m == path:
+            continue
+        mp, ml = _split_leaf(m)
+        if ml is None or mp.lower() != parent.lower():
+            continue
+        if ml.lower() == leaf.lower():
+            return m
+        n = min(len(ml), len(leaf))
+        allowed = 2 if n >= 10 else 1 if n >= 5 else 0
+        e = _edits(ml.lower(), leaf.lower())
+        if allowed and e <= allowed and (best is None or e < best[0]):
+            best = (e, m)
+    return best[1] if best else None
+
+
+# the long job names GearSwap also loads (<Name>_<long job>.lua, from res.jobs)
+LONG_JOBS = {n.lower(): j for j, n in (('WAR', 'Warrior'), ('MNK', 'Monk'), ('WHM', 'White Mage'), ('BLM', 'Black Mage'), ('RDM', 'Red Mage'),
+                                       ('THF', 'Thief'), ('PLD', 'Paladin'), ('DRK', 'Dark Knight'), ('BST', 'Beastmaster'), ('BRD', 'Bard'),
+                                       ('RNG', 'Ranger'), ('SAM', 'Samurai'), ('NIN', 'Ninja'), ('DRG', 'Dragoon'), ('SMN', 'Summoner'),
+                                       ('BLU', 'Blue Mage'), ('COR', 'Corsair'), ('PUP', 'Puppetmaster'), ('DNC', 'Dancer'), ('SCH', 'Scholar'),
+                                       ('GEO', 'Geomancer'), ('RUN', 'Rune Fencer'))}
+LONG_JOBS.update({k.replace(' ', ''): v for k, v in list(LONG_JOBS.items())})
+
+
+def _job_mark(part, job):
+    """True when this part of a file name is the job's mark: the job itself (cor, RDM), or the job in capitals with extra letters or
+    numbers after it (PUPrrrr, BLU2). Not an ordinary word that starts with the same letters (Warp, Corsair, Runes)."""
+    if part.upper() == job:
+        return True
+    if not part.upper().startswith(job) or part.lower() in LONG_JOBS:
+        return False
+    return part[:3].isupper() or not part[3:].isalpha()
+
+
+# GearSwap loads <Name>_<JOB>.lua (or <Name>-<JOB>.lua, <JOB>.lua); a file named anything else is never loaded by itself
+_NAME_PARTS = re.compile(r'[_\-\s]')
+
+
+def included_elsewhere(path):
+    """True when another file in the folder includes this one (include('MyChar_Common') / require): then it isn't meant to load by itself."""
+    base = os.path.splitext(os.path.basename(path))[0].lower()
+    folder = os.path.dirname(path) or '.'
+    try:
+        names = [n for n in os.listdir(folder) if n.lower().endswith('.lua') and n.lower() != base + '.lua']
+    except OSError:
+        return False
+    pat = re.compile(r'''(?:include|require|dofile|loadfile)\s*\(?\s*['"][^'"]*?''' + re.escape(base) + r'''(?:\.lua)?['"]''', re.I)
+    for n in names:
+        try:
+            if pat.search(open(os.path.join(folder, n), encoding='utf-8', errors='replace').read()):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def file_name_problem(path, character=None):
+    """Why GearSwap never loads this file, in plain words, or None. GearSwap loads <Name>_<JOB>.lua (or <Name>-<JOB>.lua, <JOB>.lua);
+    <Name>_<JOB>_Gear.lua is the usual include. A job file under any other name (MyBard_PUPrrrrrrrrr.lua, Name_BLU_old.lua) is
+    never loaded: changes to it never reach the game. Names with no job in them are left alone (globals, helpers)."""
+    base = os.path.splitext(os.path.basename(path))[0]
+    parts = [x for x in _NAME_PARTS.split(base) if x]
+    if not parts:
+        return None
+    if len(parts) == 1 and parts[0].upper() in JOBS:
+        return None
+    if len(parts) == 2 and parts[1].upper() in JOBS:
+        return None
+    if len(parts) == 3 and parts[1].upper() in JOBS and parts[2].lower() == 'gear':
+        return None
+    rest = re.split(r'[_\-]', base, maxsplit=1)[1].strip().lower() if re.search(r'[_\-]', base) else ''
+    if rest in LONG_JOBS or rest.replace(' ', '') in LONG_JOBS:     # (GearSwap also loads Name_Blue Mage.lua)
+        return None
+    who = character or parts[0]
+    guess = next((j for x in parts[1:] for j in JOBS if _job_mark(x, j)), None)
+    if not guess or included_elsewhere(path):
+        return None
+    real = next((os.path.join(os.path.dirname(path), f'{who}{sep}{guess}.lua') for sep in ('_', '-')
+                 if os.path.exists(os.path.join(os.path.dirname(path), f'{who}{sep}{guess}.lua'))), None)
+    if real:
+        return (f"GearSwap never loads this file when you change job: for {guess} it loads {os.path.basename(real)}. This looks like a "
+                f"spare copy - changes made here never reach the game (unless you load it yourself with //gs load)")
+    return (f"GearSwap never loads this file when you change job: it only looks for {who}_{guess}.lua. If this is your {guess} file, "
+            f"rename it to that (fine as it is if you load it yourself with //gs load)")
+
+
 def closest_name(items, name):
     """The real name for a misspelled one. A short name whose +1 exists ("Mnbw. Whistle", with "Mnbw. Whistle +1" = Moonbow Whistle +1)
     is that item without the +1 (Moonbow Whistle); otherwise the closest name."""
@@ -379,8 +538,11 @@ def check(loaded, items, bags, job=None):
         add('broken', loaded.name, '', '', "the file doesn't load - GearSwap can't use it: " + loaded.error + extra_end_hint(loaded))
     for w in loaded.warnings:
         add('broken', loaded.name, '', '', 'part of the file stops early: ' + w)
+    made = [s['path'] for s in loaded.sets]
     for b in loaded.broken:
-        add('broken', b['path'], '', b['path'], f"{b['path']} is used (line {b['line']}) but never made")
+        close = set_close(b['path'], made)
+        add('broken', b['path'], '', b['path'], f"{b['path']} is used (line {b['line']}) but never made"
+            + (f" - did you mean {close}?" if close else ''))
 
     where = {}
     if bags:

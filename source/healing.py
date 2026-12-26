@@ -123,8 +123,10 @@ STAT_RX = [
 ]
 STAT_RX = [(k, re.compile(rx)) for k, rx in STAT_RX]
 ENMITY_RX = re.compile(r'Enmity ?([+\-]\d+)')
-# what doesn't count: a set bonus, Unity, a latent effect, a pet's or a place's bonus
-CUT_RX = re.compile(r'(?:\bSet:|Unity Ranking:|Latent effect|Pet:|Avatar:|Wyvern:|Automaton:|Enchantment:|Reives:|Campaign:|Assault:|'
+# what doesn't count: a set bonus, Unity, a latent effect, a pet's or a place's bonus.
+# "Luopan:" too (2026-12-24): Idris' "Luopan: Damage taken -25%" and Bagua Sandals' / Azimuth Hood's "Luopan: "Regen"" are the Geomancer's luopan's,
+# not yours - before this every idle / job set counted Idris as -25 % of YOUR damage taken and the luopan Regen as your Regen
+CUT_RX = re.compile(r'(?:\bSet:|Unity Ranking:|Latent effect|Pet:|Luopan:|Avatar:|Wyvern:|Automaton:|Enchantment:|Reives:|Campaign:|Assault:|'
                     r'Salvage:|Dynamis[^:]{0,20}:|Besieged:|Nighttime:|Daytime:|Dusk[^:]{0,12}:|Dawn[^:]{0,12}:|\bOn [A-Za-z]+:)')
 
 MP_RX = re.compile(r'"Cure" MP consumed \+(\d+)')
