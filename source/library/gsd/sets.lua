@@ -6,7 +6,10 @@
 --             WeaponskillMode, RangedMode).
 --   midcast:  sets.midcast (.RA for shots), then the same names, then CastingMode / RangedMode.
 --   idle:     sets.idle [.Weak (weakened) or .Town] [.<IdleMode>] [.Pet [.Engaged]]  then defense, kiting, the job's and your own changes.
---   engaged:  sets.engaged [.DW] [.<Weapons>] [.<OffenseMode>] [.<HybridMode>] [.<haste tier>]  then the same.
+--   engaged:  sets.engaged [.DW] [.<weapon>] [.<OffenseMode>] [.<HybridMode>] [.<haste tier>]  then the same.
+--     <weapon>: the Weapons mode's name; else the weapon in your hand (sets.engaged.Liberator, sets.engaged["Agwu's Claymore"]), else its kind
+--     (sets.engaged.Scythe, .GreatSword ...). A weapon's sets with no set for the mode you picked (Acc, DT ...) step aside for the plain
+--     one that has it, so a damage taken mode never loses its set. gsd_settings.weapon_sets = false: only the Weapons mode counts.
 -- A set that isn't there is skipped: the one above it is used.
 --   Spells: sets.midcast.FastRecast (when you have one) goes on under the midcast set, so a slot that set leaves empty gets your recast
 --     gear, not the precast fast cast piece (Mote's way; gsd_settings.fast_recast_base = false: not).
@@ -164,11 +167,62 @@ function gsd.idle_set()
     return gsd.shared_last(s)
 end
 
+-- The weapon's own fighting sets (his report 2026-12-26: his DRK file has sets for each weapon and only the Weapons mode ever picked one)
+local KINDS = {[1] = 'HandToHand', [2] = 'Dagger', [3] = 'Sword', [4] = 'GreatSword', [5] = 'Axe', [6] = 'GreatAxe', [7] = 'Scythe', [8] = 'Polearm',
+               [9] = 'Katana', [10] = 'GreatKatana', [11] = 'Club', [12] = 'Staff'}
+local kind_cache = {}
+local function weapon_kind(name)
+    if kind_cache[name] == nil then
+        kind_cache[name] = false
+        local items = gearswap and gearswap.res and gearswap.res.items
+        if type(items) == 'table' then
+            for _, it in pairs(items) do
+                if it.en == name or it.enl == name then kind_cache[name] = KINDS[it.skill or 0] or false break end
+            end
+        end
+    end
+    return kind_cache[name] or nil
+end
+
+local function has_gear(s)
+    for _, v in pairs(s) do
+        if type(v) == 'string' or type(v) == 'table' and type(v.name) == 'string' then return true end
+    end
+    return false
+end
+
+-- the weapon's set for the modes picked now has gear, and has every mode the plain sets have
+local function weapon_fits(plain, own)
+    for _, mode in ipairs({'OffenseMode', 'HybridMode'}) do
+        local v = state[mode] and state[mode].value
+        local p, o = v and plain[v], v and own[v]
+        if type(p) == 'table' and type(o) ~= 'table' then return false end
+        plain = type(p) == 'table' and p or plain
+        own = type(o) == 'table' and o or own
+    end
+    return has_gear(own)
+end
+
+local function weapon_step(s)
+    if state.Weapons and state.Weapons.value ~= 'None' then
+        local s2, ok = step(s, state.Weapons.value)
+        if ok then return s2 end
+    end
+    if (gsd.settings or {}).weapon_sets == false or type(s) ~= 'table' then return s end
+    local main = s.main or player and player.equipment and player.equipment.main     -- (a set that names its weapon puts that one on)
+    if type(main) == 'table' then main = main.name end
+    if type(main) ~= 'string' or main == '' or main == 'empty' then return s end
+    for _, name in ipairs({main, (main:gsub('[^%w]', '')), weapon_kind(main)}) do
+        if type(s[name]) == 'table' and weapon_fits(s, s[name]) then return (step(s, name)) end
+    end
+    return s
+end
+
 function gsd.melee_set()
     gsd.trail = {'sets', 'engaged'}
     local s = sets.engaged or {}
     if gsd.dual_wield then s = step(s, 'DW') end
-    if state.Weapons and state.Weapons.value ~= 'None' then s = step(s, state.Weapons.value) end
+    s = weapon_step(s)
     s = step(s, state.OffenseMode.value)
     s = step(s, state.HybridMode.value)
     if gsd.haste_tier then s = step(s, gsd.haste_tier) end

@@ -116,7 +116,7 @@ Sets this uses, besides the usual ones:
 - sets.buff['Nether Void']     Drain / Aspir / Absorb under Nether Void (Dark Seal and Nether Void boost them)
 - sets.buff['Dark Seal']       Dark Magic under Dark Seal (Fallen's Burgeonet: duration / potency)
 - sets.buff.Souleater          fighting under Souleater (HP spent: a set that keeps your HP up)
-- sets.engaged.<weapon>.AM     with Aftermath (Weapons mode = the weapon set name; GearSwap Doctor's Aftermath feature also does this)
+- sets.engaged.<weapon>.AM3 / .AM  with Aftermath (the weapon in your hand; .PDT.AM3, .Acc.AM3 ... for a mode; the Doctor's Aftermath feature also does this)
 - sets.precast.JA['Blood Weapon' / 'Arcane Circle' / 'Last Resort' / 'Souleater' / 'Diabolic Eye' / 'Nether Void' / 'Scarlet Delirium' ...]
 
 ## Geomancer (GEO)

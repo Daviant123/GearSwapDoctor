@@ -278,7 +278,8 @@ FEATURES = [
     {'key': 'aftermath', 'title': 'Aftermath gear (AM1 / AM2 / AM3)', 'group': 'Fighting',
      'what': 'While you fight with Aftermath up, gear for that level goes on, and your normal set comes back when it wears off. It uses what you pick '
              'for that level; otherwise it looks for sets named for it: sets.engaged.Liberator.AM3, sets.engaged.Liberator.AM, sets.engaged.AM3, '
-             'sets.engaged.AM (or sets.TP.AM3, if your file calls them that). A Relic\'s Aftermath has no level: the Relic line. The button below makes the missing sets from your gear with wsdist.',
+             'sets.engaged.AM (or sets.TP.AM3, if your file calls them that). In a damage taken or accuracy mode only that mode\'s own set goes on '
+             '(sets.engaged.Liberator.PDT.AM3), else your mode\'s set stays, and a defense set (F10) always stays. A Relic\'s Aftermath has no level: the Relic line. The button below makes the missing sets from your gear with wsdist.',
      'opts': [('auto', 'bool', 'Look for sets named for it', True, {}),
               ('say', 'bool', 'Say in the chat when it goes up or wears off', True, {}),
               ('set3', 'set', 'Lv.3 set', '', {'like': r'\.am3\b', 'nodefault': True}),

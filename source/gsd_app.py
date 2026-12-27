@@ -77,7 +77,7 @@ MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in 
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
 NO_PCT = ('meva', 'acc', 'th', 'macc')
-VERSION = '2.69.0'
+VERSION = '2.70.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -232,6 +232,9 @@ LIB_SWITCHES = [
     {'key': 'timers', 'jobs': None, 'title': 'Countdowns',
      'means': "Countdowns in Windower's Timers plugin: Weakness, Aftermath, and the job's own (songs, runes, Indi- spells, wards).",
      'choices': _ON_OFF},
+    {'key': 'weapon_sets', 'jobs': None, 'title': 'Fighting sets by the weapon in your hand',
+     'means': 'sets.engaged.Liberator goes on when Liberator is in your hand (sets.engaged.Scythe: any scythe), for the mode you picked. '
+              'Off: only the Weapons mode picks them.', 'choices': _ON_OFF},
     {'key': 'auto_cancel', 'jobs': None, 'title': 'Cancel a buff the new one cannot overwrite',
      'means': "Sneak, Stoneskin, Utsusemi shadows, Saber / Fan Dance are cancelled just before the new one lands (stopped if it's on "
               "recast). Needs Windower's Cancel addon loaded (//lua load cancel), else nothing is cancelled.", 'choices': _ON_OFF},
@@ -5146,7 +5149,13 @@ class App(tk.Tk):
         self.cr_weapons.bind('<Button-1>', self._cr_click)
         # (his ask 2026-12-08: add weapons to a file he already has, without deleting or replacing it)
         self.cr_addw_btn = ttk.Button(wf, text='Add ticked weapons to my file', command=self.cr_add_weapons, state='disabled')
-        self.cr_addw_btn.pack(anchor='w', pady=(4, 0))
+        self.cr_addw_btn.pack(side='left', anchor='w', pady=(4, 0))
+        # (his ask 2026-12-26: "a way to add in main/sub without having to redo the entire gearswap ... sometimes i get new weapons")
+        self.cr_addone_btn = ttk.Button(wf, text='Add a new weapon (pick main and sub)...', command=self.cr_add_one, state='disabled')
+        self.cr_addone_btn.pack(side='left', anchor='w', padx=6, pady=(4, 0))
+        ToolTip(self.cr_addone_btn, "Got a new weapon? Pick it as the main hand, pick what goes in the sub slot, and it's added to your "
+                                    "file as one weapon set. Every weapon you own for this job is in the list, even brand new ones. "
+                                    "Nothing else in the file changes, and a backup is made first.")
         ToolTip(self.cr_addw_btn, "For a job you already have a file for: the ticked weapons are added to it as weapon sets "
                                   "(sets.weapons.<Name>), and to the list your weapon key goes through. Nothing else in the file "
                                   "changes, weapons it already has are skipped, and a backup is made first.")
@@ -5237,9 +5246,10 @@ class App(tk.Tk):
         self.cr_grid.show({})
         have = gs_create.existing(who, job, self._cr_folder())
         self.cr_exists = have
-        self.cr_note.config(text=(f"{who} already has {', '.join(os.path.basename(p) for p in have)} for {job}: this won't replace it. To add weapons to it: tick them below, then Add ticked weapons to my file." if have else ''))
+        self.cr_note.config(text=(f"{who} already has {', '.join(os.path.basename(p) for p in have)} for {job}: this won't replace it. To add a new weapon to it: Add a new weapon (pick main and sub), under the weapon list." if have else ''))
         self.cr_build_btn.config(state='disabled' if have else 'normal')
         self.cr_addw_btn.config(state='normal' if have else 'disabled')
+        self.cr_addone_btn.config(state='normal' if have else 'disabled')
         ids, _bags = self._cr_ids()
         if not self.ws_ready:
             self.cr_status.config(text='wsdist is still loading - pick the job again in a moment.')
@@ -5519,33 +5529,104 @@ class App(tk.Tk):
         if not weapons:
             messagebox.showinfo('GearSwap Doctor', 'Tick the weapons to add first (click the box in front of a weapon).')
             return
+        self._cr_add_to_file(path, weapons)
+
+    def _cr_file_for_job(self):
+        """The file this character already has for the Create tab's job (<Name>_<JOB>.lua first), or None."""
+        have = [p for p in (getattr(self, 'cr_exists', None) or []) if os.path.isfile(p)]
+        if not have:
+            return None
+        main_name = f'{self.who.get()}_{self.cr_job.get()}.lua'.lower()
+        return next((p for p in have if os.path.basename(p).lower() == main_name), have[0])
+
+    def cr_add_one(self):
+        """Create: one weapon set (main + sub he picks from everything he owns) added to the file he already has."""
+        path = self._cr_file_for_job()
+        job = self.cr_job.get()
+        if not path:
+            messagebox.showinfo('GearSwap Doctor', 'This job has no GearSwap file yet: use Build and Create to make one.')
+            return
+        ids, _bags = self._cr_ids()
+        mains, subs = weapons_add.choices(job, ids, self.items or checks.Items())
+        if not mains:
+            messagebox.showinfo('GearSwap Doctor', f"No weapon {job} can use was found in {self.who.get()}'s bags. "
+                                                   "Log in once with the weapon so the Doctor sees it, then try again.")
+            return
+        NONE = '(nothing)'
+        w = tk.Toplevel(self)
+        w.title(f'Add a weapon to {os.path.basename(path)}')
+        w.transient(self)
+        f = ttk.Frame(w, padding=12)
+        f.pack(fill='both', expand=True)
+        ttk.Label(f, text=f'Every weapon {self.who.get()} owns that {job} can use. Type to search.').grid(row=0, column=0, columnspan=2, sticky='w')
+        ttk.Label(f, text='Main hand:').grid(row=1, column=0, sticky='w', pady=4)
+        main = SearchCombo(f, values=mains, width=34)
+        main.grid(row=1, column=1, sticky='w', pady=4)
+        ttk.Label(f, text='Sub:').grid(row=2, column=0, sticky='w', pady=4)
+        sub = SearchCombo(f, values=[NONE] + subs, width=34)
+        sub.set(NONE)
+        sub.grid(row=2, column=1, sticky='w', pady=4)
+        ttk.Label(f, text='Set name:').grid(row=3, column=0, sticky='w', pady=4)
+        key = ttk.Entry(f, width=36)
+        key.grid(row=3, column=1, sticky='w', pady=4)
+        hint = ttk.Label(f, text='', foreground='#555')
+        hint.grid(row=4, column=0, columnspan=2, sticky='w')
+
+        def main_picked(_e=None):
+            m = main.get().strip()
+            if m in mains:
+                key.delete(0, 'end')
+                key.insert(0, weapons_add.key_for(m))
+                hint.config(text=f'It goes in the file as sets.weapons.{weapons_add.key_for(m)}')
+        main.bind('<<ComboboxSelected>>', main_picked, add='+')
+        main.bind('<FocusOut>', main_picked, add='+')
+
+        def add():
+            m, sb = main.get().strip(), sub.get().strip()
+            if m not in mains:
+                messagebox.showinfo('GearSwap Doctor', 'Pick the main hand weapon from the list first.', parent=w)
+                return
+            if sb not in subs:
+                sb = ''
+            if self._cr_add_to_file(path, [{'main': m, 'sub': sb, 'key': key.get().strip() or m}], parent=w):
+                w.destroy()
+        bar = ttk.Frame(f)
+        bar.grid(row=5, column=0, columnspan=2, sticky='e', pady=(10, 0))
+        ttk.Button(bar, text='Add to my file', style='Big.TButton', command=add).pack(side='left', padx=4)
+        ttk.Button(bar, text='Cancel', command=w.destroy).pack(side='left')
+        main.focus_set()
+
+    def _cr_add_to_file(self, path, weapons, parent=None):
+        """weapons -> weapon sets in his file, after he says yes to the list of what changes. True when it was added."""
+        parent = parent or self
         try:
             res = weapons_add.plan(path, weapons)
         except Exception as e:
-            messagebox.showerror('GearSwap Doctor', f"Couldn't add them to {os.path.basename(path)}: {e}")
-            return
+            messagebox.showerror('GearSwap Doctor', f"Couldn't add them to {os.path.basename(path)}: {e}", parent=parent)
+            return False
         name = os.path.basename(path)
         nl = '\n'
         skipped = ''.join(nl + '- ' + x for x in res['skipped'])
         if not res['text']:
-            messagebox.showinfo('GearSwap Doctor', f'Nothing to add to {name}:' + skipped)
-            return
+            messagebox.showinfo('GearSwap Doctor', f'Nothing to add to {name}:' + skipped, parent=parent)
+            return False
         ask = (f'Add these weapon sets to {name}?' + nl + nl + nl.join(f'- sets.weapons.{k}' for k in res['added'])
                + (nl + nl + 'Already in the file (left as they are):' + skipped if skipped else '')
                + (nl + nl + 'Also added to: ' + ', '.join(res['lists']) if res['lists'] else '')
                + nl + nl + 'Nothing else in the file changes. A backup is made first.')
-        if not getattr(self, 'auto_confirm', False) and not messagebox.askyesno('GearSwap Doctor', ask):
-            return
+        if not getattr(self, 'auto_confirm', False) and not messagebox.askyesno('GearSwap Doctor', ask, parent=parent):
+            return False
         try:
             bak = weapons_add.write(res)
         except Exception as e:
-            messagebox.showerror('GearSwap Doctor', f'Not done: {e}')
-            return
+            messagebox.showerror('GearSwap Doctor', f'Not done: {e}', parent=parent)
+            return False
         self.loaded.clear()
         self._files_changed()
         self.cr_status.config(text=f"Added {len(res['added'])} weapon set(s) to {name}. In game: //gs reload")
         messagebox.showinfo('GearSwap Doctor', f"Added to {name}: {', '.join(res['added'])}." + nl + f'Backup: {bak}' + nl + nl
-                            + 'In game: //gs reload')
+                            + 'In game: //gs reload', parent=parent)
+        return True
 
     def lib_move(self):
         """Overview: the picked file -> a copy on the library (his click; the old file is never changed)."""

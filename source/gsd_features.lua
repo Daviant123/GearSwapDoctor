@@ -1,4 +1,4 @@
---[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 19.
+--[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 20.
 
   GearSwap Doctor copies this file to Windower\addons\GearSwap\data. Your choices are not in here: they're in your
   job file, in the "GearSwap Doctor features" block at the end of it (gsd_features = {...}). Change them in
@@ -13,7 +13,7 @@
 ]]
 
 local cfg = gsd_features or {}
-local G = { version = 21, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
+local G = { version = 22, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
             low_hp = false, low_mp = false, locked = {}, skip = {}, binds = {}, pending = false, t = 0,
             dt = false, rr = false, wlock = false, th_mode = 'Off', th_on = false, ammo_warned = nil }
 gsd = G
@@ -179,7 +179,9 @@ function G.th_tag(spell, casting)
 end
 
 -- Aftermath: gear for the level that's up (his request 2026-10-30). Your picks for that level first, then the sets named for it:
--- sets.engaged.<weapon>.AM3, sets.engaged.<weapon>.AM, sets.engaged.AM3, sets.engaged.AM (or sets.TP..., as some files name them)
+-- sets.engaged.<weapon>.AM3, sets.engaged.<weapon>.AM, sets.engaged.AM3, sets.engaged.AM (or sets.TP..., as some files name them).
+-- The modes you picked count (his report 2026-12-26: Aftermath took his damage taken gear off): with PDT on, only a .PDT.AM3 goes on
+-- (sets.engaged.<weapon>.Acc.PDT.AM3 ...); with none, your PDT set stays. A defense set (F10 / F11) always stays.
 function G.am_level()
     for lv = 3, 1, -1 do
         if buff('aftermath: lv.' .. lv) then return lv end
@@ -187,18 +189,45 @@ function G.am_level()
     if buff('aftermath') then return 0 end                 -- (a Relic's has no level)
     return nil
 end
-local function am_named(lv)
+local function mode_now(name)
+    local st = rawget(_G, 'state')
+    local m = type(st) == 'table' and st[name]
+    local v = type(m) == 'table' and m.value
+    return type(v) == 'string' and v ~= 'Normal' and v ~= 'None' and v or nil
+end
+-- the weapon's sets, then the plain ones: those that have the modes picked (a mode no set has is passed over). Also: is a
+-- damage taken set (HybridMode) among them?
+local function am_bases()
     local main = player.equipment and name_of(player.equipment.main)
     local bases = {}
     for _, root in ipairs({ rawget(sets, 'engaged') or false, rawget(sets, 'TP') or false }) do
-        if type(root) == 'table' then
-            if type(main) == 'string' then
-                bases[#bases + 1] = rawget(root, main)
-                bases[#bases + 1] = rawget(root, (main:gsub('[^%w]', '')))
+        local lib = rawget(_G, 'gsd')
+        local dw = type(root) == 'table' and type(lib) == 'table' and lib.dual_wield and rawget(root, 'DW')
+        for _, r in ipairs({ dw or false, root }) do
+            if type(r) == 'table' then
+                if type(main) == 'string' then
+                    bases[#bases + 1] = rawget(r, main)
+                    bases[#bases + 1] = rawget(r, (main:gsub('[^%w]', '')))
+                end
+                bases[#bases + 1] = r
             end
-            bases[#bases + 1] = root
         end
     end
+    local hybrid = false
+    for _, mode in ipairs({ 'OffenseMode', 'HybridMode' }) do
+        local v, having = mode_now(mode), {}
+        for _, b in ipairs(v and bases or {}) do
+            local t = type(b) == 'table' and rawget(b, v)
+            if type(t) == 'table' then having[#having + 1] = t end
+        end
+        if #having > 0 then
+            bases = having
+            if mode == 'HybridMode' then hybrid = true end
+        end
+    end
+    return bases, hybrid
+end
+local function am_named(lv, bases)
     local keys = lv == 0 and { 'AM', 'AM1' } or { 'AM' .. lv, 'AM' }
     for _, b in ipairs(bases) do
         for _, k in ipairs(keys) do
@@ -211,12 +240,13 @@ end
 function G.am_put()
     if not on('aftermath') then return end
     local lv = G.am_level()
-    if not lv then return end
+    if not lv or mode_now('DefenseMode') then return end
+    local bases, hybrid = am_bases()
     local c = cfg.aftermath
     local key = lv == 0 and 'relic' or tostring(lv)
-    local g = G.resolve(c['set' .. key])
-    if not g and has_gear(c['gear' .. key]) then g = c['gear' .. key] end
-    if not g and c.auto ~= false then g = am_named(lv) end
+    local g = not hybrid and G.resolve(c['set' .. key]) or nil         -- (your picks are damage sets: not over a damage taken mode)
+    if not g and not hybrid and has_gear(c['gear' .. key]) then g = c['gear' .. key] end
+    if not g and c.auto ~= false then g = am_named(lv, bases) end
     if g then equip(g) end
 end
 

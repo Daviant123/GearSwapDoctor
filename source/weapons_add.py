@@ -19,7 +19,30 @@ EXISTING = re.compile(r'''sets\.weapons(?:\.([A-Za-z_]\w*)|\[\s*["']([^"']+)["']
 
 
 def key_for(main):
-    return re.sub(r'[^A-Za-z0-9_]', '', main or '') or 'Weapon'
+    k = re.sub(r'[^A-Za-z0-9_]', '', main or '') or 'Weapon'
+    return '_' + k if k[0].isdigit() else k
+
+
+# Windower's item slots / job bits (res/items.lua): main hand = bit 0, sub = bit 1
+MAIN_BIT, SUB_BIT = 1 << 0, 1 << 1
+
+
+def choices(job, owned_ids, items):
+    """(mains, subs): every item he owns (in the bags GearSwap can equip from) that this job can hold in the main hand / the sub
+    slot, by name. From the game's own item list, so a brand new weapon shows even when wsdist doesn't know it yet.
+    (His ask 2026-12-26: "a way to add in main/sub without having to redo the entire gearswap ... sometimes i get new weapons")"""
+    import checks
+    bit = 1 << checks.JOBS[job] if job in checks.JOBS else 0
+    mains, subs = set(), set()
+    for iid in owned_ids:
+        it = items.by_id.get(iid)
+        if not it or (bit and not it['jobs'] & bit):
+            continue
+        if it['slots'] & MAIN_BIT:
+            mains.add(it['en'])
+        if it['slots'] & SUB_BIT:
+            subs.add(it['en'])
+    return sorted(mains), sorted(subs)
 
 
 def _lua(s):
@@ -73,7 +96,7 @@ def plan(path, weapons):
     added, skipped, lines_new = [], [], []
     for w in weapons:
         main, sub = w.get('main') or '', w.get('sub') or ''
-        key = key_for(main)
+        key = key_for(w.get('key') or main)
         if (main.lower(), sub.lower()) in pairs:
             skipped.append(f'{main}' + (f' + {sub}' if sub else '') + ': the file has a weapon set with these already')
             continue
