@@ -319,7 +319,12 @@ def _ws_weapon(ws, skill, gear, weapons, job, owned_ids, items, index):
     if not linked:
         return gear, None, None, []
     how = rema.needs_weapon(ws)
-    mains = [v['name'] for k, v in gear.items() if k.lower() == 'main']
+    shoots = skill in ('Archery', 'Marksmanship')           # (its weapon is the bow / gun, not what's in the main hand)
+    held = _gear_slot(gear, ('main',)) if shoots else None
+    e = held and W.entries_for(held['name'], items, index)
+    if e and W.pick_variant(e).get('Skill Type') == skill:  # (a gun he picked as "the weapon" in Build a set)
+        gear = dict({k: v for k, v in gear.items() if k.lower() not in ('main', 'range', 'ranged')}, range=held)
+    mains = [v['name'] for k, v in gear.items() if k.lower() in (('range', 'ranged') if shoots else ('main',))]
     own_name = linked if set_name.norm(linked) in [set_name.norm(m) for m in mains] else None
     if own_name:
         return gear, f'{ws} is its own weapon skill', None, []
@@ -328,12 +333,14 @@ def _ws_weapon(ws, skill, gear, weapons, job, owned_ids, items, index):
         return gear, 'the set itself has it', None, more
     ents = W.entries_for(linked, items, index)
     if ents and _owns(linked, owned_ids, items) and job.lower() in W.pick_variant(ents)['Jobs']:
+        if shoots:
+            return dict(gear, range={'name': linked, 'augments': [], 'bag': None}), f'{ws} is its own weapon skill', None, []
         return with_weapons(gear, {'main': linked}), f'{ws} is its own weapon skill', None, []
     if how == 'always':
         return gear, None, rema.needs_text(ws), []
     if how == 'quest':
         for _name, wg in weapons:
-            main = wg.get('main')
+            main = _gear_slot(wg, ('range', 'ranged')) if shoots else wg.get('main')
             e = main and W.entries_for(main['name'], items, index)
             if e and W.pick_variant(e).get('Skill Type') == skill:          # (his file names a weapon of the kind for it)
                 return gear, None, None, [f'{ws} on another {skill} needs {rema.QUEST[rema.family(linked)]}']
@@ -517,7 +524,9 @@ def plan_set(names, path, gear, job, sub, owned_ids, items, index, buffs=None, w
         notes = _guess_off_hand(notes, cur, weapons)
     main = cur.get('main')
     out.update(owned=owned, cur=cur)
-    if main:
+    if main and out['skill'] in ('Archery', 'Marksmanship') and cur.get('ranged'):
+        more.insert(0, f"weapon: {cur['ranged']['Name2']} ({why or 'the set names no other'})")
+    elif main:
         off = cur.get('sub')
         more.insert(0, f"weapon: {main['Name2']}" + (f" / {off['Name2']}" if off and off.get('Name') != 'Empty' else '')
                     + f" ({why or 'nothing names a weapon for this set'})")

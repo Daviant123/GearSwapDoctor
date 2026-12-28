@@ -101,6 +101,43 @@ function gsd.element_bonus(spell)
     return spell.element and world and (spell.element == world.weather_element or spell.element == world.day_element) or false
 end
 
+-- Weapon skills whose damage is an element's (magic ones, and those with a magic part): the day / weather and the elemental belts count
+gsd.ELEMENT_WS = {}
+for _, n in ipairs({'Leaden Salute', 'Wildfire', 'Trueflight', 'Hot Shot', 'Flaming Arrow', 'Aeolian Edge', 'Cyclone', 'Gust Slash',
+    'Sanguine Blade', 'Red Lotus Blade', 'Burning Blade', 'Seraph Blade', 'Shining Blade', 'Frostbite', 'Freezebite', 'Herculean Slash',
+    'Thunder Thrust', 'Raiden Thrust', 'Blade: Ei', 'Blade: Yu', 'Blade: Teki', 'Blade: To', 'Blade: Chi', 'Tachi: Jinpu', 'Tachi: Koki',
+    'Tachi: Goten', 'Tachi: Kagero', 'Dark Harvest', 'Shadow of Death', 'Infernal Scythe', 'Shining Strike', 'Seraph Strike', 'Flash Nova',
+    'Rock Crusher', 'Earth Crusher', 'Starburst', 'Sunburst', 'Cataclysm', 'Vidohunir', 'Garland of Bliss', 'Omniscience', 'Primal Rend',
+    'Cloudsplitter'}) do gsd.ELEMENT_WS[n] = true end
+
+-- Only partly an element's: their fTP belt (Fotia) beats the obi unless the day and the weather (or double weather) match - simulated on Hot Shot
+gsd.HYBRID_WS = {['Hot Shot'] = true, ['Flaming Arrow'] = true, ['Blade: Teki'] = true, ['Blade: To'] = true, ['Blade: Chi'] = true,
+    ['Tachi: Jinpu'] = true, ['Tachi: Koki'] = true, ['Tachi: Goten'] = true, ['Tachi: Kagero'] = true}
+
+-- Orpheus's Sash by distance: +15 % at 1.93 yalms or closer, +1 % at 13 or more (BG Wiki gives the two ends; a straight line between)
+local function orpheus_bonus(d)
+    if type(d) ~= 'number' then return 0 end
+    return math.max(1, math.min(15, 15 - 14 * (d - 1.93) / 11.07))
+end
+
+-- The belt for an element's damage: sets.Obi on the element's day or in its weather, sets.Orpheus (optional) when the monster is close,
+-- whichever adds more. Neither helps: your set's own belt stays. gsd_settings.orpheus_min: the least it must add (%), 4 = about 10 yalms.
+function gsd.element_waist(spell)
+    if not spell.element or not world then return end
+    local b = 0
+    if spell.element == world.weather_element then b = (tonumber(world.weather_intensity) or 1) >= 2 and 25 or 10 end
+    if spell.element == world.day_element then b = b + 10 end
+    if gsd.HYBRID_WS[spell.english] then
+        if sets.Obi and b >= 20 then equip(sets.Obi) end
+        return
+    end
+    local t = spell.target
+    local o = sets.Orpheus and t and t.type == 'MONSTER' and orpheus_bonus(t.distance) or 0
+    if o < (tonumber((gsd.settings or {}).orpheus_min) or 4) then o = 0 end
+    if sets.Obi and b > 0 and b >= o then equip(sets.Obi)
+    elseif o > 0 then equip(sets.Orpheus) end
+end
+
 local NUKE_MAPS = {Helix = true, ElementalNinjutsu = true}
 local function nuke(spell, map)
     return spell.skill == 'Elemental Magic' or spell.type == 'CorsairShot' or NUKE_MAPS[map or ''] or false
@@ -280,13 +317,16 @@ function gsd.shared_post_precast(spell, map)
         and spell.skill ~= 'Geomancy' then          -- (a Geo- bubble keeps its handbell: a TH ammo would take it off)
         equip(sets.TreasureHunter)                  -- (tags the monster with your Treasure Hunter)
     end
+    if spell.type == 'WeaponSkill' and gsd.ELEMENT_WS[spell.english] and (gsd.settings or {}).ws_obi ~= false then
+        gsd.element_waist(spell)                    -- (Leaden Salute on Darksday, in Dark weather or under Voidstorm: sets.Obi)
+    end
 end
 
 function gsd.shared_post_midcast(spell, map)
     if nuke(spell, map) then
         if sets.element and spell.element and sets.element[spell.element] then equip(sets.element[spell.element]) end   -- (gear for one element)
         if state.MagicBurst.value and sets.MagicBurst then equip(sets.MagicBurst) end
-        if gsd.element_bonus(spell) and sets.Obi then equip(sets.Obi) end
+        gsd.element_waist(spell)
     end
     if state.TH.value and sets.TreasureHunter and spell.target and spell.target.type == 'MONSTER' and spell.skill == 'Enfeebling Magic' then
         equip(sets.TreasureHunter)

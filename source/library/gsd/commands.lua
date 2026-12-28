@@ -74,7 +74,7 @@ local HELP = {
     '    just before the new one, stopped if it is on recast), auto_waltz (Curing Waltz tier by HP missing and TP), fast_recast_base',
     '    (sets.midcast.FastRecast under spells), weak_idle (sets.idle.Weak), subjob_refresh (macro by_sub, keys, weapons on sub change),',
     '    interrupt_filter (ignore GearSwap\'s Unknown Interrupt), timers (Weakness / Aftermath countdowns: Timers plugin),',
-    '    weapon_sets (sets.engaged.<the weapon in your hand>)',
+    '    weapon_sets (sets.engaged.<the weapon in your hand>), ws_obi (sets.Obi / sets.Orpheus on magic weapon skills)',
 }
 
 function self_command(command)

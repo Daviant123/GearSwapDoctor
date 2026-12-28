@@ -85,7 +85,9 @@ Ranged mode: Alt+F9; Luzaf's Ring on / off: Ctrl+`. Sets this uses, besides the 
 - sets.precast.CorsairShot       Quick Draw damage shots (the obi goes on when the day / weather helps)
 - sets.precast.CorsairShot.Debuff    Light Shot / Dark Shot (magic accuracy)
 - sets.precast.RA [.Flurry1 / .Flurry2], sets.midcast.RA [.Acc], sets.buff['Triple Shot']
-- sets.precast.WS['Leaden Salute' / 'Last Stand' / 'Wildfire' / 'Savage Blade' ...] After each roll: what it boosts and its lucky / unlucky numbers (gsd_settings.roll_info = false: not). Bullets (gsd_settings.ammo_check = false turns these off):
+- sets.precast.WS['Leaden Salute' / 'Last Stand' / 'Wildfire' / 'Savage Blade' ...]
+- sets.Obi                       Leaden Salute, Wildfire, Aeolian Edge, Quick Draw on their element's day / in its weather (Hot Shot: both, or double weather)
+- sets.Orpheus                   the same when the monster is close (Orpheus's Sash; optional): whichever adds more After each roll: what it boosts and its lucky / unlucky numbers (gsd_settings.roll_info = false: not). Bullets (gsd_settings.ammo_check = false turns these off):
 - gsd_settings.ammo = {ra = 'Chrono Bullet', ws = 'Chrono Bullet', mws = 'Living Bullet', qd = 'Hauksbok Bullet', warn = 15, keep = {'Animikii Bullet'}}   (all optional) ra / ws / mws / qd: the bullet put on for shots, ranged weapon skills, magic weapon skills (Leaden Salute, Wildfire, Hot Shot) and Quick Draw. A shot or Quick Draw is stopped when you have none of its bullet left, with a warning once at <warn> or fewer (15). The Quick Draw bullet, Hauksbok and Animikii Bullets and the keep list are never fired by a shot or weapon skill (they cost a lot).
 
 ## Dancer (DNC)

@@ -137,6 +137,11 @@ def ranged_ws(ws):
         return False
 
 
+def ws_type(ws):
+    """wsdist's average_ws wants 'ranged' for a bow / gun weapon skill (the gun's damage, ranged accuracy and attack), else 'melee'."""
+    return 'ranged' if ranged_ws(ws) else 'melee'
+
+
 def ws_yalms(ws):
     """How far away Orpheus's Sash is judged for this weapon skill (#19): the ranged distance for a bow / gun one, else melee."""
     return ORPHEUS_YALMS['ranged' if ranged_ws(ws) else 'melee']
@@ -216,7 +221,7 @@ def _curve_from(act, player, enemy, ws, tp, gear=None):
     """A WSCurve for this weapon skill with this player (wsdist's average_ws at curve_tps(tp))."""
     pts, back = [], 0.0
     for t in curve_tps(tp):
-        o = act.average_ws(player, enemy, ws, t, 'melee', 'Damage dealt')
+        o = act.average_ws(player, enemy, ws, t, ws_type(ws), 'Damage dealt')
         pts.append((t, o[1][0]))
         if t == int(tp):
             back = o[1][1]
@@ -1653,7 +1658,7 @@ def set_damage(job, sub, ws, current, tp=1500, enemy_name='Apex Toad', ml=None, 
     try:
         with contextlib.redirect_stdout(io.StringIO()):
             player0 = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(start), buffs=stats, abilities=abilities)
-            now = act.average_ws(player0, enemy, ws, tp, 'melee', 'Damage dealt')
+            now = act.average_ws(player0, enemy, ws, tp, ws_type(ws), 'Damage dealt')
             if info is not None:
                 info['now'] = dt_of(player0)
     finally:
@@ -1720,11 +1725,11 @@ def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', m
         with contextlib.redirect_stdout(io.StringIO()):
             if dropped:                                    # (the emptied slot gets his best other item: 'now' is never judged bare)
                 start, refilled = refill(cp, job, sub, ml, start, check, stats, abilities, dropped, empty,
-                                         lambda p: act.average_ws(p, enemy, ws, tp, 'melee', 'Damage dealt')[1][0])
+                                         lambda p: act.average_ws(p, enemy, ws, tp, ws_type(ws), 'Damage dealt')[1][0])
                 if info is not None:
                     info['refilled'] = refilled
             player0 = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(start), buffs=stats, abilities=abilities)
-            now = act.average_ws(player0, enemy, ws, tp, 'melee', 'Damage dealt')
+            now = act.average_ws(player0, enemy, ws, tp, ws_type(ws), 'Damage dealt')
             dt_now = dt_of(player0)
             dreq = _dt_part(req)
             rp, rm = dreq if dreq else ((0, 0) if dt_named(path) else NO_DT_LIMIT)
@@ -1743,10 +1748,10 @@ def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', m
                                                check, dict(first), rp, rm, 'Damage dealt', False, 0)
             except UnboundLocalError:                                  # (the same)
                 best = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(first), buffs=stats, abilities=abilities)
-            after = act.average_ws(best, enemy, ws, tp, 'melee', 'Damage dealt')
+            after = act.average_ws(best, enemy, ws, tp, ws_type(ws), 'Damage dealt')
 
             def score(p):
-                o = act.average_ws(p, enemy, ws, tp, 'melee', 'Damage dealt')
+                o = act.average_ws(p, enemy, ws, tp, ws_type(ws), 'Damage dealt')
                 return o[1][0], o
             best, fixed = _no_double(cp, job, sub, ml, stats, abilities, check, best, empty, score, True, rp, rm)
             after = fixed if fixed is not None else after
@@ -1903,6 +1908,9 @@ def _game_items():
                 if not m:
                     continue
                 f = {k: int(v) for k, v in re.findall(r'\b(\w+)=(\d+)', line)}
+                rt = re.search(r'range_type="(\w+)"', line)
+                if rt:
+                    f['range_type'] = rt.group(1)
                 enl = re.search(r'enl="([^"]*)"', line)
                 rec = (m.group(2), f, text.get(int(m.group(1)), ''))
                 _GAME.setdefault(m.group(2).lower(), rec)
@@ -1949,6 +1957,27 @@ def game_weapon(name):
          'Jobs': [j for i, j in enumerate(JOB_BITS) if f.get('jobs', 0) & (1 << (i + 1))], 'GSD from game data': True}
     for k, v in text_stats(text).items():
         e[k] = e.get(k, 0) + v
+    return e
+
+
+def gun_entry(g, items, index):
+    """The wsdist entry of a bow or gun a set names ({'name', 'augments'}), or None. One wsdist doesn't list (Anarchy +2, held for its TP Bonus)
+    is read from the game's own data plus its augments."""
+    if not g:
+        return None
+    augs = g.get('augments') or _bag_augs(g['name'], items)
+    ents = entries_for(g['name'], items, index)
+    if ents:
+        return pick_variant(ents, augs)
+    rec = _game_items().get((g['name'] or '').lower())
+    f = rec[1] if rec else {}
+    if f.get('skill') not in (25, 26) or f.get('range_type') not in ('Gun', 'Bow', 'Crossbow') or not f.get('damage'):
+        return None
+    e = {'Name': long_name(rec[0]), 'Name2': long_name(rec[0]), 'Type': f['range_type'], 'Skill Type': SKILL_NAMES[f['skill']], 'DMG': f['damage'],
+         'Delay': f.get('delay', 0), 'Jobs': [j for i, j in enumerate(JOB_BITS) if f.get('jobs', 0) & (1 << (i + 1))], 'GSD from game data': True}
+    for part in (text_stats(rec[2]), augment_stats(augs)):
+        for k, v in part.items():
+            e[k] = e.get(k, 0) + v
     return e
 
 
@@ -2159,6 +2188,124 @@ def ws_weapons_only(job, ws):
     return lim[1] if lim and (job or '').upper() not in lim[0] else None
 
 
+AMMO_OF = {'Gun': 'Bullet', 'Bow': 'Arrow', 'Crossbow': 'Bolt'}
+PRICEY_AMMO = ('Hauksbok Bullet', 'Hauksbok Arrow', 'Animikii Bullet')     # (hard to get: never picked by the Doctor for a shot)
+
+
+def _plan_shooter(job, sub, skill, set_gear, current, locked, weapon_sets, owned_ids, items, index, notes):
+    """The weapons for a bow / gun weapon skill, into current: the bow or gun in the range slot (the set's own, the weapon set's, else his
+    strongest), ammo that fits it, and what he holds with it (that weapon set's main and off hand). Without a bow / gun he can use nothing
+    is left in the main hand either: the callers then say he has no weapon for it."""
+    def entry(g):
+        se = g and set_entries(g['name'], items, index, job)
+        e = se and pick_variant(se, g.get('augments') or _bag_augs(g['name'], items))
+        return e if e and _can_use(job, e) else None
+
+    def part(gear, *keys):
+        return next((g for k, g in gear.items() if k.lower() in keys), None)
+
+    held = current.get('main')
+    if held and held.get('Skill Type') in ('Archery', 'Marksmanship'):     # (picked as "the weapon": it goes where it is worn)
+        current['ranged'] = current.pop('main')
+        locked.discard('ranged')
+    if (current.get('ranged') or {}).get('Skill Type') != skill:
+        current.pop('ranged', None)
+        for wname, wg in weapon_sets:
+            e = gun_entry(part(wg, 'range', 'ranged'), items, index)
+            if e and job.lower() in e['Jobs'] and e.get('Skill Type') == skill:
+                current['ranged'] = e
+                notes.append(f"weapon from {wname}: {e['Name']}")
+                break
+    if 'ranged' not in current:
+        best = None
+        for iid in owned_ids:
+            it = items.by_id.get(iid)
+            ents = it and entries_for(it['en'], items, index)
+            e = ents and pick_variant(ents, _copies(iid)[0])
+            if e and e.get('Skill Type') == skill and job.lower() in e.get('Jobs', ()) and e.get('Type') in AMMO_OF:
+                if best is None or (e.get('DMG', 0), e['Name']) > (best.get('DMG', 0), best['Name']):
+                    best = e
+        if best:
+            current['ranged'] = best
+            notes.append(f"no weapon set: tested with your {best['Name']}")
+    if 'ranged' not in current:
+        current.pop('main', None)
+        current.pop('sub', None)
+        return
+    if 'main' not in current:
+        # what he holds with it: the weapon set with this gun first, then any other
+        same = [w for w in weapon_sets if (gun_entry(part(w[1], 'range', 'ranged'), items, index) or {}).get('Name') == current['ranged']['Name']]
+        for wname, wg in same + [w for w in weapon_sets if w not in same]:
+            m = entry(part(wg, 'main'))
+            if m and m.get('Skill Type') not in ('Archery', 'Marksmanship'):
+                current['main'] = m
+                sb = entry(part(wg, 'sub'))
+                if sb and 'sub' not in current:
+                    current['sub'] = sb
+                notes.append(f"in your hands: {m['Name']}" + (f" / {sb['Name']}" if sb else '') + f' ({wname})')
+                break
+    if 'main' not in current:
+        best = None
+        for iid in owned_ids:
+            it = items.by_id.get(iid)
+            ents = it and entries_for(it['en'], items, index)
+            e = ents and pick_variant(ents, _copies(iid)[0])
+            if e and e.get('Type') == 'Weapon' and _can_use(job, e) and e.get('Skill Type') in ('Dagger', 'Sword', 'Axe', 'Club', 'Katana'):
+                if best is None or (e.get('DMG', 0), e['Name']) > (best.get('DMG', 0), best['Name']):
+                    best = e
+        if best:
+            current['main'] = best
+            notes.append(f"in your hands: {best['Name']} (your strongest: no weapon set names one)")
+    if current.get('sub') and current.get('main') and not hands_ok(job, sub, current):
+        notes.append(f"off hand {current.pop('sub')['Name']} left out: {job}/{sub} can't hold it with {current['main']['Name']}")
+    kind = AMMO_OF.get(current['ranged'].get('Type'))
+    if kind and (current.get('ammo') or {}).get('Type') != kind:
+        named = part(set_gear, 'ammo')
+        best = None
+        for iid in owned_ids:
+            it = items.by_id.get(iid)
+            ents = it and entries_for(it['en'], items, index)
+            e = ents and pick_variant(ents, _copies(iid)[0])
+            if e and e.get('Type') == kind and e['Name'] not in PRICEY_AMMO and job.lower() in e.get('Jobs', ()):
+                if best is None or (e.get('DMG', 0), e['Name']) > (best.get('DMG', 0), best['Name']):
+                    best = e
+        if best:
+            current['ammo'] = best
+            notes.append(f"ammo: {best['Name']} (" + (f"{named['name']} doesn't fit a {current['ranged']['Type'].lower()}" if named else 'the set names none') + ')')
+
+
+def _gun_for_ammo(job, current, locked, weapon_sets, owned_ids, items, index, notes):
+    """A set with a bullet / arrow / bolt and no gun or bow (a Corsair's Savage Blade set: his weapon set holds the gun). wsdist calls a bullet
+    without a gun impossible and its search then finds nothing better at all (2026-12-27): the gun he holds goes in - the weapon set with
+    this main hand first, then any that fits, then his strongest."""
+    kind = (current.get('ammo') or {}).get('Type')
+    if kind not in AMMO_OF.values() or 'ranged' in current or 'ranged' in locked:
+        return
+    main = (current.get('main') or {}).get('Name', '').lower()
+    first = sorted(weapon_sets, key=lambda w: next((g['name'].lower() for k, g in w[1].items() if k.lower() == 'main'), '') != main)
+    for wname, wg in first:
+        g = next((g for k, g in wg.items() if k.lower() in ('range', 'ranged')), None)
+        e = gun_entry(g, items, index)
+        if e and AMMO_OF.get(e.get('Type')) == kind and job.lower() in e['Jobs']:
+            current['ranged'] = e
+            notes.append(f"{e['Type'].lower()} in your hands: {e['Name']} ({wname})")
+            return
+    best = None
+    for iid in owned_ids:
+        it = items.by_id.get(iid)
+        ents = it and entries_for(it['en'], items, index)
+        e = ents and pick_variant(ents, _copies(iid)[0])
+        if e and AMMO_OF.get(e.get('Type')) == kind and job.lower() in e.get('Jobs', ()):
+            if best is None or (e.get('DMG', 0), e['Name']) > (best.get('DMG', 0), best['Name']):
+                best = e
+    if best:
+        current['ranged'] = best
+        notes.append(f"{best['Type'].lower()} in your hands: {best['Name']} (no weapon set names one)")
+    else:
+        gun = next(k for k, v in AMMO_OF.items() if v == kind).lower()       # (the set's ammo stays: test_job_rules)
+        notes.append(f"no {gun} found for {current['ammo']['Name']}: name yours in a weapon set (sets.weapons...), better gear can't be looked for without it")
+
+
 def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_where=None, file_range=False, keep_range=None, off=None):
     """Everything for one weapon skill set: the options per slot (owned, this job, known to wsdist), the current set
     as wsdist sees it, locked slots (the weapon, items wsdist doesn't know). Returns (owned, current, notes).
@@ -2193,7 +2340,11 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
     # the weapon: the set's own, else the first weapon set with the right kind of weapon for this weapon skill
     skill = ws_skill(ws) if ws else None                 # (a TP set: any weapon from the weapon sets)
     only = ws_weapons_only(job, ws) if ws else None      # (Savage Blade on a Bard: Naegling or Kaja Sword only)
-    if 'main' not in current:
+    shoots = skill in ('Archery', 'Marksmanship')
+    if shoots:
+        # (2026-12-27: Leaden Salute was judged with Death Penalty in the main hand and no gun, so nothing better was ever found)
+        _plan_shooter(job, sub, skill, set_gear, current, locked, weapon_sets, owned_ids, items, index, notes)
+    if 'main' not in current and not shoots:
         for wname, wg in weapon_sets:
             main = wg.get('main')
             ents = main and entries_for(main['name'], items, index)
@@ -2209,7 +2360,7 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
                     current['sub'] = pick_variant(se, subg.get('augments') or _bag_augs(subg['name'], items))
                 notes.append(f"weapon from {wname}: {main['name']}" + (f" / {subg['name']}" if se else ''))
                 break
-    if 'main' not in current and skill:
+    if 'main' not in current and skill and not shoots:
         # no set names one: the strongest owned weapon of that kind this job can use (DMG, then name)
         best = None
         for iid in owned_ids:
@@ -2250,17 +2401,20 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
                 current['sub'] = pick_variant(se, g.get('augments') or _bag_augs(g['name'], items))
                 notes.append(f"off hand: {g['name']} ({where})")
                 break
-    if keep_range and 'ranged' not in current and 'ranged' not in locked:
+    if keep_range and not shoots and 'ranged' not in current and 'ranged' not in locked:
         # the set names no range: GearSwap leaves the engaged instrument on, so it's judged with it (never range="empty": that costs TP)
         where, g = keep_range
         re_ = entries_for(g['name'], items, index)
         if re_:
             current['ranged'] = pick_variant(re_, g.get('augments') or _bag_augs(g['name'], items))
             notes.append(f"range: {g['name']} from {where} (GearSwap leaves it on)")
+    _gun_for_ammo(job, current, locked, weapon_sets, owned_ids, items, index, notes)
     if 'sub' in current:
         current['sub'] = off_hand(current['sub'], items)
     locked |= {'main', 'sub', 'ranged'}                     # weapons are GearSwap's weapon sets' business
     if job_rules.lock_ammo(job, set_gear, file_range):      # (ammo that isn't a bullet takes a COR's gun off: wsdist can't see a gun his sets don't name)
+        locked.add('ammo')
+    if shoots:                                              # (the bullet is a choice about cost too: his set's stays)
         locked.add('ammo')
     owned = {}
     for iid in owned_ids:

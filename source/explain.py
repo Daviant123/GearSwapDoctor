@@ -67,6 +67,41 @@ def pdif_words(ratio, pdif, cap):
             f'{share:.0f}% of the cap: more Attack still helps')
 
 
+def _physical_steps(p, enemy, info, skill, shoots, mods):
+    """The Attack, hit rate and critical lines of why_ws: the main hand's, or the bow / gun's for its weapon skills."""
+    steps = []
+    atk, dfn = info['player_rangedattack' if shoots else 'player_attack1'], max(1, info['enemy_def'])
+    ratio = atk / dfn
+    pdl = p.stats.get('PDL', 0) / 100
+    cap = (PDIF_CAP.get(skill, 3.25) + p.stats.get('PDL Trait', 0) / 100) * (1 + pdl)
+    steps.append(('Attack', f'{atk:.0f} vs defense {dfn:.0f}',
+                  f'ratio {ratio:.2f}; damage multiplier cap {cap:.2f}' + (' (Physical Damage Limit gear raises it)' if pdl else '')))
+    with _in_wsdist():
+        import get_pdif
+        pdif = (get_pdif.get_avg_pdif_ranged if shoots else get_pdif.get_avg_pdif_melee)(atk, skill, p.stats.get('PDL Trait', 0) / 100, pdl, dfn, 0)
+    steps.append(('Damage multiplier',) + pdif_words(ratio, pdif, cap))
+    acc = info['player_rangedaccuracy' if shoots else 'player_accuracy1'] + p.stats.get('Weapon Skill Accuracy', 0)
+    eva = enemy.stats['Evasion']
+    hcap = 0.99 if skill in ONE_HANDED or skill == 'Hand-to-Hand' else 0.95
+    h1, h2 = hit_rate(acc + 100, eva, hcap), hit_rate(acc, eva, hcap)
+    need = 2 * (hcap * 100 - 75) + eva
+    steps.append(('Hit rate', f'first hit {h1 * 100:.0f}%, others {h2 * 100:.0f}%',
+                  f'accuracy {acc:.0f} vs evasion {eva:.0f}' + ('' if h2 >= hcap else f'; {need - acc:.0f} more accuracy caps it')))
+    crit = min(1.0, info['crit_rate'])
+    steps.append(('Critical hits', f'{crit * 100:.0f}%', f'critical damage +{p.stats.get("Crit Damage", 0):.0f}%'))
+    return steps
+
+
+def _magic_steps(p, enemy, info):
+    """The lines for an element's damage: Magic Attack, the element's own bonus (Pixie Hairpin +1, Archon Ring, Orpheus's Sash), Magic Damage."""
+    st, el = p.stats, str(info.get('element') or 'None')
+    mab, mdb = st.get('Magic Attack', 0), enemy.stats.get('Magic Defense', 0)
+    own, every = st.get(f'{el.capitalize()} Elemental Bonus', 0), st.get('Elemental Bonus', 0)
+    return [('Magic Attack', f'+{mab:.0f} vs magic defense +{mdb:.0f}', f'x{(100 + mab) / (100 + mdb):.2f}'),
+            (f'{el.capitalize()} damage', f'+{own + every:.0f}%', 'gear for this element (multiplies the rest)'),
+            ('Magic Damage', f"+{st.get('Magic Damage', 0):.0f}", 'added to the base damage')]
+
+
 def why_ws(job, sub, ws, gear, tp=1500, enemy_name='Apex Toad', buffs=None, ml=None):
     """{'steps': [(name, value, plain words)], 'damage': average damage} for one weapon skill with this set."""
     p, enemy, mods = player(job, sub, gear, buffs, ml, enemy_name)
@@ -76,32 +111,17 @@ def why_ws(job, sub, ws, gear, tp=1500, enemy_name='Apex Toad', buffs=None, ml=N
     with _in_wsdist():
         eff_tp = max(1000, min(3000, tp + p.stats.get('TP Bonus', 0)))
         info = wi.weaponskill_info(ws, eff_tp, p, enemy, p.stats.get('WSC', []), dual)
-        dmg = mods['actions'].average_ws(p, enemy, ws, tp, 'melee', 'Damage dealt')[1][0]
-    skill = main.get('Skill Type', 'Sword')
-    steps = []
-    atk, dfn = info['player_attack1'], max(1, info['enemy_def'])
-    ratio = atk / dfn
-    pdl = p.stats.get('PDL', 0) / 100
-    cap = (PDIF_CAP.get(skill, 3.25) + p.stats.get('PDL Trait', 0) / 100) * (1 + pdl)
-    steps.append(('Attack', f'{atk:.0f} vs defense {dfn:.0f}',
-                  f'ratio {ratio:.2f}; damage multiplier cap {cap:.2f}' + (' (Physical Damage Limit gear raises it)' if pdl else '')))
-    with _in_wsdist():
-        import get_pdif
-        pdif = get_pdif.get_avg_pdif_melee(atk, skill, p.stats.get('PDL Trait', 0) / 100, pdl, dfn, 0)
-    steps.append(('Damage multiplier',) + pdif_words(ratio, pdif, cap))
-    acc = info['player_accuracy1'] + p.stats.get('Weapon Skill Accuracy', 0)
-    eva = enemy.stats['Evasion']
-    hcap = 0.99 if skill in ONE_HANDED or skill == 'Hand-to-Hand' else 0.95
-    h1, h2 = hit_rate(acc + 100, eva, hcap), hit_rate(acc, eva, hcap)
-    need = 2 * (hcap * 100 - 75) + eva
-    steps.append(('Hit rate', f'first hit {h1 * 100:.0f}%, others {h2 * 100:.0f}%',
-                  f'accuracy {acc:.0f} vs evasion {eva:.0f}' + ('' if h2 >= hcap else f'; {need - acc:.0f} more accuracy caps it')))
-    crit = min(1.0, info['crit_rate'])
-    steps.append(('Critical hits', f'{crit * 100:.0f}%', f'critical damage +{p.stats.get("Crit Damage", 0):.0f}%'))
+        dmg = mods['actions'].average_ws(p, enemy, ws, tp, W.ws_type(ws), 'Damage dealt')[1][0]
+    shoots = W.ranged_ws(ws)
+    skill = (p.gearset['ranged'] if shoots else main).get('Skill Type', 'Sword')
+    steps = [] if info.get('magical') else _physical_steps(p, enemy, info, skill, shoots, mods)
+    if info.get('magical') or info.get('hybrid'):
+        steps += _magic_steps(p, enemy, info)
     steps.append(('fTP', f'{info["ftp"]:.2f}' + (' every hit' if info['ftp_rep'] else ' first hit only'),
                   f'at {eff_tp:.0f} TP (TP Bonus +{p.stats.get("TP Bonus", 0):.0f}); {info["nhits"]} hit(s)'))
     qa, ta, da = (min(100, p.stats.get(k, 0)) for k in ('QA', 'TA', 'DA'))
-    steps.append(('Multi-attack', f'QA {qa:.0f}% TA {ta:.0f}% DA {da:.0f}%', 'extra hits on the weapon skill (up to 8 in all)'))
+    if not info.get('magical') and not shoots:
+        steps.append(('Multi-attack', f'QA {qa:.0f}% TA {ta:.0f}% DA {da:.0f}%', 'extra hits on the weapon skill (up to 8 in all)'))
     steps.append(('Weapon Skill Damage', f'+{p.stats.get("Weapon Skill Damage", 0):.0f}%', 'first hit'))
     return {'steps': steps, 'damage': dmg}
 

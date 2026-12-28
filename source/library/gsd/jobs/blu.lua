@@ -77,7 +77,7 @@ function gsd.job.post_midcast(spell, map, ev)
         if gsd.buff('Chain Affinity') and sets.buff['Chain Affinity'] then equip(sets.buff['Chain Affinity']) end
         if gsd.buff('Efflux') and sets.buff.Efflux then equip(sets.buff.Efflux) end
     elseif k == 'magical' then
-        if gsd.element_bonus(spell) and sets.Obi then equip(sets.Obi) end
+        gsd.element_waist(spell)
         if gsd.buff('Burst Affinity') then
             if state.MagicBurst.value and sets.MagicBurst then equip(sets.MagicBurst)
             elseif sets.buff['Burst Affinity'] then equip(sets.buff['Burst Affinity']) end

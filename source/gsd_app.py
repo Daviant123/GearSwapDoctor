@@ -77,7 +77,7 @@ MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in 
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
 NO_PCT = ('meva', 'acc', 'th', 'macc')
-VERSION = '2.70.0'
+VERSION = '2.71.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -235,6 +235,9 @@ LIB_SWITCHES = [
     {'key': 'weapon_sets', 'jobs': None, 'title': 'Fighting sets by the weapon in your hand',
      'means': 'sets.engaged.Liberator goes on when Liberator is in your hand (sets.engaged.Scythe: any scythe), for the mode you picked. '
               'Off: only the Weapons mode picks them.', 'choices': _ON_OFF},
+    {'key': 'ws_obi', 'jobs': None, 'title': 'Elemental belt on magic weapon skills',
+     'means': "Leaden Salute, Wildfire, Sanguine Blade, Aeolian Edge ...: sets.Obi goes on when the day or weather matches, sets.Orpheus "
+              "(Orpheus's Sash, if your file has that set) when the monster is close, whichever adds more.", 'choices': _ON_OFF},
     {'key': 'auto_cancel', 'jobs': None, 'title': 'Cancel a buff the new one cannot overwrite',
      'means': "Sneak, Stoneskin, Utsusemi shadows, Saber / Fan Dance are cancelled just before the new one lands (stopped if it's on "
               "recast). Needs Windower's Cancel addon loaded (//lua load cancel), else nothing is cancelled.", 'choices': _ON_OFF},
@@ -6391,6 +6394,8 @@ class App(tk.Tk):
                     ws = doctor.ws_of(set_path, known) or (set_path.split('"')[1] if '"' in set_path and set_path.split('"')[1] in known else None)
                     skill = W.ws_skill(ws) if ws else None
                 keep = []
+                if skill in ('Archery', 'Marksmanship'):    # (a bow or gun is picked here for its weapon skills, 2026-12-27)
+                    mains = sorted({it['en'] for it in owned if it['slots'] & 4})
                 for n in mains:
                     ents = W.entries_for(n, self.items, idx)
                     if ents and (skill is None or W.pick_variant(ents).get('Skill Type') == skill):

@@ -5,6 +5,8 @@
 --   sets.precast.CorsairShot.Debuff    Light Shot / Dark Shot (magic accuracy)
 --   sets.precast.RA [.Flurry1 / .Flurry2], sets.midcast.RA [.Acc], sets.buff['Triple Shot']
 --   sets.precast.WS['Leaden Salute' / 'Last Stand' / 'Wildfire' / 'Savage Blade' ...]
+--   sets.Obi                       Leaden Salute, Wildfire, Aeolian Edge, Quick Draw on their element's day / in its weather (Hot Shot: both, or double weather)
+--   sets.Orpheus                   the same when the monster is close (Orpheus's Sash; optional): whichever adds more
 -- After each roll: what it boosts and its lucky / unlucky numbers (gsd_settings.roll_info = false: not).
 -- Bullets (gsd_settings.ammo_check = false turns these off):
 --   gsd_settings.ammo = {ra = 'Chrono Bullet', ws = 'Chrono Bullet', mws = 'Living Bullet', qd = 'Hauksbok Bullet', warn = 15,
@@ -44,8 +46,8 @@ function gsd.job.post_precast(spell, map, ev)
         if (spell.english == 'Light Shot' or spell.english == 'Dark Shot') and type(sets.precast.CorsairShot) == 'table'
                 and sets.precast.CorsairShot.Debuff then
             equip(sets.precast.CorsairShot.Debuff)
-        elseif gsd.element_bonus(spell) and sets.Obi then
-            equip(sets.Obi)
+        else
+            gsd.element_waist(spell)
         end
     elseif spell.action_type == 'Ranged Attack' then
         local f = buffactive and (buffactive[581] and 'Flurry2' or buffactive[265] and 'Flurry1')
