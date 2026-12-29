@@ -1,4 +1,4 @@
---[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 20.
+--[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 21.
 
   GearSwap Doctor copies this file to Windower\addons\GearSwap\data. Your choices are not in here: they're in your
   job file, in the "GearSwap Doctor features" block at the end of it (gsd_features = {...}). Change them in
@@ -13,7 +13,7 @@
 ]]
 
 local cfg = gsd_features or {}
-local G = { version = 22, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
+local G = { version = 23, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
             low_hp = false, low_mp = false, locked = {}, skip = {}, binds = {}, pending = false, t = 0,
             dt = false, rr = false, wlock = false, th_mode = 'Off', th_on = false, ammo_warned = nil }
 gsd = G
@@ -126,6 +126,7 @@ function G.obi(spell)
     local b = 0
     if world and world.weather_element == el then b = ((world.weather_intensity or 1) >= 2) and 25 or 10 end
     if world and world.day_element == el then b = b + 10 end
+    if (spell.english or ''):lower():find('helix') then b = 0 end   -- (BG: Helix always gets day / weather: the obi adds nothing)
     local o = 0
     local d = spell.target and spell.target.distance
     if c.orpheus and c.orpheus ~= '' and type(d) == 'number' and spell.target.type == 'MONSTER' then
@@ -502,10 +503,27 @@ function G.cure_down(spell)
 end
 -- a healing set the file has but no rule for (a plain file): which set goes on for what
 local HEAL_SET = { cure = 'cure', curaga = 'curaga', cursna = 'cursna', regen = 'regen' }
+-- the GSD library already has a set of the file's own for this spell (precast: more than plain sets.precast.FC): the heal sets
+-- stay out, so they don't undo its Rapture / Perpetuance / Celerity gear (2026-12-28 SCH check)
+local function lib_has(spell, mid)
+    local lib = rawget(_G, 'gsd')
+    if type(lib) ~= 'table' or lib == G or type(lib.job) ~= 'table' or type(lib.midcast_set) ~= 'function' then return false end
+    local trail = lib.trail
+    local ok, s = pcall(function()
+        local map = lib.spell_map and lib.spell_map(spell) or nil
+        if mid then return lib.midcast_set(spell, map) end
+        return lib.precast_set(spell, map)
+    end)
+    lib.trail = trail
+    if not ok or type(s) ~= 'table' then return false end
+    if mid then return true end
+    return s ~= (sets.precast and sets.precast.FC)
+end
 function G.heal_pre(spell)
     if not on('healsets') then return end
     local k = heal_kind(spell)
     if not k then return end
+    if k ~= 'waltz' and lib_has(spell, false) then return end
     if k == 'waltz' then
         local s = G.resolve(cfg.healsets.waltz)
         if s then equip(s) end
@@ -516,6 +534,7 @@ function G.heal_pre(spell)
 end
 function G.heal_mid(spell)
     if not on('healsets') then return end
+    if heal_kind(spell) and heal_kind(spell) ~= 'waltz' and lib_has(spell, true) then return end
     local k = HEAL_SET[heal_kind(spell) or '']
     local s = k and G.resolve(cfg.healsets[k])
     if not s and k == 'curaga' then s = G.resolve(cfg.healsets.cure) end

@@ -63,6 +63,8 @@ function gsd.weapons_dw()
 end
 
 function gsd.after_sets()
+    -- GearSwap Doctor's Create names the burst set sets.magic_burst: the same as sets.MagicBurst here (2026-12-28)
+    if type(sets.magic_burst) == 'table' and type(sets.MagicBurst) ~= 'table' then sets.MagicBurst = sets.magic_burst end
     local names = {'None'}
     local listed = gsd.settings.weapons
     if type(listed) == 'table' then
@@ -122,8 +124,9 @@ end
 
 -- The belt for an element's damage: sets.Obi on the element's day or in its weather, sets.Orpheus (optional) when the monster is close,
 -- whichever adds more. Neither helps: your set's own belt stays. gsd_settings.orpheus_min: the least it must add (%), 4 = about 10 yalms.
-function gsd.element_waist(spell)
+function gsd.element_waist(spell, map)
     if not spell.element or not world then return end
+    local helix = map == 'Helix' or (spell.english or ''):find('helix') ~= nil   -- (BG: Helix always gets day / weather, no obi needed)
     local b = 0
     if spell.element == world.weather_element then b = (tonumber(world.weather_intensity) or 1) >= 2 and 25 or 10 end
     if spell.element == world.day_element then b = b + 10 end
@@ -134,6 +137,7 @@ function gsd.element_waist(spell)
     local t = spell.target
     local o = sets.Orpheus and t and t.type == 'MONSTER' and orpheus_bonus(t.distance) or 0
     if o < (tonumber((gsd.settings or {}).orpheus_min) or 4) then o = 0 end
+    if helix then b = 0 end
     if sets.Obi and b > 0 and b >= o then equip(sets.Obi)
     elseif o > 0 then equip(sets.Orpheus) end
 end
@@ -242,8 +246,11 @@ local waltz_sent = {}                                                         --
 local function missing_hp(spell)
     local tg = spell.target or {}
     if tg.type == 'SELF' or (player and tg.name == player.name) then
-        if player and player.max_hp and player.hp then return player.max_hp - player.hp end
-        return nil
+        if not (player and player.max_hp and player.hp) then return nil end
+        local miss, hpp = player.max_hp - player.hp, player.hpp or 100
+        -- (GearSwap can keep an old, lower max HP, as in Salvage when Max HP Down is lifted: then the HP % knows better)
+        if hpp > 0 and hpp <= 95 then miss = math.max(miss, math.floor(player.hp / (hpp / 100) - player.hp)) end
+        return miss
     end
     local party = windower and windower.ffxi and windower.ffxi.get_party and windower.ffxi.get_party()
     if type(party) ~= 'table' then return nil end
@@ -326,7 +333,7 @@ function gsd.shared_post_midcast(spell, map)
     if nuke(spell, map) then
         if sets.element and spell.element and sets.element[spell.element] then equip(sets.element[spell.element]) end   -- (gear for one element)
         if state.MagicBurst.value and sets.MagicBurst then equip(sets.MagicBurst) end
-        gsd.element_waist(spell)
+        gsd.element_waist(spell, map)
     end
     if state.TH.value and sets.TreasureHunter and spell.target and spell.target.type == 'MONSTER' and spell.skill == 'Enfeebling Magic' then
         equip(sets.TreasureHunter)
@@ -334,7 +341,8 @@ function gsd.shared_post_midcast(spell, map)
 end
 
 function gsd.shared_idle(s)
-    if player and (player.mpp or 100) < 51 and sets.latent_refresh and state.IdleMode.value ~= 'DT' then
+    if player and (player.mpp or 100) < 51 and sets.latent_refresh and state.IdleMode.value ~= 'DT'
+            and state.IdleMode.value ~= 'PDT' then
         s = set_combine(s, sets.latent_refresh)
     end
     return s

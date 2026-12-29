@@ -84,7 +84,8 @@ Ranged mode: Alt+F9; Luzaf's Ring on / off: Ctrl+`. Sets this uses, besides the 
 - sets.precast.LuzafRing         rolls with Luzaf's Ring (double the area) while LuzafRing is on
 - sets.precast.CorsairShot       Quick Draw damage shots (the obi goes on when the day / weather helps)
 - sets.precast.CorsairShot.Debuff    Light Shot / Dark Shot (magic accuracy)
-- sets.precast.RA [.Flurry1 / .Flurry2], sets.midcast.RA [.Acc], sets.buff['Triple Shot']
+- sets.precast.RA [.Flurry1 / .Flurry2], sets.midcast.RA [.Acc], sets.buff['Triple Shot'] [.Crit]
+- (Mote names work too: sets.buff.Tripleshot / TripleShot, and TripleshotCrit in Crit mode)
 - sets.precast.WS['Leaden Salute' / 'Last Stand' / 'Wildfire' / 'Savage Blade' ...]
 - sets.Obi                       Leaden Salute, Wildfire, Aeolian Edge, Quick Draw on their element's day / in its weather (Hot Shot: both, or double weather)
 - sets.Orpheus                   the same when the monster is close (Orpheus's Sash; optional): whichever adds more After each roll: what it boosts and its lucky / unlucky numbers (gsd_settings.roll_info = false: not). Bullets (gsd_settings.ammo_check = false turns these off):

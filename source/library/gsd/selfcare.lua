@@ -128,7 +128,8 @@ function gsd.care_tick(p, now)
         local r = windower.ffxi.get_ability_recasts and windower.ffxi.get_ability_recasts() or {}
         if (r[SUBLIMATION] or 0) == 0 then
             local charging, full = has(p, BUFF.sub_on), has(p, BUFF.sub_full)
-            if (not charging and not full) or (full and (p.vitals.mpp or 100) < SUB_MPP) then
+            local refreshed = has(p, BUFF.refresh)          -- (Sublimation won't start charging under Refresh: it was sent again and again)
+            if (not charging and not full and not refreshed) or (full and (p.vitals.mpp or 100) < SUB_MPP) then
                 send('input /ja "Sublimation" <me>', 'Sublimation', now, 2)
                 return
             end

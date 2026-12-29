@@ -60,9 +60,19 @@ local function named(s, spell, map)
     if not ok then base, ok = step(s, spell.type) end
     if not ok then return s end
     s2, ok = step(base, spell.english)
-    if ok then return s2 end
-    s2 = step(base, map)
-    return s2
+    if ok then return s2, base end
+    s2, ok = step(base, map)
+    return s2, ok and base or nil
+end
+
+-- the casting mode's set under it; when a spell's own / kind set has none (HighTierNuke with no .Proc), the one under its skill
+-- (sets.midcast['Elemental Magic'].Proc): Proc / Occult Acumen / Resistant then work for every spell of that skill
+local function mode_step(s, base, mode)
+    local s2, ok = step(s, mode)
+    if ok or not base or mode == 'Normal' then return s2 end
+    local b2, ok2 = step(base, mode)           -- (the trail shows '... HighTierNuke Proc': the Proc set came from the skill)
+    if ok2 then return b2 end
+    return s
 end
 
 local ABILITY_CAT = {JobAbility = 'JA', WeaponSkill = 'WS'}
@@ -89,8 +99,9 @@ function gsd.precast_set(spell, map)
         end
         if not ok then return {} end
     end
-    s = named(s, spell, map)
-    if spell.action_type == 'Magic' then s = step(s, state.CastingMode.value)
+    local base
+    s, base = named(s, spell, map)
+    if spell.action_type == 'Magic' then s = mode_step(s, base, state.CastingMode.value)
     elseif spell.type == 'WeaponSkill' then s = step(s, state.WeaponskillMode.value)
     elseif spell.action_type == 'Ranged Attack' then s = step(s, state.RangedMode.value) end
     return s
@@ -105,9 +116,11 @@ function gsd.midcast_set(spell, map)
         s, ok = step(s, 'Item')
         if not ok then return nil end
     end
-    s = named(s, spell, map)
+    if map == 'Aspir' and type(s) == 'table' and not s.Aspir and not s[spell.english] and s.Drain then map = 'Drain' end   -- (Aspir: the Drain set, as most files link them)
+    local base
+    s, base = named(s, spell, map)
     if s == sets.midcast then return nil end       -- (nothing for it: what precast put on stays)
-    if spell.action_type == 'Magic' then s = step(s, state.CastingMode.value)
+    if spell.action_type == 'Magic' then s = mode_step(s, base, state.CastingMode.value)
     elseif spell.action_type == 'Ranged Attack' then s = step(s, state.RangedMode.value) end
     return s
 end
@@ -291,6 +304,7 @@ function precast(spell)
     if not ev.handled then equip(gsd.precast_set(spell, map)) worn() end
     run('post_precast', spell, map, ev)
     if not ev.hold then gsd.shared_post_precast(spell, map) end   -- (ev.hold: SMN's Astral Conduit - no swaps at all)
+    if not ev.hold then gsd.impact_cloak(spell) end
 end
 
 function midcast(spell)
@@ -308,10 +322,53 @@ function midcast(spell)
             if s then s = set_combine(fr, s)
             else s = fr gsd.trail = {'sets', 'midcast', 'FastRecast'} end
         end
+        -- a cure on yourself: sets.Self_Healing over it (Mote's name; Cure received gear), before the job's own gear (Rapture ...)
+        if s and sets.Self_Healing and (map == 'Cure' or map == 'Curaga') and spell.target and spell.target.type == 'SELF' then
+            s = set_combine(s, sets.Self_Healing)
+            gsd.trail[#gsd.trail + 1] = '(Self_Healing)'
+        end
         if s then equip(s) worn() end
     end
     run('post_midcast', spell, map, ev)
-    if not ev.hold then gsd.shared_post_midcast(spell, map) end
+    if not ev.hold then
+        gsd.shared_post_midcast(spell, map)
+        gsd.call(gsd.job.post_shared_midcast, spell, map)
+        gsd.impact_cloak(spell)
+    end
+end
+
+-- Impact needs the Twilight / Crepuscular Cloak on for the whole cast, and the cloak takes the head slot too: a hat from any set
+-- (element gear, magic burst, Ebullience, a fast cast set) would pull the cloak off. Last word on Impact: the cloak you own (the one
+-- the set names if you have it), head empty.
+local CLOAKS = {'Crepuscular Cloak', 'Twilight Cloak'}
+local CLOAK_BAGS = {'inventory', 'wardrobe', 'wardrobe2', 'wardrobe3', 'wardrobe4', 'wardrobe5', 'wardrobe6', 'wardrobe7', 'wardrobe8'}
+local function have(name)
+    local seen = false
+    for _, b in ipairs(CLOAK_BAGS) do
+        local bag = type(player) == 'table' and player[b]
+        if type(bag) == 'table' then
+            seen = true
+            if bag[name] then return true end
+        end
+    end
+    return not seen and nil or false               -- (nil: bags not read)
+end
+function gsd.impact_cloak(spell)
+    if spell.english ~= 'Impact' or (gsd.settings or {}).impact_cloak == false then return end
+    local eq = player and player.equipment or {}
+    local body = type(eq.body) == 'table' and eq.body.name or eq.body
+    local want
+    local named_body = sets.midcast and type(sets.midcast.Impact) == 'table' and sets.midcast.Impact.body
+    named_body = type(named_body) == 'table' and named_body.name or named_body
+    for _, c in ipairs(CLOAKS) do
+        if c == named_body and have(c) ~= false then want = c end
+    end
+    if not want then
+        for _, c in ipairs(CLOAKS) do if have(c) then want = c break end end
+    end
+    if not want and (body == 'Twilight Cloak' or body == 'Crepuscular Cloak') then want = body end
+    if not want then return end                     -- (no cloak: the game says so, nothing to keep)
+    equip({head = 'empty', body = want})
 end
 
 function aftercast(spell)

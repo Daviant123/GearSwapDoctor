@@ -3,7 +3,8 @@
 --   sets.precast.LuzafRing         rolls with Luzaf's Ring (double the area) while LuzafRing is on
 --   sets.precast.CorsairShot       Quick Draw damage shots (the obi goes on when the day / weather helps)
 --   sets.precast.CorsairShot.Debuff    Light Shot / Dark Shot (magic accuracy)
---   sets.precast.RA [.Flurry1 / .Flurry2], sets.midcast.RA [.Acc], sets.buff['Triple Shot']
+--   sets.precast.RA [.Flurry1 / .Flurry2], sets.midcast.RA [.Acc], sets.buff['Triple Shot'] [.Crit]
+--                                  (Mote names work too: sets.buff.Tripleshot / TripleShot, and TripleshotCrit in Crit mode)
 --   sets.precast.WS['Leaden Salute' / 'Last Stand' / 'Wildfire' / 'Savage Blade' ...]
 --   sets.Obi                       Leaden Salute, Wildfire, Aeolian Edge, Quick Draw on their element's day / in its weather (Hot Shot: both, or double weather)
 --   sets.Orpheus                   the same when the monster is close (Orpheus's Sash; optional): whichever adds more
@@ -22,6 +23,7 @@ gsd.job = {
 
 function gsd.job.setup()
     state.LuzafRing = gsd.mode(true, "Luzaf's Ring")
+    gsd.job.watch_refusals()
 end
 
 function gsd.job.spell_map(spell, map)
@@ -57,7 +59,23 @@ end
 
 function gsd.job.post_midcast(spell, map, ev)
     gsd.job.wear_bullet(spell)
-    if spell.action_type == 'Ranged Attack' and gsd.buff('Triple Shot') and sets.buff['Triple Shot'] then equip(sets.buff['Triple Shot']) end
+    if spell.action_type == 'Ranged Attack' and gsd.buff('Triple Shot') then
+        local ts = gsd.job.triple_shot_set()
+        if ts then equip(ts) end
+    end
+end
+
+-- the Triple Shot set: sets.buff['Triple Shot'] (or Mote's Tripleshot / TripleShot); in Crit ranged mode its .Crit
+-- (or Mote's TripleshotCrit) when there is one
+function gsd.job.triple_shot_set()
+    local b = sets.buff or {}
+    local ts = b['Triple Shot'] or b.Tripleshot or b.TripleShot
+    local crit = state.RangedMode and state.RangedMode.value == 'Crit'
+    if crit then
+        local c = (type(ts) == 'table' and ts.Crit) or b.TripleshotCrit or b.TripleShotCrit
+        if c then return c end
+    end
+    return ts
 end
 
 ------------------------------------------------------------------------------------------------ roll info
@@ -171,4 +189,52 @@ function gsd.job.wear_bullet(spell)
     if (gsd.settings or {}).ammo_check == false then return end
     local want = bullet_for(spell)
     if want then equip({ammo = want}) end
+end
+
+------------------------------------------------------------------------------------------------ refused shots
+-- "You do not have an appropriate ranged weapon equipped": the game checks the gun and bullet slots before GearSwap's
+-- swap for the shot arrives, so an empty bullet slot (a stack used up) refuses every shot. GSD then says what the two
+-- slots really hold and puts the shot bullet on with a plain /equip (gsd_settings.refused_shot = false: not).
+local function slot_item(eq, slot)
+    local idx = eq[slot]
+    if not idx or idx == 0 then return nil end
+    local ok, it = pcall(windower.ffxi.get_items, eq[slot .. '_bag'] or 0, idx)
+    if not ok or type(it) ~= 'table' or not it.id or it.id == 0 then return nil end
+    local items = type(gearswap) == 'table' and gearswap.res and gearswap.res.items or (res and res.items) or {}
+    local r = items[it.id]
+    return r and (r.english or r.en) or ('item ' .. it.id), tonumber(it.count) or 1
+end
+
+function gsd.job.shot_refused()
+    if (gsd.settings or {}).refused_shot == false then return end
+    local now = os.clock()
+    if now - (gsd.job.refused_at or -99) < 3 then return end
+    gsd.job.refused_at = now
+    local ok, eq = pcall(windower.ffxi.get_items, 'equipment')
+    if not ok or type(eq) ~= 'table' then return end
+    local gun = slot_item(eq, 'range')
+    local bullet, n = slot_item(eq, 'ammo')
+    gsd.say(('the game refused the shot. Gun slot: %s. Bullet slot: %s'):format(gun or 'empty',
+        bullet and (bullet .. ' x' .. n) or 'empty'))
+    local a = type((gsd.settings or {}).ammo) == 'table' and gsd.settings.ammo or {}
+    local want = a.ra or set_ammo(sets.midcast and sets.midcast.RA) or set_ammo(sets.precast and sets.precast.RA)
+    if not gun then
+        gsd.say('put your gun on (or pick a weapon set: Ctrl+F8)')
+    elseif want and bullet ~= want then
+        if (count(want) or 1) > 0 then
+            gsd.say('putting on ' .. want)
+            send_command('input /equip ammo "' .. want .. '"')
+        else
+            gsd.say('no ' .. want .. ' left in your inventory or wardrobes')
+        end
+    end
+end
+
+function gsd.job.watch_refusals()
+    if gsd.job.refusal_event or not (windower and windower.register_event) then return end
+    gsd.job.refusal_event = windower.register_event('incoming text', function(original)
+        if type(original) == 'string' and original:find('appropriate ranged weapon', 1, true) then
+            pcall(gsd.job.shot_refused)
+        end
+    end)
 end

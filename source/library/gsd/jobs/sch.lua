@@ -38,7 +38,7 @@ local last_rr = -100
 
 local function best_reraise()
     local ok, known = pcall(windower.ffxi.get_spells)
-    local r = rawget(_G, 'res')
+    local r = (type(gearswap) == 'table' and gearswap.res) or rawget(_G, 'res')   -- (GearSwap files see res as gearswap.res)
     local jid = player and player.main_job_id
     for _, s in ipairs(RERAISE) do
         local sp = r and r.spells and r.spells[s[1]]
@@ -113,9 +113,7 @@ end
 function gsd.job.post_midcast(spell, map, ev)
     if spell.action_type ~= 'Magic' then return end
     if spell.skill == 'Elemental Magic' then
-        if gsd.buff('Ebullience') and sets.buff.Ebullience then equip(sets.buff.Ebullience) end
-        if gsd.buff('Klimaform') and world and spell.element == world.weather_element and sets.buff.Klimaform then equip(sets.buff.Klimaform) end
-        if gsd.buff('Immanence') and sets.buff.Immanence then equip(sets.buff.Immanence) end
+        -- (Ebullience / Klimaform / Immanence: in post_shared_midcast, so the magic burst set doesn't cover them)
     elseif spell.skill == 'Enhancing Magic' and gsd.buff('Perpetuance') and sets.buff.Perpetuance then
         equip(sets.buff.Perpetuance)
     end
@@ -126,6 +124,22 @@ function gsd.job.post_midcast(spell, map, ev)
     end
     if spell.type == 'WhiteMagic' and gsd.buff('Penury') and sets.buff.Penury then equip(sets.buff.Penury) end
     if spell.type == 'BlackMagic' and gsd.buff('Parsimony') and sets.buff.Parsimony then equip(sets.buff.Parsimony) end
+end
+
+-- after the shared rules (element gear, magic burst set, obi): the stratagem gear for nukes has the last word
+function gsd.job.post_shared_midcast(spell, map)
+    if spell.action_type ~= 'Magic' or spell.skill ~= 'Elemental Magic' or spell.english == 'Impact' then return end
+    if gsd.buff('Ebullience') and sets.buff.Ebullience then equip(sets.buff.Ebullience) end
+    if gsd.buff('Klimaform') and world and spell.element == world.weather_element and sets.buff.Klimaform then equip(sets.buff.Klimaform) end
+    if gsd.buff('Immanence') and sets.buff.Immanence then equip(sets.buff.Immanence) end
+end
+
+-- Sublimation starting / full: the idle gear changes now, not at the next action
+function gsd.job.buff_change(name, gain)
+    local n = (name or ''):lower()
+    if n == 'sublimation: activated' or n == 'sublimation: complete' then
+        if not (midaction and midaction()) then gsd.call(gsd.equip_status) end
+    end
 end
 
 function gsd.job.idle(s)
