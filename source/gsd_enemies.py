@@ -123,8 +123,9 @@ def add_to(table):
 # worth anything). BG Wiki "Magic Hit Rate" (rev 2024-11-25, read in full): hit rate = 50 % + dMAcc above, 50 % + dMAcc / 2 below, cap 95 %;
 # its table "Estimated Magic Accuracy to Cap Hit Rate" by monster level (124-150), neutral element ('100%' column) - "may be off by ~10".
 # The cap is 45 over the monster's Magic Evasion, so Magic Evasion ~ that number - 45. An estimate: used by default only for the Doctor's
-# content monsters (CONTENT), whose numbers are all estimated from the level anyway; wsdist's own monsters and the Locus ones keep 0 unless
-# he types a number (Settings) or ticks MEVA_ALL.
+# content monsters (CONTENT) until 2.74, 2026-12-29 ("do magic"): now for every monster with a level in the table, because at 0 a set was
+# told to take gear that gets it resisted (his Kaustra set landed half the time on a Locus Colibri and nothing said so). His own number or
+# 'every spell lands' (Settings) replaces it.
 MACC_TO_CAP = {124: 755, 125: 779, 126: 804, 127: 829, 128: 854, 129: 879, 130: 904, 131: 928, 132: 953, 133: 978, 134: 1003, 135: 1028,
                136: 1052, 137: 1077, 138: 1102, 139: 1127, 140: 1152, 141: 1176, 142: 1201, 143: 1226, 144: 1251, 145: 1276, 146: 1300,
                147: 1325, 148: 1350, 149: 1375, 150: 1400}
@@ -136,7 +137,7 @@ MACC_TO_CAP_LOW = {124: 729, 125: 750, 126: 772, 127: 793, 128: 814, 129: 835, 1
                    147: 1217, 148: 1238, 149: 1259, 150: 1280}
 CAP_OVER_MEVA = 45
 MEVA_SET = {}            # his own numbers, {monster: Magic Evasion} (Settings 'enemy_meva')
-MEVA_ALL = False         # the BG Wiki estimate for every monster with a level in the table (Settings 'meva_all')
+MEVA_ALL = True          # the BG Wiki estimate for every monster with a level in the table; False: every spell lands (Settings 'spells_land')
 # A content profile's accuracy floor for TP sets (#23): {monster: accuracy}. High-Vengeance Odyssey: no published number. The hardest monster
 # wsdist lists, Apex Archaic Cogs (level 147), has Evasion 1,628 (HV_EVA: the high-Vengeance boss is simulated with it too, so the hit rate,
 # the Why line and the floor agree). wsdist's hit rate is 75 % + (accuracy - Evasion) / 2: the two-handed cap (95 %) is 40 over Evasion,
@@ -169,8 +170,8 @@ def _level(name, table=None):
 
 
 def meva_default(name, level=None, every=None):
-    """(Magic Evasion, 'estimate' / 'none') without his own number: BG Wiki's level estimate for the Doctor's content monsters (and every
-    monster when `every` / MEVA_ALL), else 0."""
+    """(Magic Evasion, 'estimate' / 'none') without his own number: BG Wiki's level estimate, for every monster (every / MEVA_ALL), or only
+    for the Doctor's content monsters when he said every spell lands; else 0."""
     every = MEVA_ALL if every is None else every
     if name in CONTENT or every:
         est = meva_estimate(level if level is not None else _level(name))
@@ -198,6 +199,34 @@ def meva_words(name, level=None):
     return f"monster's Magic Evasion {v:,} " + ('(your number)' if how == 'yours' else f"(estimate: low end of BG Wiki's table for level {lv})")
 
 
+# What a monster's family takes from each kind of weapon, in % (BG Wiki Damage Type, read in full 2026-12-29; notorious monsters are special
+# cases there, so none are here). ranged: bows, guns and thrown weapons, listed apart from the other piercing ones.
+FAMILY_TAKES = {'Colibris': {'piercing': 25}, 'Archaic Gears': {'piercing': 25, 'ranged': 25}, 'Bats': {'piercing': 25, 'ranged': 25},
+                'Imps': {'piercing': 12.5, 'ranged': 12.5}, 'Wivre': {'slashing': -12.5}}
+FAMILY = {'Locus Colibri': 'Colibris', 'Apex Archaic Cogs': 'Archaic Gears', 'Apex Archaic Cog': 'Archaic Gears', 'Apex Bat': 'Bats',
+          'Apex Bats': 'Bats', 'Locus Dire Bat': 'Bats', 'Locus Imp': 'Imps', 'Locus Wivre': 'Wivre'}
+KIND_OF = dict({k: 'blunt' for k in ('Hand-to-Hand', 'Club', 'Staff')}, **{k: 'piercing' for k in ('Dagger', 'Polearm')},
+               **{k: 'ranged' for k in ('Archery', 'Marksmanship', 'Throwing')},
+               **{k: 'slashing' for k in ('Axe', 'Great Axe', 'Great Sword', 'Sword', 'Scythe', 'Katana', 'Great Katana')})
+
+
+def weapon_types(name):
+    """{weapon skill type: multiplier} for a monster that takes more or less from some weapons, else {}."""
+    takes = FAMILY_TAKES.get(FAMILY.get(name)) or {}
+    return {k: 1 + takes[kind] / 100 for k, kind in KIND_OF.items() if takes.get(kind)}
+
+
+def weapon_words(name):
+    """'takes 25 % more damage from piercing weapons (dagger, polearm)', or ''."""
+    takes = FAMILY_TAKES.get(FAMILY.get(name)) or {}
+    say = {'piercing': 'daggers and polearms', 'ranged': 'bows, guns and thrown weapons', 'slashing': 'swords, axes, scythes and katanas',
+           'blunt': 'clubs, staves and fists'}
+    by = {}
+    for kind, v in takes.items():
+        by.setdefault(v, []).append(say[kind])
+    return '; '.join(f"takes {abs(v):g} % {'more' if v > 0 else 'less'} damage from {', '.join(w)}" for v, w in by.items())
+
+
 def acc_floor(name):
     """The accuracy a content profile asks TP sets to keep against this monster, or 0."""
     try:
@@ -207,7 +236,7 @@ def acc_floor(name):
 
 
 def configure(cfg):
-    """His Settings: 'enemy_meva' {monster: number}, 'meva_all' True/False, 'acc_floor' {monster: accuracy}."""
+    """His Settings: 'enemy_meva' {monster: number}, 'spells_land' True/False (every spell lands), 'acc_floor' {monster: accuracy}."""
     global MEVA_ALL
     MEVA_SET.clear()
     for k, v in ((cfg or {}).get('enemy_meva') or {}).items():
@@ -215,7 +244,7 @@ def configure(cfg):
             MEVA_SET[k] = max(0, int(v))
         except (TypeError, ValueError):
             pass
-    MEVA_ALL = bool((cfg or {}).get('meva_all'))
+    MEVA_ALL = not (cfg or {}).get('spells_land')          # (the old 'meva_all' box was off unless ticked: no answer from him)
     ACC_FLOOR.clear()
     ACC_FLOOR.update(ACC_FLOOR_DEFAULT)
     for k, v in ((cfg or {}).get('acc_floor') or {}).items():
@@ -226,7 +255,12 @@ def configure(cfg):
 
 
 def note(name):
-    """For the notes: how much of a monster's numbers are known."""
+    """For the notes: how much of a monster's numbers are known, and the weapons it takes more or less from."""
+    known, w = _known(name), weapon_words(name)
+    return '; '.join(x for x in (known, w and (w if known else f'{name}: {w}')) if x)
+
+
+def _known(name):
     if name not in _estimated:
         return ''
     guessed = _estimated[name]

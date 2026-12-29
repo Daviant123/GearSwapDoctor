@@ -827,6 +827,7 @@ def _enemy(enemy_name, debuffs=None):
     enemy.stats['Defense'] = max(1, enemy.stats.get('Defense', 1))
     enemy.stats['Magic Defense'] = max(-50, enemy.stats.get('Magic Defense', 0))
     enemy.stats['Magic Damage Taken'] = enemy.stats.pop('Magic DT%', 0)
+    enemy.stats['Weapon Types'] = gsd_enemies.weapon_types(enemy_name)      # (BG Wiki Damage Type, 2026-12-29)
     return enemy
 
 

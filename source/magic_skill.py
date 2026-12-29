@@ -7,15 +7,17 @@ level 29 has 505 Enfeebling skill, not 440, so Frazzle III / Distract III reach 
 base(job, 'enfeebling')  -> 440 when nothing about him is known (cap + full merits), else his own number
 words(job, 'enfeebling') -> "424 + 16 merits + 36 job points + 29 master levels"
 
-Caps: BG Wiki Category:Enhancing_Magic / Enfeebling_Magic. Gifts: BG Wiki Red_Mage / Rune_Fencer job point gifts (read 2026-12-28). Jobs whose
+Caps: BG Wiki Category:Enhancing_Magic / Enfeebling_Magic. Gifts: BG Wiki Red_Mage / Rune_Fencer / Scholar job point gifts (read 2026-12-28). Jobs whose
 gift table hasn't been read have none here (their number is a little low, never too high). Master levels: +1 skill a level.
 """
 import checks
 
 CAP = {'enhancing': {'RDM': 404, 'SCH': 404, 'RUN': 388, 'WHM': 378, 'PLD': 334, 'BLM': 300},      # (SCH under Light Arts)
-       'enfeebling': {'RDM': 424}}
+       'enfeebling': {'RDM': 424, 'SCH': 404}, 'healing': {'SCH': 404}}
 GIFTS = {('RDM', 'enfeebling'): ((55, 5), (355, 8), (905, 10), (1620, 13)),
          ('RDM', 'enhancing'): ((60, 5), (360, 8), (910, 10), (1710, 13)),
+         ('SCH', 'enhancing'): ((60, 5), (360, 8), (910, 10), (1710, 13)),       # (BG Wiki Scholar, read 2026-12-29)
+         ('SCH', 'healing'): ((125, 5), (450, 8), (1050, 10), (1900, 13)),
          ('RUN', 'enhancing'): ((100, 5), (445, 8), (1045, 10), (1805, 13))}
 
 

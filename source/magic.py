@@ -23,6 +23,7 @@ JA = ['Stoneja', 'Waterja', 'Aeroja', 'Firaja', 'Blizzaja', 'Thundaja']
 HELIX = ['Geohelix II', 'Hydrohelix II', 'Anemohelix II', 'Pyrohelix II', 'Cryohelix II', 'Ionohelix II', 'Luminohelix II',
          'Noctohelix II']
 OTHER = ['Kaustra', 'Impact']
+NINJUTSU = [f'{e}: {t}' for t in ('Ichi', 'Ni', 'San') for e in ('Doton', 'Suiton', 'Huton', 'Katon', 'Hyoton', 'Raiton')]   # (2026-12-29)
 STORMS = ['None', 'Sandstorm II', 'Rainstorm II', 'Windstorm II', 'Firestorm II', 'Hailstorm II', 'Thunderstorm II', 'Aurorastorm II',
           'Voidstorm II', 'Sandstorm', 'Rainstorm', 'Windstorm', 'Firestorm', 'Hailstorm', 'Thunderstorm', 'Aurorastorm', 'Voidstorm']
 STORM_OF = {'Earth': 'Sandstorm', 'Water': 'Rainstorm', 'Wind': 'Windstorm', 'Fire': 'Firestorm', 'Ice': 'Hailstorm',
@@ -30,15 +31,17 @@ STORM_OF = {'Earth': 'Sandstorm', 'Water': 'Rainstorm', 'Wind': 'Windstorm', 'Fi
 ELEMENT_OF = {'Stone': 'Earth', 'Water': 'Water', 'Aero': 'Wind', 'Fire': 'Fire', 'Blizzard': 'Ice', 'Thunder': 'Thunder',
               'Geo': 'Earth', 'Hydro': 'Water', 'Anemo': 'Wind', 'Pyro': 'Fire', 'Cryo': 'Ice', 'Iono': 'Thunder', 'Lumino': 'Light',
               'Nocto': 'Dark', 'Stoneja': 'Earth', 'Waterja': 'Water', 'Aeroja': 'Wind', 'Firaja': 'Fire', 'Blizzaja': 'Ice',
-              'Thundaja': 'Thunder', 'Kaustra': 'Dark', 'Impact': 'Dark'}
+              'Thundaja': 'Thunder', 'Kaustra': 'Dark', 'Impact': 'Dark', 'Doton': 'Earth', 'Suiton': 'Water', 'Huton': 'Wind', 'Katon': 'Fire',
+              'Hyoton': 'Ice', 'Raiton': 'Thunder'}
 
 # which spells each job can cast (the highest tier is the one a set is judged by unless its name says another)
 JOB_SPELLS = {
     'BLM': ELEMENTAL + JA + ['Impact'], 'SCH': [s for s in ELEMENTAL if not s.endswith(' VI')] + HELIX + ['Kaustra', 'Impact'],
     'RDM': [s for s in ELEMENTAL if not s.endswith((' VI',))] + ['Impact'], 'GEO': [s for s in ELEMENTAL if not s.endswith(' VI')] + ['Impact'],
     'DRK': [s for s in ELEMENTAL if s.endswith(('e', 'r', 'o', 'd', ' II', ' III'))] + ['Impact'], 'WHM': ['Impact'],
+    'NIN': NINJUTSU,
 }
-DEFAULT_SPELL = {'BLM': 'Thunder VI', 'SCH': 'Thunder V', 'RDM': 'Thunder V', 'GEO': 'Thunder V', 'DRK': 'Thunder III', 'WHM': 'Impact'}
+DEFAULT_SPELL = {'BLM': 'Thunder VI', 'SCH': 'Thunder V', 'RDM': 'Thunder V', 'GEO': 'Thunder V', 'DRK': 'Thunder III', 'WHM': 'Impact', 'NIN': 'Raiton: San'}
 BLUE_DEFAULT = 'Spectral Floe'
 
 # a set's name that says it isn't for damage
@@ -172,7 +175,8 @@ def spell_macc(player, enemy, spell):
     import nuking
     st, es = player.stats, enemy.stats
     macc = st.get('Magic Accuracy', 0) + st.get('main Magic Accuracy Skill', 0)
-    macc += st.get('Blue Magic Skill', 0) if spell in BLUE else st.get('Elemental Magic Skill', 0)
+    macc += st.get('Blue Magic Skill', 0) if spell in BLUE else st.get('Ninjutsu Skill', 0) + st.get('Ninjutsu Magic Accuracy', 0) \
+        if spell in NINJUTSU else st.get('Elemental Magic Skill', 0)
     macc += nuking.get_dstat_macc(st.get('INT', 0), es.get('INT', 0))
     if spell in HELIX:
         macc += st.get('Helix Magic Accuracy', 0)
@@ -243,7 +247,7 @@ def _hook():
 def _cast(act, player, enemy, spell):
     if spell in BLUE:
         return blue_cast(player, enemy, spell)
-    return act.cast_spell(player, enemy, spell, 'Elemental Magic', 'Damage dealt')
+    return act.cast_spell(player, enemy, spell, _spell_type(spell), 'Damage dealt')
 
 
 def kind_of(path, job):
@@ -253,7 +257,7 @@ def kind_of(path, job):
     named = None
     for s in re.findall(r'\["([^"]+)"\]|\[\'([^\']+)\'\]', path):
         s = s[0] or s[1]
-        if s in ELEMENTAL + JA + HELIX + OTHER or s in _blue_names():
+        if s in ELEMENTAL + JA + HELIX + OTHER + NINJUTSU or s in _blue_names():
             named = s
     if job == 'BLU':
         if low.startswith('sets.weapons') or 'precast' in low or 'engaged' in low or low.startswith('sets.idle'):
@@ -280,11 +284,15 @@ def kind_of(path, job):
         return None
     if named and named in JOB_SPELLS[job]:
         return 'nuke', named, bool(BURST.search(path))
+    if job == 'NIN':                                 # (sets.midcast.ElementalNinjutsu / ElementalNinjutsuSan, .Burst, .Resistant)
+        if NOT_DAMAGE.search(low.replace('resistant', '')) or not re.search(r'elementalninjutsu|nuke', low):
+            return None
+        return 'nuke', 'Raiton: San' if 'san' in low.split('ninjutsu')[-1] or 'nuke' in low else 'Raiton: Ni', bool(BURST.search(path))
     if NOT_DAMAGE.search(low.replace('resistant', '')):
         return None
     if 'helix' in low and job == 'SCH':
         return 'nuke', 'Noctohelix II', True if BURST.search(path) else False
-    if 'kaustra' in low and job == 'SCH' and not re.search(r'resist', low):
+    if 'kaustra' in low and job == 'SCH':
         return 'nuke', 'Kaustra', bool(BURST.search(path))
     if re.search(r'impact(?!\.occult)', low) and 'occult' not in low:
         return 'nuke', 'Impact', bool(BURST.search(path))
@@ -468,22 +476,37 @@ def plan(job, sub, gear, weapon_sets, owned_ids, items, index, free=None):
     return owned, cur, notes
 
 
-def _setup(job, sub, current, enemy_name, buffs, opts):
+RESISTANT = re.compile(r'resist', re.I)
+RESISTANT_LEVEL = 139     # (an Odyssey boss's)
+
+
+def resistant_meva(path, enemy_name, meva):
+    """The Magic Evasion a set is judged against. One named for monsters that resist (sets.midcast["Elemental Magic"].Resistant,
+    ResistantMagicBurst): never an easy one - BG Wiki's number for level 139 without a weakness to the element - else it came out the
+    same as the set beside it (2026-12-29). 0 (every spell lands) stays 0."""
+    import gsd_enemies
+    if not meva or not path or not RESISTANT.search(path):
+        return meva
+    return max(meva, gsd_enemies.meva_estimate(max(RESISTANT_LEVEL, gsd_enemies._level(enemy_name) or 0), low=False) or 0)
+
+
+def _setup(job, sub, current, enemy_name, buffs, opts, path=None):
     import wsdist_runner as W
     mods = _hook()
     stats, debuffs, _aftermath = W.buff_stats(buffs, job)
     enemy = W._enemy(enemy_name, debuffs)
+    enemy.stats['Magic Evasion'] = resistant_meva(path, enemy_name, enemy.stats.get('Magic Evasion', 0))
     empty = mods['gear'].Empty
     start = {slot: current.get(slot) or empty for slot in W.SLOT_MAP.values()}
     return mods, stats, enemy, empty, start
 
 
-def value(job, sub, spell, current, enemy_name='Apex Toad', ml=None, buffs=None, opts=None, info=None):
+def value(job, sub, spell, current, enemy_name='Apex Toad', ml=None, buffs=None, opts=None, info=None, path=None):
     """The average damage of one cast with this set."""
     ml = checks.ml_for(job) if ml is None else ml     # (his master level on this job, from Steward's profile; else 20)
     import wsdist_runner as W
     opts = opts or {}
-    mods, stats, enemy, empty, start = _setup(job, sub, current, enemy_name, buffs, opts)
+    mods, stats, enemy, empty, start = _setup(job, sub, current, enemy_name, buffs, opts, path)
     ab = abilities(job, spell, opts.get('burst'), opts.get('storm'), opts.get('ebullience'), opts.get('klimaform'))
     st = _spell_type(spell)
     cwd = os.getcwd()
@@ -501,7 +524,7 @@ def value(job, sub, spell, current, enemy_name='Apex Toad', ml=None, buffs=None,
 
 
 def _spell_type(spell):
-    return 'Blue Magic' if spell in _blue_names() else 'Elemental Magic'
+    return 'Blue Magic' if spell in _blue_names() else 'Ninjutsu' if spell in NINJUTSU else 'Elemental Magic'
 
 
 def best_set(job, sub, spell, owned, current, enemy_name='Apex Toad', ml=None, req=None, info=None, buffs=None, opts=None, path=None,
@@ -513,7 +536,7 @@ def best_set(job, sub, spell, owned, current, enemy_name='Apex Toad', ml=None, r
     ml = checks.ml_for(job) if ml is None else ml     # (his master level on this job, from Steward's profile; else 20)
     import wsdist_runner as W
     opts = opts or {}
-    mods, stats, enemy, empty, start = _setup(job, sub, current, enemy_name, buffs, opts)
+    mods, stats, enemy, empty, start = _setup(job, sub, current, enemy_name, buffs, opts, path)
     cp, ws_mod, act = mods['create_player'], mods['wsdist'], mods['actions']
     check = {slot: list(owned.get(slot, [])) for slot in W.SLOT_MAP.values()}
     for slot in check:
@@ -550,6 +573,8 @@ def best_set(job, sub, spell, owned, current, enemy_name='Apex Toad', ml=None, r
                 first, (rp, rm) = W.dt_start(cp, job, sub, ml, start, check, req, ab, stats)
                 W.mark_filled(ab, start, first)          # (filled with damage taken gear: wsdist's own random start - #14)
             want = getattr(req, 'macc', 0) if req else 0
+            if spell == 'Impact' and not want and enemy.stats.get('Magic Evasion', 0) > 0:
+                want = int(enemy.stats['Magic Evasion']) + 45     # (Impact is cast to lower the monster's stats: landing it comes first)
             floor = 0
             if want:                                     # (#9: the floor is what he asked, or the most his gear reaches)
                 first = _macc_start(cp, job, sub, ml, first, check, stats, ab, enemy, spell, want)
@@ -574,9 +599,14 @@ def best_set(job, sub, spell, owned, current, enemy_name='Apex Toad', ml=None, r
                 # (#9 verify: far under the monster's Magic Evasion a swap or two changes nothing - at wsdist's 0 % floor every set lands
                 #  1/8 - so the search can't see magic accuracy. A second search starts from his most magic accuracy (up to the cap);
                 #  the one that does more real damage is kept.)
-                alt = search(_macc_start(cp, job, sub, ml, first, check, stats, ab, enemy, spell, meva + 45))
+                most = _macc_start(cp, job, sub, ml, first, check, stats, ab, enemy, spell, meva + 45)
+                resists = bool(path and RESISTANT.search(path))
+                if resists:                              # (a set for monsters that resist keeps the most magic accuracy his gear reaches)
+                    pm = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(most), buffs=stats, abilities=ab)
+                    ab[KEEP_MACC] = min(meva + 45, spell_macc(pm, enemy, spell))
+                alt = search(most)
                 a2 = _cast(act, alt, enemy, spell)[1][0]
-                if a2 > after:
+                if a2 > after or (resists and spell_macc(alt, enemy, spell) > spell_macc(best, enemy, spell)):
                     best, after = alt, a2
                     if info is not None:
                         info['macc_search'] = True
@@ -610,8 +640,8 @@ def _macc_of(e, spell):
     spell's skill, "all magic skills" and a share of INT (dINT gives 1 to 1/4 Magic Accuracy a point)."""
     if not e:
         return 0
-    skill = 'Blue Magic Skill' if spell in BLUE else 'Elemental Magic Skill'
-    return e.get('Magic Accuracy', 0) + e.get(skill, 0) + e.get('Magic Accuracy Skill', 0) + 0.5 * e.get('INT', 0)
+    skill = 'Blue Magic Skill' if spell in BLUE else 'Ninjutsu Skill' if spell in NINJUTSU else 'Elemental Magic Skill'
+    return e.get('Magic Accuracy', 0) + (e.get('Ninjutsu Magic Accuracy', 0) if spell in NINJUTSU else 0) + e.get(skill, 0) + e.get('Magic Accuracy Skill', 0) + 0.5 * e.get('INT', 0)
 
 
 def _macc_start(cp, job, sub, ml, first, check, stats, ab, enemy, spell, want):

@@ -221,6 +221,7 @@ RECAST_LINE = 'Scored by real results: the recast gear haste and Fast Cast (at h
 
 def basis(judge, focus, path='', job=''):
     """('real' | 'points', a plain line): how this set is scored. For the Gear Optimization tab."""
+    import pet_moves
     job = (job or '').upper()
     f = focus or ''
     if judge == 'pup':
@@ -251,6 +252,10 @@ def basis(judge, focus, path='', job=''):
                             "blue magic cure formula.")
         if f in RECAST_FOCI:                                  # (job_sets.recast_cut: math audit #15)
             return 'real', RECAST_LINE
+        if f in pet_moves.FOCI:
+            return 'real', ("Scored by real results: the damage of the " + ('Ready move' if f.startswith('Ready') else 'Blood Pact') + " on the monster you picked (level, "
+                            "attack, hit rate, TP, Double Attack). How often magic lands is an estimate: magic accuracy counts a little for every point"
+                            + ("; the pet is a typical level 119 warrior-type jug." if f.startswith('Ready') else '.'))
         if f in REAL_FOCUS:
             return 'real', 'Scored by real results: the number the game uses, against its cap.'
         if any(w in f.lower() for w in ('enfeebl', 'accuracy', 'stun', 'absorb', 'flash', 'impact', 'songs: enfeeble')):

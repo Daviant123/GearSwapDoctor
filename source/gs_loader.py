@@ -122,7 +122,7 @@ local function sandbox()
   e.world = ANY
   e.buffactive = ANY
   -- info.X: what the file sets in user_setup is kept (info.ExtraSongInstrument = "Daurdabla", read later as
-  -- range=info.ExtraSongInstrument: Brooke's BRD file 2026-11-28); anything never set is still a stand-in
+  -- range=info.ExtraSongInstrument: a BRD file 2026-11-28); anything never set is still a stand-in
   e.info = setmetatable({}, { __index = function(t, k) return ANY end })
   e.send_command = function() end
   e.add_to_chat = function() end
@@ -185,7 +185,7 @@ function GS_WALK(env, slots)
         end
       end
     end
-    -- (an empty weapon skill set is still a set to fill: his Brooke BRD file 2026-11-27, sets.precast.WS['Savage Blade'] = set_combine(sets.precast.WS, {}))
+    -- (an empty weapon skill set is still a set to fill: a BRD file 2026-11-27, sets.precast.WS['Savage Blade'] = set_combine(sets.precast.WS, {}))
     if next(gear) or path:match('%.WS[%.%[]') then out[#out + 1] = { path = path, gear = gear } end
     local keys = {}
     for k in pairs(t) do keys[#keys + 1] = k end

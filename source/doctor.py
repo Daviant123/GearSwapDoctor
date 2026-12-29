@@ -800,7 +800,7 @@ def magic_notes(info, enemy, best, cur, nuke):
     if w:
         out.append('Now ' + w)
     else:
-        out.append("monster's Magic Evasion 0 (wsdist's way), so magic accuracy isn't counted (Settings can set one)")
+        out.append("every spell is taken to land (Settings), so magic accuracy isn't counted")
     if info.get('macc_search'):
         out.append('the spell lands rarely, so the search also started from your most magic accuracy')
     mc = info.get('macc')
@@ -816,24 +816,41 @@ def magic_notes(info, enemy, best, cur, nuke):
 
 
 def magic_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, enemy='Apex Toad', targets=None, buffs=None, stats=None,
-                   limit=8):
+                   limit=8, seconds=90):
     """Nuke sets - black, scholar and blue magic (magic.py; his request 2026-11-07): [{set, ws: 'Magic: <spell>', kind: 'magic', now,
-    best, gain, changes, notes, spell, opts}]. A mage's set may change its weapons too. At most `limit` sets a file (the shortest
-    names first)."""
+    best, gain, changes, notes, spell, opts}]. A mage's set may change its weapons too. The first `limit` sets always (the shortest
+    names first), then the rest while `seconds` last: a Scholar's or Black Mage's HighTierNuke sets, worn for every tier V nuke, were past the
+    old limit of 8 and nobody said so (2026-12-29). Sets with the same gear and spell are worked out once. stats gets 'total' and 'checked'."""
     import magic
     import wsdist_runner as W
     weapons = [(s['path'], s['gear']) for s in loaded.sets if s['path'].startswith('sets.weapons')]
     weapons += [(s['path'], s['gear']) for s in loaded.sets if not s['path'].startswith('sets.weapons') and 'main' in s['gear']]
-    rows = [s for s in loaded.sets if magic.spell_for(s['path'], job)]
+    rows = [s for s in loaded.sets if (magic.spell_for(s['path'], job) or ('Impact',))[0] != 'Impact']     # (Impact: job_sets, it has to land)
     rows.sort(key=lambda s: (s['path'].count('.') + s['path'].count('['), len(s['path'])))
     wanted = [s for s in rows if (targets or {}).get(s['path'])]
     out = []
-    for s in rows[:limit] + [s for s in wanted if s not in rows[:limit]]:
+    import copy
+    import time
+    first = rows[:limit] + [s for s in wanted if s not in rows[:limit]]
+    began, done, checked = time.time(), {}, 0
+    for i, s in enumerate(first + [s for s in rows[limit:] if s not in wanted]):
+        if i >= len(first) and time.time() - began > seconds:
+            break
+        checked += 1
         tg = (targets or {}).get(s['path']) or {}
         spell, burst = magic.spell_for(s['path'], job)
         spell = tg.get('spell') or spell
         opts = dict(magic.default_options(job, spell, burst), **(tg.get('magic') or {}))
         label = 'Magic: ' + magic.words(spell, opts)
+        key = repr((spell, sorted(opts.items(), key=str), sorted(tg.items(), key=str), s['path'].lower().rsplit('.', 1)[-1] if s['path'].lower().endswith(
+            ('.resistant', '.fodder', '.acc')) else '', sorted(((str(k), str(v)) for k, v in magic.merged_gear(loaded, s['path'], job)[0].items()))))
+        if key in done:                                       # (the same gear, spell and mode under another name)
+            entry, judged = copy.deepcopy(done[key])
+            if entry:
+                out.append(dict(entry, set=s['path']))
+            if stats is not None:
+                stats.setdefault('judged', []).append(dict(judged, set=s['path']))
+            continue
         if progress:
             progress(f'wsdist: {label}')
         try:
@@ -885,9 +902,12 @@ def magic_upgrades(loaded, job, sub, owned_ids, items, index, progress=None, ene
             entry = dict({'set': s['path'], 'ws': label, 'kind': 'magic', 'spell': spell, 'opts': opts, 'now': round(now), 'best': round(dmg),
                           'gain': round(gain, 1), 'changes': changes, 'notes': notes + ([meva_note(dtf)] if dtf.get('meva_asked') else []), 'dt_fix': bool(dt_fix)}, **dtf)
             out.append(entry)
+        judged = {'set': s['path'], 'weapon': (cur.get('main') or {}).get('Name2'), 'spell': spell, 'opts': opts, 'notes': notes, 'upgrade': bool(entry)}
+        done[key] = copy.deepcopy((entry, judged))
         if stats is not None:
-            stats.setdefault('judged', []).append({'set': s['path'], 'weapon': (cur.get('main') or {}).get('Name2'), 'spell': spell,
-                                                   'opts': opts, 'notes': notes, 'upgrade': bool(entry)})
+            stats.setdefault('judged', []).append(judged)
+    if stats is not None:
+        stats.update(total=len(rows), checked=checked)
     return out
 
 
@@ -974,7 +994,8 @@ def idle_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, real=
     cands = healing.candidates(owned, _IDLE_DATA, healing.known_augments([loaded]), real)      # (real: checks.load_augments, the gear as it is in his bags)
     out = []
     import pld
-    todo = [s for s in idle.checked_sets(loaded, limit=40) if not pld.takes(s['path'], job)][:6]     # (a PLD's tank sets: pld_upgrades)
+    # (all of them since 2026-12-29: it stopped at the six shortest names, so a file's defense and mode sets were never looked at. pld_upgrades: a PLD's)
+    todo = [s for s in idle.checked_sets(loaded, limit=60) if not pld.takes(s['path'], job)]
     wanted = [s for s in loaded.sets if idle.is_idle(s['path']) and (targets or {}).get(s['path']) and s not in todo and not pld.takes(s['path'], job)]
     for s in todo + wanted:
         target = (targets or {}).get(s['path']) or {}
@@ -1136,6 +1157,7 @@ def job_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, only=N
     """Every other set of the job (job_sets.py: fast cast, enhancing, enfeebling, songs, rolls, Quick Draw, TH, Blood Pacts, Ready, BLU skill / cures,
     ability sets ...), judged by what that set is for. The same kind of entries as pld_upgrades; kind 'jobset'."""
     import job_sets
+    import pet_moves
     import real as real_results
     cands, counts = _owned_cands(loaded, job, bags, items, real)
     every = job_sets.all_candidates(job, items, _IDLE_DATA) if ideas and job in checks.JOBS else None
@@ -1150,7 +1172,8 @@ def job_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, only=N
         need = need_of(target, sird=True)
         # ('tpeat' in the path is part of the key: a TPEat luopan set keeps its TP weapons, an idle.Pet one doesn't, so two luopan sets
         # with the same gear but different purposes - e.g. TPEat.Pet = set_combine(sets.idle.Pet, {}) - must each be judged on their own)
-        key = (job_sets.focus_for(s['path'], job), job_sets.ability_of(s['path']), real_results.spell_of(s['path']), job_sets.song_of(s['path'], job_sets.focus_for(s['path'], job)), tuple(sorted((k, g['name'], tuple(g.get('augments') or ())) for k, g in s['gear'].items())),
+        key = (job_sets.focus_for(s['path'], job), job_sets.ability_of(s['path']), real_results.spell_of(s['path']), job_sets.song_of(s['path'], job_sets.focus_for(s['path'], job)),
+               str(pet_moves.move_for(s['path'], job_sets.focus_for(s['path'], job))), tuple(sorted((k, g['name'], tuple(g.get('augments') or ())) for k, g in s['gear'].items())),
                tuple(sorted(need.items())), 'tpeat' in s['path'].lower())
         try:
             if key in done:
@@ -1602,8 +1625,11 @@ def dt_plus_note(info):
 
 def tp_checked_text(f):
     """For the app: 'TP sets: 30 of 91 checked...'; '' for a file without TP sets or an older report."""
+    nukes = ''
+    if f.get('magic_checked', 0) < f.get('magic_total', 0):
+        nukes = f"Nuke sets: {f['magic_checked']} of {f['magic_total']} checked (stopped at the time limit; Build a set judges any of them)"
     if not f.get('tp_total'):
-        return '.  '.join(x for x in (f.get('pld_coverage', ''), f.get('job_coverage', '')) if x)
+        return '.  '.join(x for x in (nukes, f.get('pld_coverage', ''), f.get('job_coverage', '')) if x)
     text = f"TP sets: {f.get('tp_checked', 0)} of {f['tp_total']} checked, one per weapon and mode first"
     if f.get('tp_stopped'):
         text += ' (stopped at the time limit)'
@@ -1611,6 +1637,8 @@ def tp_checked_text(f):
         text += '; not checked: ' + ', '.join(f'{n} ({why})' for why, n in f['tp_not_checked'].items())
     if f.get('pld_coverage'):
         text = f['pld_coverage'] + '.  ' + text
+    if nukes:
+        text = text + '.  ' + nukes
     if f.get('job_coverage'):
         text = text + '.  ' + f['job_coverage']
     return text
@@ -1712,7 +1740,7 @@ def _code(loaded):
 
 
 def gearinfo_off(loaded):
-    """A file whose dual wield sets only go on through the GearInfo addon and that never loads it (Brooke's Bard, 2026-11-28): DW = true is set
+    """A file whose dual wield sets only go on through the GearInfo addon and that never loads it (a Bard's file, 2026-11-28): DW = true is set
     only by its gearinfo() command handler, the haste groups are picked only 'if DW == true', and send_command('lua l gearinfo') is commented
     out. Then DW stays false, CombatForm never becomes DW and no MaxHaste / HighHaste group is picked."""
     code = _code(loaded)
@@ -1798,7 +1826,7 @@ _GEAR_FUNC = re.compile(r'^function\s+(?:init_gear_sets|get_sets)\s*\(', re.M)
 
 
 def twice_written(loaded):
-    """[(set, times)] for sets the file's gear function writes more than once: only the last one counts in game (Brooke's Bard wrote
+    """[(set, times)] for sets the file's gear function writes more than once: only the last one counts in game (a Bard's file wrote
     sets.midcast.Etude six times; the last used Daurdabla)."""
     code = _code(loaded)
     counts = {}
@@ -1954,11 +1982,12 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
                 import blu_traits
                 if not blu_traits.spells_read():
                     entry['blu_note'] = blu_traits.NOT_READ_NOTE
-            if job in ('BLM', 'SCH', 'BLU', 'RDM', 'GEO', 'DRK'):
+            if job in ('BLM', 'SCH', 'BLU', 'RDM', 'GEO', 'DRK', 'NIN'):
                 mstats = {}
                 entry['upgrades'] += magic_upgrades(loaded, job, js, owned_ids, items, index, progress=progress, enemy=enemy, targets=tg,
                                                     buffs=spec, stats=mstats)
                 entry['magic_judged'] = mstats.get('judged', [])
+                entry.update(magic_total=mstats.get('total', 0), magic_checked=mstats.get('checked', 0))
             idle_stats = {}
             entry['upgrades'] += idle_upgrades(loaded, job, js, bags, items, targets=tg, stats=idle_stats, real=real)
             if job == 'PLD':

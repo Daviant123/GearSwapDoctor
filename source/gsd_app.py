@@ -77,7 +77,7 @@ MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in 
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
 NO_PCT = ('meva', 'acc', 'th', 'macc')
-VERSION = '2.73.1'
+VERSION = '2.74.1'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -691,13 +691,13 @@ def settings_tips(cfg):
     enemy = cfg.get('enemy') or 'Apex Toad'
     try:
         typed = (cfg.get('enemy_meva') or {}).get(enemy)
-        meva0 = not int(typed) if typed not in (None, '') else not gsd_enemies.meva_default(enemy, every=bool(cfg.get('meva_all')))[0]
+        meva0 = not int(typed) if typed not in (None, '') else not gsd_enemies.meva_default(enemy, every=not cfg.get('spells_land'))[0]
     except Exception:
         meva0 = False
     if meva0:                                                                           # (#9)
         out.append(('meva', f"Magic accuracy doesn't count against {enemy}",
-                    "wsdist gives it Magic Evasion 0: every spell lands fully, so nuke and enfeeble sets skip magic accuracy. "
-                    "Settings: tick 'Use BG Wiki's estimate for every monster', or type its Magic Evasion, and press Save."))
+                    "Every spell is taken to land, so nuke sets can lose the magic accuracy they need. "
+                    "Settings: untick 'Every spell lands', leave its Magic Evasion blank for the estimate, and press Save."))
     return [t for t in out if t[0] not in hidden]
 
 
@@ -713,9 +713,8 @@ def apply_monster_settings(d):
             W.ORPHEUS_YALMS[k] = v
 
 
-MEVA_MON_HELP = ("How well the monster resists spells. wsdist uses 0 (every spell lands fully, so magic accuracy counts for nothing). Nobody "
-                 "has published the real numbers: Odyssey, Sortie and Limbus monsters get the low end of BG Wiki's estimate for their level "
-                 "(its Magic Hit Rate table). Type your own number, or leave it blank for that.")
+MEVA_MON_HELP = ("How well the monster resists spells and magic weapon skills. Nobody has published the real numbers: each monster gets the "
+                 "low end of BG Wiki's estimate for its level (its Magic Hit Rate table). Type your own number, or leave it blank for that.")
 ORPHEUS_HELP = ("Orpheus's Sash gives +15 % when you stand right next to the monster and +1 % at 13 yalms or more (BG Wiki). Sets are judged "
                 "at these distances: melee weapon skills and blue magic, a mage's nukes, and ranged weapon skills.")
 
@@ -7892,9 +7891,9 @@ class App(tk.Tk):
         ToolTip(me, MEVA_MON_HELP)
         self.cfg_meva_note = ttk.Label(mon, text='', foreground='#666')
         self.cfg_meva_note.grid(row=0, column=2, columnspan=4, sticky='w')
-        self.cfg_meva_all = tk.BooleanVar(value=bool(self.cfg.get('meva_all')))
-        ttk.Checkbutton(mon, text="Use BG Wiki's estimate for every monster (Apex and Locus too, not only Odyssey / Sortie / Limbus)",
-                        variable=self.cfg_meva_all, command=self._meva_show).grid(row=1, column=0, columnspan=6, sticky='w')
+        self.cfg_spells_land = tk.BooleanVar(value=bool(self.cfg.get('spells_land')))
+        ttk.Checkbutton(mon, text='Every spell lands on Apex and Locus monsters (magic accuracy counts for nothing there; not recommended)',
+                        variable=self.cfg_spells_land, command=self._meva_show).grid(row=1, column=0, columnspan=6, sticky='w')
         ttk.Label(mon, text='High-Vengeance Odyssey: TP sets keep accuracy').grid(row=2, column=0, sticky='w')
         self.cfg_odyssey_acc = tk.IntVar(value=gsd_enemies.acc_floor(gsd_enemies.HIGH_VENGEANCE))
         ttk.Spinbox(mon, from_=0, to=2500, increment=10, textvariable=self.cfg_odyssey_acc, width=6).grid(row=2, column=1, sticky='w', padx=6)
@@ -8224,9 +8223,9 @@ class App(tk.Tk):
         self._meva_name = name
         mine = typed[name] if name in typed else (self.cfg.get('enemy_meva') or {}).get(name)
         self.cfg_meva.set('' if mine is None else str(mine))
-        v, how = gsd_enemies.meva_default(name, every=bool(self.cfg_meva_all.get()))
+        v, how = gsd_enemies.meva_default(name, every=not self.cfg_spells_land.get())
         self.cfg_meva_note.config(text=f"blank = {v:,} (estimate: low end of BG Wiki's table for its level)" if how == 'estimate' else
-                                  "blank = 0 (wsdist's way: every spell lands, magic accuracy isn't counted)")
+                                  "blank = 0 (every spell lands, magic accuracy isn't counted)")
 
     def pick_profile(self):
         p = gsd_enemies.profile(self.cfg_profile.get())
@@ -8275,7 +8274,8 @@ class App(tk.Tk):
                 em.pop(name_, None)
         self._meva_typed = {}
         self.cfg['enemy_meva'] = em
-        self.cfg['meva_all'] = bool(self.cfg_meva_all.get())
+        self.cfg['spells_land'] = bool(self.cfg_spells_land.get())
+        self.cfg.pop('meva_all', None)             # (the box before 2.74: the estimate only when ticked)
         try:
             self.cfg['acc_floor'] = dict(self.cfg.get('acc_floor') or {}, **{gsd_enemies.HIGH_VENGEANCE: max(0, int(self.cfg_odyssey_acc.get()))})
             self.cfg['orpheus_yalms'] = {'melee': int(self.cfg_orph_melee.get()), 'nuke': int(self.cfg_orph_nuke.get()),

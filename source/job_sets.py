@@ -29,6 +29,7 @@ import fixer
 import healing
 import luopan
 import magic_skill
+import pet_moves
 
 # ------------------------------------------------------------------ what the item text says that the other modules don't read
 RX = [(k, re.compile(rx)) for k, rx in [
@@ -52,14 +53,25 @@ RX = [(k, re.compile(rx)) for k, rx in [
     ('blue_recast', r'Blue magic recast delay ?-(\d+)'),
     ('absorb_dur', r'"Absorb" effect duration ?\+(\d+)'), ('crit', r'Critical hit rate ?\+(\d+)'), ('charm', r'"Charm" ?\+(\d+)'), ('blue_cast_fast', r'Blue magic spellcasting time ?-(\d+)'),
     # (gs_create reads both into 'instr'; a song uses only the skill of the instrument held, and Horde Lullaby's reach only String skill)
+    # (a Scholar's: "Light Arts"+24 / "Dark Arts"+24 is that much magic skill under the Arts, "Grimoire: Spellcasting time -13%" cuts the cast
+    #  after Fast Cast, past its 80 % - BG Wiki Light Arts / Dark Arts, read 2026-12-29; healing.totals and numbers() use them)
+    ('tp_bonus', r'(?<!"Ready" )(?<!Jump )(?<!Jumps )(?<!"Jump" )(?:"TP Bonus"|TP Bonus) ?\+(\d+)'),
+    # (Dark Elemental "Magic Atk. Bonus"+28, Dark Elemental Magic Attack+15: for darkness only - Death; Occult Acumen: TP from the MP a nuke costs)
+    # (stat_words writes it "Dark element bonus:28" before anything reads it)
+    ('dark_aff', r'Dark element bonus:(\d+)|Dark Elemental (?:"Magic Atk\. Bonus"|Magic Attack) ?\+(\d+)'), ('occult', r'"Occult Acumen" ?\+(\d+)'),
+    ('la_skill', r'"Light Arts" ?\+(\d+)'), ('da_skill', r'"Dark Arts" ?\+(\d+)'), ('grim_cast', r'Grimoire: Spellcasting time ?-(\d+)'),
     ('string', r'String instrument skill ?\+(\d+)'), ('wind', r'Wind instrument skill ?\+(\d+)'),
 ]]
+PERP_RX = re.compile(r'(?<!:)(?<!:\s)(?<!:\s\s)(?:Avatar perpetuation|\bPerpetuation) cost ?-(\d+)')
+FAVOR_RX = re.compile(r'"Avatar\'s Favor"(?: effect)? ?\+(\d+)')
+JUG_RX = re.compile(r'Summoned Pet: Lv\. ?\+(\d+)')      # (Nukumi Earring, Gleti's Boots: a jug pet's level, not an automaton's)
+PERP_CAP = 14                  # (BG Wiki: an avatar costs 15 MP a tick at 99 and never less than 1)
 # a word in quotes that is a stat, not an ability (so it doesn't count as "boosts the ability")
 NOT_ABILITY = {'fast cast', 'refresh', 'regen', 'store tp', 'double attack', 'triple attack', 'dual wield', 'magic atk. bonus', 'magic def. bonus',
                'treasure hunter', 'snapshot', 'rapid shot', 'subtle blow', 'subtle blow ii', 'cure', 'conserve mp', 'counter', 'recycle', 'zanshin',
                'kick attacks', 'martial arts', 'skillchain bonus', 'occ. quickens spellcasting', 'mag. atk. bns.', 'm. def. b.', 'drain', 'aspir',
                'regain', 'dbl. atk.', 'triple atk.', 'quadruple attack', 'blood pact', 'fencer', 'conserve tp', 'resist', 'stoneskin', 'phalanx',
-               'magic burst damage', 'save tp', 'quick magic', 'store tp ii'}
+               'occult acumen', 'magic burst damage', 'save tp', 'quick magic', 'store tp ii'}
 QUOTE_RX = re.compile(r'"([^"]{3,40})"(?:[^"+\-\n|]{0,26}?)?(?:\s*([+\-])\s*(\d+))?')
 
 
@@ -83,6 +95,14 @@ def parse(text):
         n = sum(int(y) for x in rx.findall(text) for y in (x if isinstance(x, tuple) else (x,)) if y)
         if n:
             out[k] = n
+    # (an avatar's upkeep and Favor: the words often come after the "Avatar:" part, so from the whole text; "Weather: ...", "Latent effect: ..." and one
+    #  avatar's own cost - "Carbuncle: Perpetuation cost -1" - don't count)
+    for k, rx in (('perp', PERP_RX), ('favor', FAVOR_RX), ('jug_lvl', JUG_RX)):
+        n = sum(int(x) for x in rx.findall(text))
+        if n:
+            out[k] = n
+    if 'favor' not in out and 'Enhances "Avatar\'s Favor"' in text:
+        out['favor'] = 1
     if "enhances effect of wyvern's breath" in text.lower() or 'increases breath damage' in own.lower():
         out['breath_enh'] = 1
     return out
@@ -130,7 +150,7 @@ def boosts(c, ability):
         return q[a]
     names = (c.get('name') or '').lower(), (c.get('enl') or '').lower()
     for piece, ab in RELIC.items():                 # (a relic whose text doesn't name the ability: its hidden augment does)
-        if norm(ab) == a and any(n.startswith(piece) for n in names):
+        if a in [norm(x) for x in (ab if isinstance(ab, tuple) else (ab,))] and any(n.startswith(piece) for n in names):
             return 1
     for fam in FAMILY:
         if a.endswith(fam) and fam in q:
@@ -141,6 +161,9 @@ def boosts(c, ability):
 # relic pieces that boost an ability with a hidden augment, so their item text doesn't say so (2026-11-10 research: BG Wiki Community Blue Mage Guide,
 # Community Corsair Guide). PLD's are in pld.JA_GEAR.
 RELIC = {'luhlaza charuqs': 'Diffusion', 'luh. charuqs': 'Diffusion', 'luhlaza bazubands': 'Azure Lore', 'luh. bazubands': 'Azure Lore',
+         # (BG Wiki Community Rune Fencer Guide's ability table, Ninja page, 2026-12-29)
+         'futhark trousers': ('Valiance', 'Vallation'), 'futhark boots': 'Rayke', 'futhark coat': 'Elemental Sforzo', "evasionist's cape": 'Embolden',
+         'mochizuki chainmail': 'Sange', 'mochi. chainmail': 'Sange',
          'lanun bottes': 'Wild Card', 'lanun trews': 'Snake Eye', 'lanun gants': 'Fold'}
 
 FAMILY = ('samba', 'step', 'steps', 'jig', 'jump', 'waltz', 'flourish', 'flourishes', 'maneuver', 'roll', 'rune', 'ward', 'effusion')
@@ -184,19 +207,21 @@ def abilities():
 # pts: points for one of each stat (after its cap); show: what the words list; how: one line on what matters (from the guides)
 _DT = {'phys': 0.3, 'magic': 0.3}
 FOCUS = {
-    'Fast cast': {'pts': {'fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2, 'HP': 0.002, 'MP': 0.002}, 'show': ['fast', 'quick'],
+    'Fast cast': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2, 'HP': 0.002, 'MP': 0.002}, 'show': ['fast', 'quick'],
                   'how': 'Fast Cast up to the 80 % cap (with what your job gives), then Quick Magic. Past the cap does nothing.'},
-    'Fast cast: songs': {'pts': {'fast': 10, 'quick': 2, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('song_fast',),
+    'Fast cast: songs': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 2, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('song_fast',),
                          'how': 'Fast Cast + song casting time, one cap of 80 %.'},
-    'Fast cast: enhancing': {'pts': {'fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_enh', 'cast_ss'),
+    'Fast cast: enhancing': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_enh', 'cast_ss'),
                              'how': 'Fast Cast + enhancing / Stoneskin casting time, one cap of 80 %.'},
-    'Fast cast: elemental': {'pts': {'fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_ele',),
+    'Fast cast: elemental': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_ele',),
                              'how': 'Fast Cast + elemental casting time, one cap of 80 %. Impact keeps its cloak.'},
-    'Fast cast: Utsusemi': {'pts': {'fast': 10, 'quick': 2, 'phys': 0.5, 'magic': 0.5}, 'show': ['fast', 'phys'], 'cast': ('cast_utsu',),
+    'Fast cast: ninjutsu': {'pts': {'fast': 10, 'quick': 2, 'phys': 0.4, 'magic': 0.4}, 'show': ['fast', 'quick'],
+                            'how': 'Fast Cast to 80 %; a mastered Ninja\'s job points take 20 % off ninjutsu casting, so 60 is enough.'},
+    'Fast cast: Utsusemi': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 2, 'phys': 0.5, 'magic': 0.5}, 'show': ['fast', 'phys'], 'cast': ('cast_utsu',),
                             'how': 'Fast Cast + Utsusemi casting time, one cap of 80 %; you are being hit, so damage taken next.'},
-    'Fast cast: blue magic': {'pts': {'fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_blue', 'blue_cast_fast'),
+    'Fast cast: blue magic': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_blue', 'blue_cast_fast'),
                               'how': 'Fast Cast + blue magic casting time, one cap of 80 %.'},
-    'Fast cast: geomancy': {'pts': {'fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_geo',),
+    'Fast cast: geomancy': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_geo',),
                             'how': 'Fast Cast + geomancy casting time, one cap of 80 %.'},
     # (recast sets: Fast Cast and gear haste are scored together as the recast they cut, recast_cut; 'haste' is the points for 1 % of it)
     'Spell recast': {'pts': {'fast': 4, 'haste': 4, 'sird': 0.5, 'conserve': 0.3, 'phys': 0.5, 'magic': 0.5}, 'show': ['fast', 'haste', 'phys'],
@@ -226,36 +251,40 @@ FOCUS = {
                  'how': 'Aquaveil gear (an extra interruption it blocks), then spell interruption down and duration.'},
     'Phalanx': {'pts': {'phalanx': 30, 'enh_skill': 1, 'enh_dur': 2, 'phys': 0.5, 'magic': 0.5}, 'show': ['phalanx', 'enh_skill', 'enh_dur'],
                 'how': 'Phalanx +n gear, then Enhancing skill (1 more a hit about every 28 skill above 300, to 500), then duration.'},
-    # enfeebling (BG Wiki: a resisted spell does nothing; magic accuracy first, then skill and the stat the spell uses)
-    'Enfeebling (MND)': {'pts': {'macc': 2, 'enf_skill': 1.5, 'MND': 1.2, 'enf_eff': 4, 'enf_dur': 2, 'macc_skill': 1.5}, 'show': ['macc', 'enf_skill', 'MND'],
+    # enfeebling (BG Wiki: a resisted spell does nothing; magic accuracy first, then skill and the stat the spell uses. Magic Accuracy page:
+    #  1 skill = 1 magic accuracy, so where landing counts the skill has magic accuracy's points here since 2.74 - it had half to two thirds)
+    'Enfeebling (MND)': {'pts': {'macc': 2, 'enf_skill': 2, 'MND': 1.2, 'enf_eff': 4, 'enf_dur': 2, 'macc_skill': 2}, 'show': ['macc', 'enf_skill', 'MND'],
                          'how': 'Magic accuracy, Enfeebling skill and MND (Slow, Paralyze, Silence, Addle, Distract, Frazzle); enfeebling effect gear next.'},
-    'Enfeebling (INT)': {'pts': {'macc': 2, 'enf_skill': 1.5, 'INT': 1.2, 'enf_eff': 4, 'enf_dur': 2, 'macc_skill': 1.5}, 'show': ['macc', 'enf_skill', 'INT'],
+    'Enfeebling (INT)': {'pts': {'macc': 2, 'enf_skill': 2, 'INT': 1.2, 'enf_eff': 4, 'enf_dur': 2, 'macc_skill': 2}, 'show': ['macc', 'enf_skill', 'INT'],
                          'how': 'Magic accuracy, Enfeebling skill and INT (Blind, Gravity, Sleep, Bind, Break, Poison, Dispel).'},
     'Enfeebling (skill)': {'pts': {'enf_skill': 3, 'macc': 1, 'MND': 0.5, 'enf_eff': 5, 'enf_dur': 1, 'macc_skill': 1}, 'show': ['enf_skill', 'macc'],
                            'how': 'Enfeebling skill first: Distract III, Frazzle III, Poison II and the like get stronger with it.'},
-    'Enfeebling (accuracy)': {'pts': {'macc': 3, 'enf_skill': 2, 'MND': 0.6, 'INT': 0.6, 'macc_skill': 2, 'enf_dur': 1}, 'show': ['macc', 'enf_skill'],
+    'Enfeebling (accuracy)': {'pts': {'macc': 3, 'enf_skill': 3, 'MND': 0.6, 'INT': 0.6, 'macc_skill': 3, 'enf_dur': 1}, 'show': ['macc', 'enf_skill'],
                               'how': 'Landing it: magic accuracy and Enfeebling skill (sets for tough monsters, Dia / Bio, Inundation).'},
-    'Elemental enfeeble': {'pts': {'macc': 2, 'INT': 1.5, 'ele_skill': 1.5, 'macc_skill': 1, 'ele_debuff': 4}, 'show': ['macc', 'INT', 'ele_debuff', 'ele_skill'],
+    'Elemental enfeeble': {'pts': {'macc': 2, 'INT': 1.5, 'ele_skill': 2, 'macc_skill': 2, 'ele_debuff': 4}, 'show': ['macc', 'INT', 'ele_debuff', 'ele_skill'],
                            'how': 'Burn, Choke, Frost ...: "Elemental magic status ailment effects" gear (it lowers the stat by that much more), INT and magic accuracy, Elemental skill.'},
-    'Impact': {'pts': {'macc': 2.5, 'INT': 1, 'ele_skill': 0.5, 'enf_skill': 0.5, 'dark_skill': 0.3, 'macc_skill': 1}, 'show': ['macc', 'INT'],
+    # (2026-12-29: cast with Elemental Magic skill, and a point of skill lands it like a point of magic accuracy)
+    'Impact': {'pts': {'macc': 2.5, 'ele_skill': 2.5, 'macc_skill': 2.5, 'INT': 1}, 'show': ['macc', 'ele_skill', 'INT'],
                'how': 'Impact (its cloak kept): magic accuracy first, it lowers every stat of the monster.'},
     # dark magic
-    'Drain and Aspir': {'pts': {'drain': 6, 'dark_skill': 2, 'macc': 1, 'INT': 0.3, 'fast': 0.2}, 'show': ['drain', 'dark_skill', 'macc'],
-                        'how': '"Drain" and "Aspir" potency first, then Dark magic skill (they drain more with it), magic accuracy.'},
-    'Absorb': {'pts': {'macc': 3, 'dark_skill': 1.5, 'absorb_dur': 2, 'dark_dur': 2, 'absorb_pot': 2, 'INT': 0.4, 'macc_skill': 2}, 'show': ['macc', 'dark_skill', 'absorb_dur'],
+    # (amount = what Dark magic skill gives x (1 + Drain / Aspir potency) x (1 + darkness attack) - nothing else, not INT, not Magic Atk. Bonus:
+    #  BG Wiki Category:Drain/Aspir Spell, 2026-12-29; worked out in numbers(). Until then Pixie Hairpin +1 counted for nothing here)
+    'Drain and Aspir': {'pts': {'drain': 6, 'dark_skill': 1, 'dark_aff': 6, 'macc': 1, 'INT': 0.3, 'fast': 0.2}, 'show': ['drain', 'dark_skill', 'macc'],
+                        'how': 'How much it drains: Dark magic skill x "Drain" and "Aspir" potency x darkness attack (Pixie Hairpin +1, Archon Ring); then magic accuracy.'},
+    'Absorb': {'pts': {'macc': 3, 'dark_skill': 3, 'absorb_dur': 2, 'dark_dur': 2, 'absorb_pot': 2, 'INT': 0.4, 'macc_skill': 3}, 'show': ['macc', 'dark_skill', 'absorb_dur'],
                'how': 'Absorb spells: magic accuracy (a resist takes nothing), Dark skill, Absorb duration.'},
-    'Stun': {'pts': {'macc': 3, 'dark_skill': 1.5, 'INT': 0.3, 'fast': 1, 'haste': 1, 'macc_skill': 2}, 'show': ['macc', 'dark_skill', 'fast'],
+    'Stun': {'pts': {'macc': 3, 'dark_skill': 3, 'INT': 0.3, 'fast': 1, 'haste': 1, 'macc_skill': 3}, 'show': ['macc', 'dark_skill', 'fast'],
              'how': 'Stun: magic accuracy and Dark skill; gear haste and Fast Cast (at half) make it ready again sooner.'},
     'Dread Spikes': {'pts': {'ds_absorb': 0.05, 'phys': 1, 'magic': 0.5, 'fast': 0.1}, 'show': ['ds_absorb', 'hp', 'ds_pot'],
                      'how': 'Dread Spikes absorbs up to your max HP when cast x 0.5 x (1 + Dread Spikes potency): Heathen\'s Cuirass +3 +55 %, '
                             'Crepuscular Scythe +50 % (BG Wiki). Max HP and potency first.'},
-    'Absorb-TP': {'pts': {'absorbtp': 4, 'macc': 3, 'dark_skill': 1, 'absorb_pot': 2, 'macc_skill': 2, 'INT': 0.3}, 'show': ['absorbtp', 'macc', 'dark_skill'],
+    'Absorb-TP': {'pts': {'absorbtp': 4, 'macc': 3, 'dark_skill': 3, 'absorb_pot': 2, 'macc_skill': 3, 'INT': 0.3}, 'show': ['absorbtp', 'macc', 'dark_skill'],
                   'how': '"Absorb-TP" effect (Heathen\'s Gauntlets +3 +30 %), then magic accuracy and Dark magic skill.'},
     'Dark magic': {'pts': {'dark_skill': 3, 'macc': 1, 'INT': 0.3, 'dark_dur': 1}, 'show': ['dark_skill', 'macc'], 'how': 'Dark magic skill (Endark, Bio, Dread Spikes ...).'},
     # divine / enmity
     'Flash': {'pts': {'enmity': 4, 'macc': 1.5, 'div_skill': 1, 'phys': 0.5, 'magic': 0.5}, 'show': ['enmity', 'macc'],
               'how': 'Flash for hate: enmity +, magic accuracy so it lands.'},
-    'Enmity': {'pts': {'enmity': 5, 'phys': 1.5, 'magic': 1.5, 'HP': 0.02, 'sird': 0.3}, 'show': ['enmity', 'phys', 'magic'],
+    'Enmity': {'pts': {'enmity': 5, 'phys': 1.5, 'magic': 1.5, 'HP': 0.02, 'sird': 0.3, 'ja': 60}, 'show': ['enmity', 'phys', 'magic', 'ja'],
                'how': 'Enmity +, then damage taken (you hold hate, so you are hit).'},
     # songs (BG Wiki: All songs +n raises every song; duration %; dummy songs must be short so a real song never gets knocked off - RESEARCH.md "Bard songs")
     # (Singing + instrument skill only counts up to the song's skill cap: song_skill_cap; past it, and for Ballad, it does nothing)
@@ -299,18 +328,33 @@ FOCUS = {
     # pets
     'Blood Pact delay': {'pts': {'bp1': 20, 'bp2': 20, 'smn_skill': 0.1, 'phys': 0.1}, 'show': ['bp1', 'bp2'],
                          'how': 'Blood Pact delay I and II: -15 each at most (BG Wiki).'},
-    'Blood Pact: physical': {'pts': {'ava_att': 2, 'ava_acc': 1.5, 'ava_lvl': 40, 'ava_da': 6, 'ava_crit': 4, 'bp_dmg': 3, 'smn_skill': 0.3}, 'show': ['ava_att', 'ava_acc', 'bp_dmg'],
-                             'how': 'Avatar: attack, accuracy, level, double attack, crits; Blood Pact damage.'},
-    'Blood Pact: magic': {'pts': {'ava_matk': 3, 'ava_macc': 1.5, 'ava_lvl': 40, 'bp_dmg': 7.5, 'smn_skill': 0.3}, 'show': ['ava_matk', 'ava_macc', 'bp_dmg'],
-                          'how': 'Avatar: Magic Atk. Bonus, magic accuracy, level; Blood Pact damage.'},
+    'Blood Pact: physical': {'pts': {'ava_att': 2, 'ava_acc': 1.5, 'ava_lvl': 40, 'ava_da': 6, 'ava_crit': 4, 'bp_dmg': 3, 'smn_skill': 0.3, 'ava_ta': 9, 'ava_str': 0.5, 'ava_dex': 0.5, 'ava_vit': 0.1, 'ava_racc': 0.1, 'ava_ratt': 0.1, 'ava_dmg': 6, 'ava_tpb': 0.01, 'ava_all': 1}, 'show': ['ava_att', 'ava_acc', 'bp_dmg'],
+                             'how': "the pact's damage on your monster: the avatar's level, attack, accuracy, double attack, crits and Blood Pact damage"},
+    'Blood Pact: magic': {'pts': {'ava_matk': 3, 'ava_macc': 1.5, 'ava_lvl': 40, 'bp_dmg': 7.5, 'smn_skill': 0.3, 'ava_int': 1, 'ava_mdmg': 0.3, 'ava_mcrit': 1, 'ava_dmg': 6, 'ava_tpb': 0.05, 'ava_all': 1}, 'show': ['ava_matk', 'ava_macc', 'bp_dmg'],
+                          'how': "the pact's damage on your monster: the avatar's level, Magic Atk. Bonus, TP Bonus, INT and Blood Pact damage; magic accuracy a little"},
+    # (BG Wiki Flaming Crush: two physical hits and one magic hit, so the avatar's attack and its Magic Atk. Bonus both count)
+    'Blood Pact: hybrid': {'pts': {'ava_att': 1.2, 'ava_acc': 1.2, 'ava_matk': 1.8, 'ava_macc': 0.8, 'ava_lvl': 40, 'ava_da': 2, 'ava_crit': 2, 'bp_dmg': 5, 'smn_skill': 0.3, 'ava_ta': 9, 'ava_str': 0.5, 'ava_dex': 0.5, 'ava_vit': 0.1, 'ava_racc': 0.1, 'ava_ratt': 0.1, 'ava_dmg': 6, 'ava_tpb': 0.01, 'ava_all': 1, 'ava_int': 1, 'ava_mdmg': 0.3, 'ava_mcrit': 1},
+                           'show': ['ava_att', 'ava_acc', 'ava_matk', 'bp_dmg'],
+                           'how': 'Flaming Crush: two physical hits and one magic hit, so Blood Pact damage first, then the avatar\'s attack, accuracy and Magic Atk. Bonus.'},
+    # (sets.idle.Avatar, sets.idle.PDT.Avatar: what you stand in with an avatar out. It eats 15 MP a tick at 99; every "perpetuation cost -1" and every
+    #  Refresh +1 is one MP a tick, and the cost never goes under 1: 14 from gear. The avatar's level is on the ammo: without it the avatar is level 99)
+    'Avatar out': {'pts': {'perp': 40, 'refresh': 32, 'favor': 12, 'ava_lvl': 40, 'phys': 5, 'magic': 5, 'regen': 3, 'smn_skill': 0.3, 'move': 0.3, 'meva': 0.05},
+                   'show': ['perp', 'refresh', 'favor', 'phys'],
+                   'how': 'An avatar costs 15 MP a tick at 99: perpetuation cost down (14 is all that counts) and Refresh first, its level from the ammo and '
+                          'Avatar\'s Favor gear, then your own damage taken.'},
+    'Avatar out: damage taken': {'pts': {'perp': 12, 'refresh': 8, 'favor': 3, 'ava_lvl': 40, 'phys': 12, 'magic': 12, 'regen': 1, 'smn_skill': 0.1, 'meva': 0.05},
+                                 'show': ['phys', 'perp', 'refresh'],
+                                 'how': 'Staying alive with an avatar out: your damage taken (50 % is the cap), then perpetuation cost down (14 counts) and Refresh.'},
     'Blood Pact: accuracy': {'pts': {'ava_macc': 3, 'smn_skill': 2, 'ava_lvl': 40}, 'show': ['ava_macc', 'smn_skill'],
                              'how': 'Avatar enfeebling pacts: the avatar\'s magic accuracy and Summoning skill.'},
     'Blood Pact: skill': {'pts': {'smn_skill': 3, 'ava_lvl': 10, 'MP': 0.01}, 'show': ['smn_skill'],
                           'how': 'Ward pacts get stronger and last longer with Summoning skill.'},
-    'Ready: physical': {'pts': {'pet_att': 2, 'pet_acc': 1.5, 'pet_lvl': 40, 'pet_da': 5, 'pet_haste': 3, 'ready_tp': 0.05}, 'show': ['pet_att', 'pet_acc'],
-                        'how': 'Pet: attack, accuracy, level, double attack; Ready TP bonus.'},
-    'Ready: magic': {'pts': {'pet_matk': 3, 'pet_macc': 1.5, 'pet_lvl': 40, 'ready_tp': 0.05}, 'show': ['pet_matk', 'pet_macc'],
-                     'how': 'Pet: Magic Atk. Bonus, magic accuracy, level.'},
+    'Ready: physical': {'pts': {'pet_att': 2, 'pet_acc': 1.5, 'pet_lvl': 40, 'pet_da': 5, 'ready_tp': 0.05, 'jug_lvl': 40, 'pet_ta': 7,
+                                  'pet_crit': 2, 'pet_str': 0.5, 'pet_dex': 0.5, 'pet_dmg': 6, 'pet_tpb': 0.05, 'pet_all': 1, 'pet_wdmg': 3}, 'show': ['pet_att', 'pet_acc'],
+                        'how': "the move's damage on your monster: the pet's level, TP bonus, attack, accuracy and double attack"},
+    'Ready: magic': {'pts': {'pet_matk': 3, 'pet_macc': 1.5, 'pet_lvl': 40, 'ready_tp': 0.05, 'jug_lvl': 40, 'pet_int': 0.3, 'pet_mdmg': 0.3, 'pet_mcrit': 1,
+                               'pet_dmg': 6, 'pet_tpb': 0.05, 'pet_all': 0.3}, 'show': ['pet_matk', 'pet_macc'],
+                     'how': "the move's damage: the pet's TP bonus, Magic Atk. Bonus and INT; magic accuracy a little"},
     'Ready recast': {'pts': {'ready_delay': 20, 'phys': 0.2, 'magic': 0.2}, 'show': ['ready_delay'], 'how': 'Ready / Sic recast down.'},
     # (points = % breath damage, about: 1 wyvern HP = 100 / (HP + 90) %, HP +10 % = that x 164, Breath+ 1 = about 0.5 %, a level = about 9 HP;
     # "Enhances effect of wyvern's breath" gives no number in its text: counted as 8/256, about 3 %, until a page gives the piece's own)
@@ -330,7 +374,7 @@ FOCUS = {
     # ninjutsu
     'Utsusemi': {'pts': {'utsu': 40, 'fast': 1, 'haste': 1, 'nin_recast': 2, 'phys': 1, 'magic': 0.5}, 'show': ['utsu', 'fast', 'phys'],
                  'how': 'Utsusemi +n (one more shadow), then recast: gear haste, and Fast Cast at half its value.'},
-    'Ninjutsu enfeeble': {'pts': {'macc': 2.5, 'nin_skill': 2, 'INT': 0.3, 'macc_skill': 2}, 'show': ['macc', 'nin_skill'],
+    'Ninjutsu enfeeble': {'pts': {'macc': 2.5, 'nin_skill': 2.5, 'INT': 0.3, 'macc_skill': 2.5}, 'show': ['macc', 'nin_skill'],
                           'how': 'Kurayami, Hojo, Aisha, Yurin, Jubaku: magic accuracy and Ninjutsu skill.'},
     'Ninjutsu damage': {'pts': {'matk': 3, 'nin_dmg': 1.5, 'mdmg': 1.5, 'INT': 1, 'macc': 1, 'nin_skill': 1}, 'show': ['matk', 'nin_dmg', 'macc'],
                         'how': 'Katon, Doton, Raiton ...: Magic Atk. Bonus, Ninjutsu damage, INT, magic accuracy; Ninjutsu skill a little.'},
@@ -349,15 +393,38 @@ FOCUS = {
                              'show': ['potency', 'received', 'MND', 'blue_skill'],
                              'how': 'Restoral (on yourself): Cure potency to 50 %, Cure received to 30 %, then MND; Blue magic skill counts here '
                                     '(2 skill = 1 HP), unlike the other blue cures.'},
-    'Blue magic: accuracy': {'pts': {'macc': 3, 'blue_skill': 1.5, 'MND': 0.3, 'INT': 0.3, 'CHR': 0.2, 'macc_skill': 2}, 'show': ['macc', 'blue_skill'],
+    'Blue magic: accuracy': {'pts': {'macc': 3, 'blue_skill': 3, 'MND': 0.3, 'INT': 0.3, 'CHR': 0.2, 'macc_skill': 3}, 'show': ['macc', 'blue_skill'],
                              'how': 'Sleep, Stun and other enfeebling blue magic: magic accuracy and Blue magic skill.'},
     'Blue magic: buffs': {'pts': {'conserve': 1, 'fast': 1, 'haste': 1, 'blue_skill': 0.3, 'phys': 1, 'magic': 1}, 'show': ['fast', 'phys'],
                           'how': 'Buff spells (Cocoon, Erratic Flutter, Mighty Guard, Battery Charge ...): duration is fixed, so a short recast (gear haste, '
                                  'Fast Cast at half) and damage taken.'},
+    # (Myrkr gives back 20 / 40 / 60 % of your max MP at 1000 / 2000 / 3000 TP and clears status ailments: max MP, and TP Bonus - 100 TP is 2 % of
+    #  max MP, which is what about 85 MP of gear gives at 2000 TP. No damage in it at all - BG Wiki Myrkr, 2026-12-29)
+    'Myrkr': {'pts': {'MP': 1, 'tp_bonus': 0.85}, 'show': ['MP', 'tp_bonus'],
+              'how': 'Myrkr gives back 20 / 40 / 60 % of your max MP at 1000 / 2000 / 3000 TP: max MP first, then TP Bonus. Your weapon stays (a new one loses your TP).'},
+    # (Death = (MP x 3 + Magic Damage, 32 at most) x Magic Atk. Bonus x dark affinity x day / weather, and eats all your MP - BG Wiki Death, 2026-12-29:
+    #  worked out in numbers(); it can be magic burst. Its other sets keep the MP up: MP lost to a swap is damage lost)
+    'Death': {'pts': {'MP': 0.2, 'matk': 1, 'dark_aff': 1, 'mdmg': 0.1, 'mbb': 1, 'mbb2': 1, 'macc': 1.5, 'dark_skill': 1.5}, 'show': ['MP', 'matk', 'dark_aff', 'mbb', 'macc'],
+              'how': 'Death hits for 3 x your MP x Magic Atk. Bonus and darkness attack (Pixie Hairpin +1, Archon Ring), more on a magic burst: MP first, then '
+                     'Magic Atk. Bonus, burst damage (40 % from gear) and magic accuracy to land it. Magic Damage gear does nothing (32 at most).'},
+    'Death: Fast Cast': {'pts': {'fast': 8, 'quick': 6, 'MP': 0.25}, 'show': ['fast', 'MP'], 'cast': ('cast_dark',),
+                         'how': 'Fast Cast for Death with your MP kept up: MP lost to a swap is damage lost.'},
+    'Death: standing': {'pts': {'MP': 1, 'refresh': 40, 'phys': 3, 'magic': 3}, 'show': ['MP', 'refresh', 'phys'],
+                        'how': 'Waiting to cast Death: your biggest MP, Refresh to fill it, then damage taken.'},
+    'Death: Drain and Aspir': {'pts': {'drain': 3, 'dark_skill': 1, 'dark_aff': 3, 'macc': 1, 'MP': 0.5}, 'show': ['drain', 'dark_skill', 'MP'],
+                               'how': 'Aspir on the way to Death: potency and Dark magic skill without losing max MP.'},
+    # (TP from a nuke = its MP cost x (Occult Acumen: the job's + the gear's) / 100 x (1 + Store TP) - BG Wiki Occult Acumen, 2026-12-29)
+    'Occult Acumen': {'pts': {'occult': 1.5, 'stp': 1.5, 'macc': 0.1}, 'show': ['occult', 'stp'],
+                      'how': 'TP from your nukes: Occult Acumen and Store TP (TP = MP cost x Occult Acumen x Store TP). The damage does not matter. Your weapon stays.'},
     'Conserve MP': {'pts': {'conserve': 6, 'phys': 0.3, 'magic': 0.3}, 'show': ['conserve'], 'how': 'Conserve MP.'},
     # abilities: the pieces that boost it (their text names it), damage taken in the rest
     'Ability': {'pts': {'ja': 60, 'jan': 0.5, 'phys': 0.4, 'magic': 0.4}, 'show': ['ja'],
                 'how': 'The gear that boosts the ability (its text names it); the other slots stay as they are.'},
+    # (Lunge / Swipe = weapon skill x runes x the ordinary magic multipliers: no Magic Damage and no INT term - BG Wiki Lunge, Swipe, 2026-12-29)
+    'Lunge': {'pts': {'matk': 3, 'mbb': 1.5, 'mbb2': 1.5, 'macc': 0.6, 'INT': 0.2, 'ja': 20}, 'show': ['matk', 'macc'],
+              'how': 'Lunge / Swipe damage: Magic Atk. Bonus, magic accuracy, then burst damage. Magic Damage gear does nothing for them.'},
+    'Vivacious Pulse': {'pts': {'div_skill': 0.6, 'ja': 25, 'phys': 0.3, 'magic': 0.3}, 'show': ['div_skill', 'ja'],
+                        'how': 'Vivacious Pulse heals half your Divine magic skill (+20 % from job points) plus half of each rune\'s own stat; Erilaz Galea takes off ailments.'},
     'Steps': {'pts': {'step_acc': 2, 'acc': 1, 'DEX': 0.3, 'ja': 30}, 'show': ['step_acc', 'acc'], 'how': 'Steps land on accuracy: Step accuracy, accuracy, then Step gear.'},
     'Violent Flourish': {'pts': {'macc': 2, 'acc': 0.8, 'CHR': 1, 'ja': 30}, 'show': ['macc', 'CHR'], 'how': 'Violent Flourish (a stun): magic accuracy and CHR.'},
     'Jump': {'pts': {'jump_tp': 0.1, 'acc': 1, 'att': 0.8, 'stp': 2, 'ja': 30, 'VIT': 0.3}, 'show': ['acc', 'att', 'jump_tp'],
@@ -372,6 +439,11 @@ FOCUS = {
 }
 # (a Geomancer's luopan-out sets: luopan.py - its damage taken to the cap, then its Regen, then yours)
 FOCUS['Luopan'] = luopan.FOCUS_ENTRY
+# Vivacious Pulse with three runes of one kind: that rune's stat x 1.5 (BG Wiki Vivacious Pulse, 2026-12-29; Tenebrae has no stat, it gives MP by Divine skill)
+RUNE_STAT = {'ignis': 'STR', 'gelus': 'DEX', 'flabra': 'VIT', 'tellus': 'AGI', 'sulpor': 'INT', 'unda': 'MND', 'lux': 'CHR'}
+for _s in RUNE_STAT.values():
+    _v = FOCUS['Vivacious Pulse']
+    FOCUS['Vivacious Pulse: ' + _s] = {'pts': dict(_v['pts'], **{_s: 1.5}), 'show': _v['show'] + [_s], 'how': _v['how']}
 for _k, _v in list(FOCUS.items()):
     _v.setdefault('caps', {})
 
@@ -397,6 +469,7 @@ LABEL = {'composure': 'Lethargy set under Composure', 'enf_dur': 'enfeebling dur
          'absorb_pot': '"Absorb" effect', 'hp': 'HP', 'HP': 'HP', 'div_skill': 'Divine skill', 'songs': 'All songs', 'song_one': "the song's own", 'song_dur': 'song duration',
          'sing': 'Singing skill', 'string': 'String instrument skill', 'wind': 'Wind instrument skill', 'snap': 'Snapshot', 'rapid': 'Rapid Shot', 'racc': 'ranged accuracy', 'ratt': 'ranged attack', 'stp': 'Store TP',
          'pr': 'Phantom Roll', 'pr_dur': 'roll duration', 'ja': 'pieces for it', 'qd': 'Quick Draw damage', 'matk': 'Magic Atk. Bonus', 'th': 'Treasure Hunter',
+         'perp': 'perpetuation cost down', 'favor': "Avatar's Favor", 'refresh': 'Refresh', 'tp_bonus': 'TP Bonus', 'MP': 'MP', 'dark_aff': 'darkness attack', 'occult': 'Occult Acumen',
          'bp1': 'Blood Pact delay', 'bp2': 'Blood Pact delay II', 'ava_att': 'avatar attack', 'ava_acc': 'avatar accuracy', 'bp_dmg': 'Blood Pact damage',
          'ava_matk': 'avatar Magic Atk. Bonus', 'ava_macc': 'avatar magic accuracy', 'smn_skill': 'Summoning skill', 'pet_att': 'pet attack', 'pet_acc': 'pet accuracy',
          'pet_matk': 'pet Magic Atk. Bonus', 'pet_macc': 'pet magic accuracy', 'ready_delay': 'Ready recast', 'geomancy': 'Geomancy +', 'geo_skill': 'Geomancy skill',
@@ -467,7 +540,7 @@ def _songish(joined, named):
 
 
 # What the file being checked says about its Bard (checked_sets / coverage read it again for every file):
-#   dummy  songs its job_post_midcast sings with the dummy set (Brooke: every Paeon -> sets.midcast.SongPlaceholder + Daurdabla)
+#   dummy  songs its job_post_midcast sings with the dummy set (every Paeon -> sets.midcast.SongPlaceholder + Daurdabla)
 #   melee  it fights: sets.engaged with gear, a Savage Blade / Rudra's / Mordant Rime set, or a weapon lock
 FILE = {'dummy': (), 'melee': False}
 _DUMMY_RX = re.compile(r'''(?:find\s*\(\s*spell\.(?:name|english)\s*,\s*|spell\.(?:name|english)\s*:\s*(?:find|contains|startswith)\s*\(\s*|'''
@@ -495,6 +568,11 @@ def note_file(loaded):
     return FILE
 
 
+def is_myrkr(path):
+    """A Myrkr set (sets.precast.WS.Myrkr): a weapon skill with no damage, so not the simulator's."""
+    return bool(re.search(r'\bws\b.*myrkr', (path or '').lower()))
+
+
 def handled_elsewhere(path, job):
     """A set wsdist, idle.py, pld.py, pup.py or magic.py already judges."""
     import doctor
@@ -505,12 +583,15 @@ def handled_elsewhere(path, job):
     low = (path or '').lower()
     if not low.startswith('sets.') or low.startswith('sets.weapons'):
         return True
+    if is_myrkr(path):
+        return False
     if ('.ws' in low or 'ws[' in low or low.startswith('sets.ws')) and '.pet.' not in low:
         return True
     if doctor.is_tp_set(path) or idle.is_idle(path) or pld.takes(path, job) or pup.is_pet_set(path, job):
         return True
     try:
-        if magic.kind_of(path, job):
+        k = magic.kind_of(path, job)
+        if k and k[1] != 'Impact':                       # (Impact is cast to lower the monster's stats, not for its damage)
             return True
     except Exception:
         pass
@@ -630,11 +711,41 @@ def ability_of(path):
     return None
 
 
+def is_avatar_set(path, job):
+    """A Summoner's standing set for when an avatar or spirit is out (sets.idle.Avatar, sets.idle.PDT.Avatar, sets.idle.Spirit ...). TPEat, Reraise ...: his own."""
+    import idle
+    w = _words(path)
+    return (job or '').upper() == 'SMN' and w[1:2] == ['idle'] and bool(set(w[2:]) & {'avatar', 'spirit', 'pet'}) and not set(w[2:]) & (set(idle.SPECIAL) | {'engaged'})
+
+
+def is_death_set(path, job):
+    """A Black Mage's sets around the spell Death (sets.midcast.Death, sets.precast.FC.Death, sets.idle.Death, sets.midcast.Drain.Death): the focus, or None.
+    (sets.buff.Death, sets.Death ... on any job: gear against being killed by one)"""
+    w = _words(path)
+    if (job or '').upper() != 'BLM' or 'death' not in w[2:]:
+        return None
+    if w[1] == 'precast' and 'fc' in w:
+        return 'Death: Fast Cast'
+    if w[1] == 'idle':
+        return 'Death: standing'
+    if w[1] == 'midcast':
+        return 'Death: Drain and Aspir' if set(w) & {'drain', 'aspir'} else 'Death'
+    return None
+
+
 def focus_for(path, job=None):
     """What a set is for (a FOCUS name), or None: the sets wsdist / idle / PLD / PUP / nukes judge, and the add-on sets for one or two items."""
     job = (job or '').upper()
     if luopan.is_luopan_set(path, job):        # (before idle.py's turn: it skips pet sets on purpose, they are judged here)
         return 'Luopan'
+    if is_avatar_set(path, job):               # (the same for a Summoner's avatar)
+        return 'Avatar out: damage taken' if set(_words(path)) & {'pdt', 'mdt', 'dt', 'meva', 'defense', 'weak'} else 'Avatar out'
+    if is_myrkr(path):
+        return 'Myrkr'
+    if is_death_set(path, job):
+        return is_death_set(path, job)
+    if _words(path)[1:2] == ['midcast'] and set(_words(path)) & {'occultacumen', 'occult'}:
+        return 'Occult Acumen'
     if handled_elsewhere(path, job):
         return None
     w = _words(path)
@@ -698,6 +809,8 @@ def focus_for(path, job=None):
                 return 'Fast cast: songs'      # (FC.Lullaby, FC["Honor March"]: Fast Cast + song casting time, one 80 % cap)
             if 'utsusemi' in joined:
                 return 'Fast cast: Utsusemi'
+            if 'ninjutsu' in joined:
+                return 'Fast cast: ninjutsu'
             if any(x in joined for x in ('enhancing', 'stoneskin')):
                 return 'Fast cast: enhancing'
             if any(x in joined for x in ('elemental', 'impact')):
@@ -713,6 +826,11 @@ def focus_for(path, job=None):
             a = (ab or '').lower()
             if a in ENMITY_JA or (job in TANK_JOBS and a in ('provoke', 'warcry', 'vallation', 'valiance', 'swordplay', 'pflug', 'liement', 'battuta')):
                 return 'Enmity'
+            if a in ('lunge', 'swipe'):
+                return 'Lunge'
+            if a == 'vivacious pulse':
+                st = next((RUNE_STAT[x] for x in rest if x in RUNE_STAT), None)
+                return 'Vivacious Pulse' + (f': {st}' if st else '')
             if a == 'charm' or 'charm' in rest:
                 return 'Charm'
             return 'Ability' if ab or len(rest) > 2 else None
@@ -740,6 +858,8 @@ def focus_for(path, job=None):
                     return 'Blood Pact: accuracy' if acc else 'Blood Pact: magic'
                 if any(x in wj for x in SMN_SKILL):
                     return 'Blood Pact: skill'
+                if 'flaming crush' in wj:
+                    return 'Blood Pact: hybrid'
                 if any(x in wj for x in SMN_PHYS):
                     return 'Blood Pact: physical'
                 return 'Blood Pact: accuracy' if acc else 'Blood Pact: magic'
@@ -778,7 +898,7 @@ def focus_for(path, job=None):
                 return 'Enfeebling (accuracy)' if f.startswith('Enfeebling') and ('resistant' in what or 'acc' in what) else f
         if 'inundation' in what:
             return 'Enfeebling (accuracy)'
-        if what == ['ninjutsu']:
+        if what in (['ninjutsu'], ['selfninjutsu']):
             return 'Spell recast'
         if rest[0] == 'bluemagic' or 'blue magic' in wj or job == 'BLU':
             if 'white wind' in wj or 'whitewind' in wj:
@@ -812,7 +932,7 @@ def focus_for(path, job=None):
             return 'Aquaveil'
         if 'phalanx' in what:
             return 'Phalanx'
-        if any(x.startswith('bar') for x in what):
+        if any(x.startswith('bar') and not x.startswith('bard') for x in what):
             return 'Barspells'
         if any(x in what for x in ('temper', 'enspell', 'enspells', 'gainspell')):
             return 'Enhancing skill'
@@ -920,7 +1040,16 @@ def stoneskin(job, sub, t):
 
 
 # real results worked out here (the rest are in real.py): the stats each stands for, whose points it takes the place of
-REAL_REPLACES = {'Stoneskin': ('ss', 'enh_skill', 'MND'), 'Recast': ('fast', 'haste')}
+REAL_REPLACES = {'Stoneskin': ('ss', 'enh_skill', 'MND'), 'Recast': ('fast', 'haste'), 'Occult Acumen': ('occult', 'stp'),
+                 'Drained': ('drain', 'dark_skill', 'dark_aff'), 'Death': ('MP', 'matk', 'dark_aff', 'mdmg', 'mbb', 'mbb2')}
+OCCULT_JOB = {'BLM': 50, 'SCH': 75, 'DRK': 125}      # (the job's own Occult Acumen at 99: TP from 100 MP)
+ELEMENTAL_CELERITY = {'BLM': 38, 'GEO': 10}          # (% off elemental magic's casting time, in the 80 % Fast Cast cap, never the recast; BLM 30 + 8 from gifts)
+NINJUTSU_CELERITY = {'NIN': 20}                      # (job points: 1 % each off ninjutsu casting time, in the same 80 % cap)
+DEATH_MP, DEATH_MAB, DEATH_BURST = 1500, 100, 56      # (a mastered Black Mage with no gear, about: MP, Magic Atk. Bonus, his own Magic Burst bonus)
+
+
+for _f in ('Blood Pact: physical', 'Blood Pact: magic', 'Blood Pact: hybrid', 'Ready: physical', 'Ready: magic'):
+    REAL_REPLACES[_f] = tuple(FOCUS[_f]['pts'])       # (pet_moves.py works the damage out from every stat these count)
 
 
 def _replaces(name):
@@ -1089,9 +1218,18 @@ def numbers(gear, focus, ctx=None):
     n['phys'], n['magic'] = pd, md
     job, sub = ctx.get('job', ''), ctx.get('sub', '')
     fb = fast_base(job, sub)
+    if focus == 'Fast cast: elemental':
+        fb = min(healing.CAP_CAST, fb + ELEMENTAL_CELERITY.get(job, 0))
+    elif focus in ('Fast cast: Utsusemi', 'Fast cast: ninjutsu'):
+        fb = min(healing.CAP_CAST, fb + NINJUTSU_CELERITY.get(job, 0))
     n['fast_job'] = fb
     n['fast'] = t.get('fast', 0) + sum(t.get(k, 0) for k in f.get('cast', ()))
     n['fast_cap'] = max(0, healing.CAP_CAST - fb)
+    # (Grimoire casting time cuts what Fast Cast leaves: with 80 % Fast Cast, -13 % is 2.6 % more of the whole cast)
+    n['grim_fast'] = round(t.get('grim_cast', 0) * (100 - min(healing.CAP_CAST, fb + n['fast'])) / 100, 2)
+    if (focus or '').startswith('Enfeebling'):      # (white enfeebles, MND, are cast under Light Arts; black ones, INT, under Dark Arts)
+        la, da = t.get('la_skill', 0), t.get('da_skill', 0)
+        n['enf_skill'] = t.get('enf_skill', 0) + (la if 'MND' in focus else da if 'INT' in focus else max(la, da))
     n['haste'] = t.get('haste', 0)
     n['enmity'] = t.get('enmity', 0) + t.get('u_enmity', 0)
     n['enmity_down'] = max(0, -t.get('enmity', 0))
@@ -1170,6 +1308,28 @@ def numbers(gear, focus, ctx=None):
         s = stoneskin(job, sub, t)
         n['ss_hp'] = s['hp']
         n['real'], n['real_value'], n['real_words'], n['real_weight'] = 'Stoneskin', s['more'], s['words'], f['pts']['ss']
+    elif focus == 'Occult Acumen':
+        rate = OCCULT_JOB.get(job, 0) + t.get('occult', 0)
+        n['real'], n['real_value'], n['real_weight'] = 'Occult Acumen', round(rate * (1 + t.get('stp', 0) / 100), 2), 1
+        n['real_words'] = f"{n['real_value']:.0f} TP from a 100 MP nuke (Occult Acumen {rate}, Store TP +{t.get('stp', 0)})"
+    elif focus in ('Drain and Aspir', 'Death: Drain and Aspir'):
+        def amount(skill):
+            return skill * 1.5 + 105 if job == 'DRK' else skill * 0.8 if skill >= 300 else skill * 2 / 3 + 40      # (Drain III; Aspir III)
+        own = magic_skill.base(job, 'dark', 404 if sub == 'SCH' else 380) or 380
+        got = amount(own + t.get('dark_skill', 0)) * (1 + t.get('drain', 0) / 100) * (1 + t.get('dark_aff', 0) / 100)
+        n['real'], n['real_value'], n['real_weight'] = 'Drained', round(100 * (got / amount(own) - 1), 2), f['pts']['drain']
+        n['real_macc'] = t.get('dark_skill', 0)
+        n['real_words'] = (f"up to {got:.0f} {'HP (Drain III)' if job == 'DRK' else 'MP (Aspir III)'} drained (Dark magic skill {own + t.get('dark_skill', 0)}, "
+                           f"potency {t.get('drain', 0):+d} %, darkness {t.get('dark_aff', 0):+d} %)")
+    elif focus == 'Death':
+        dmg = ((DEATH_MP + t.get('MP', 0)) * 3 + min(32, t.get('mdmg', 0))) * (100 + DEATH_MAB + t.get('matk', 0)) / 100 * (1 + t.get('dark_aff', 0) / 100)
+        dmg *= 1.35 * (1 + (DEATH_BURST + min(40, t.get('mbb', 0)) + t.get('mbb2', 0)) / 100)
+        n['real'], n['real_value'], n['real_weight'] = 'Death', round(dmg / 100, 2), 1
+        n['real_words'] = (f"about {round(dmg, -2):,.0f} damage on a burst before the monster's defense (MP {t.get('MP', 0):+d}, Magic Atk. Bonus {t.get('matk', 0):+d}, "
+                           f"darkness {t.get('dark_aff', 0):+d} %, burst damage {min(40, t.get('mbb', 0))} % + II {t.get('mbb2', 0)} %)")
+    elif focus in pet_moves.FOCI:
+        r = pet_moves.result(t, focus, ctx.get('pet'))
+        n['real'], n['real_value'], n['real_weight'], n['real_words'], n['pet_level'] = focus, r['value'], 1, r['words'], r['level']
     elif focus in RECAST_FOCI:
         # (the recast the gear cuts, past what the job's own Fast Cast cuts; f['pts']['haste'] points for each %, as 1 % gear haste had)
         cut = recast_cut(fb, t.get('fast', 0), t.get('haste', 0))
@@ -1217,6 +1377,7 @@ def capped(n, focus):
     c['th'] = min(n.get('th', 0), n.get('th_cap', 4))
     c['snap'] = min(n.get('snap', 0), n.get('snap_cap', snap_gear_cap()))
     c['bp1'] = min(n.get('bp1', 0), 15)
+    c['perp'] = min(n.get('perp', 0), PERP_CAP)
     c['bp2'] = min(n.get('bp2', 0), 15)
     c['potency'] = min(n.get('potency', 0), healing.CAP_POTENCY)
     c['received'] = min(n.get('received', 0), healing.CAP_RECEIVED)
@@ -1301,7 +1462,8 @@ def words(n, focus=None):
                 out.append(f"damage taken {n['phys']} % / {n['magic']} %")
             continue
         if k == 'fast':
-            out.append(f"Fast Cast {v} % of {n.get('fast_cap', 80)}" + (f" (your job gives {n['fast_job']})" if n.get('fast_job') else ''))
+            out.append(f"Fast Cast {v} % of {n.get('fast_cap', 80)}" + (f" (your job gives {n['fast_job']})" if n.get('fast_job') else '')
+                       + (f", Grimoire casting time -{n['grim_cast']} % on top" if n.get('grim_cast') else ''))
             continue
         if k == 'th':
             out.append(f"Treasure Hunter +{v} of {n.get('th_cap', 4)} from gear")
@@ -1347,6 +1509,8 @@ def advice(n, focus):
                                                                                           "); Flurry from a RDM / GEO adds more"))
     if f == 'Snapshot' and n.get('snap', 0) > cap_:
         tips.append(f"Snapshot {n['snap']} %: past {cap_} % from gear does nothing" + (" with Flurry up: the rest could be Rapid Shot" if n.get('flurry') else ''))
+    if f.startswith('Blood Pact') and n.get('pet_level') == 99:
+        tips.append('nothing in the set gives the avatar its level: Epitaph or a Sancus Sachet in the ammo slot makes it 119, far more damage than any other piece')
     if f == 'Blood Pact delay' and (n.get('bp1', 0) > 15 or n.get('bp2', 0) > 15):
         tips.append('Blood Pact delay past -15 (each kind) does nothing')
     if f == 'Songs: buff' and n.get('song_skill_cap') and n.get('song_skill', 0) > n['song_skill_cap']:
@@ -1398,6 +1562,27 @@ def _locked(cur, data):
             out.add(slot)
             out |= set(c.get('blocks') or ())
     return out
+
+
+def _put_cloak(path, cur, cands, data, notes):
+    """Impact can only be cast with a Twilight / Crepuscular Cloak on. A set for it that wears another body (or names a cloak he doesn't have)
+    gets the one he owns, put in `cur`. True when it had to be put in."""
+    if not re.search(r'\bimpact\b', (path or '').lower()) or not data:
+        return False
+    def casts(c):
+        return bool(c) and bool(re.search(r'(?:Able to cast|Enables)[^\n]*\n?[^\n]*Impact', data.text.get(c['id'], '')))
+    if casts(cur.get('body')):
+        return False
+    have = [c for c in cands if healing.fits(c, 'body') and casts(c)]
+    if not have:
+        notes.append("you have no Twilight or Crepuscular Cloak in your bags: Impact can't be cast without one")
+        return False
+    best = max(have, key=lambda c: (c['stats'].get('macc', 0), c['id']))
+    cur['body'] = best
+    for s in best.get('blocks') or ('head',):
+        cur.pop(s, None)
+    notes.append(f"this set can't cast Impact: it needs your {best['name']} on")
+    return True
 
 
 ONTOP = ('Ability', 'Treasure Hunter', 'Sneak Attack', 'Trick Attack', 'Doom')
@@ -1503,7 +1688,8 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
     if not song and focus in ('Songs: enfeeble', 'Songs: Horde Lullaby'):        # (so Lullaby + / Threnody + pieces count)
         song = enf_song_of(path)
     ctx = ctx_for(job, sub, ab if (ab and focus in ('Ability', 'Phantom Roll', 'Steps', 'Violent Flourish', 'Jump', 'Charm', 'Sneak Attack', 'Trick Attack',
-                                                      'Quick Draw: damage', 'Quick Draw: accuracy')) else None, song)
+                                                      'Quick Draw: damage', 'Quick Draw: accuracy', 'Enmity', 'Lunge')
+                                          or focus.startswith('Vivacious')) else None, song)
     if focus == 'Phantom Roll' and ab == 'Phantom Roll':
         ctx['ability'] = None
     if focus == 'Snapshot' and flurry_of(path):              # (sets.precast.RA.Flurry / .Flurry2: a set for when that buff is up)
@@ -1524,6 +1710,10 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
             notes_hit = [n for s_, n in weapons if s_ == 'range' and not cur0.get('range')]
         else:
             notes_hit = []
+    if focus in pet_moves.FOCI:                              # (the pact or Ready move the set is for)
+        ctx['pet'] = pet_moves.move_for(path, focus)
+        if not ctx['pet']['named']:
+            notes_pet = {'Ready: physical': 'a one-hit and a two-hit move', 'Ready: magic': 'Fireball'}.get(focus, ctx['pet']['name'].title())
     if focus == 'Enhancing skill':
         ctx['skill_stop'] = skill_stop(path)
     if focus.startswith('Enfeebling') and focus != 'Enfeebling (accuracy)':      # (a set for one spell whose strength has a formula: real.py)
@@ -1535,6 +1725,8 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
     notes = [f'judged for: {focus} ({FOCUS[focus]["how"]})']
     if ctx.get('hit') and locals().get('notes_hit'):
         notes.append(f"hit rate worked out with your {notes_hit[0]} (the set doesn't name a gun or bow)")
+    if focus in pet_moves.FOCI and not ctx['pet']['named']:
+        notes.append(f'a general set: judged on {notes_pet}')
     away = sorted({c['name'] for c in cur.values() if counts and c['name'] not in counts})
     if away:
         cur = {s: c for s, c in cur.items() if c['name'] not in away}
@@ -1547,11 +1739,13 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
     hk = FOCUS[focus].get('healing')
     import gs_create
     # (a Bard keeps its weapons (his report 2026-11-27): Carnwenhan's song duration +50 % is lost when fast cast puts a staff on)
-    keep_weapons = job not in gs_create.MAGES or job == 'BRD' or focus in ONTOP or focus.startswith(('Phantom', 'Quick Draw', 'Ranged', 'Snapshot', 'Steps', 'Jump'))
+    keep_weapons = job not in gs_create.MAGES or job == 'BRD' or focus in ONTOP or focus.startswith(('Phantom', 'Quick Draw', 'Ranged', 'Snapshot', 'Steps', 'Jump', 'Myrkr', 'Occult'))
     if keep is not None:                                   # (he picked the weapons the sets are made with: Gear Optimization)
         keep_weapons = keep
     if keep_weapons:
         notes.append('weapons kept: a new weapon throws away TP')
+    asked = dict(cur)
+    no_cloak = _put_cloak(path, cur, cands, data, notes)
     locked = _locked(cur, data)
     only = None
     if focus in ONTOP:                                      # (worn over your other gear: only its own slots, plus slots where a piece for the ability goes)
@@ -1584,6 +1778,10 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
     pool = useful(cands, focus, ctx)
     if {k.lower() for k in set_gear} & {'range', 'ranged'} and 'ammo' not in {k.lower() for k in set_gear}:
         pool = [c for c in pool if not healing.fits(c, 'ammo')]     # (a bow or gun in the range slot: other ammo would take it off, as idle.py does)
+    if focus == 'Snapshot' or re.search(r'precast\.RA\b', path):     # (what is shot or thrown goes with the shot: a change of ammo in precast would lose it)
+        pool = [c for c in pool if not healing.fits(c, 'ammo')]
+    elif focus.startswith('Ranged shots') or re.search(r'midcast\.RA\b', path):     # (whatever a shooting set is judged for: a Ninja's shuriken sits in the ammo slot: an orb there can't be thrown)
+        pool = [c for c in pool if not healing.fits(c, 'ammo') or c.get('skill') in (25, 26, 27)]
     spec = (focus, ctx)
     n0 = numbers(cur, focus, ctx)
     v0 = value(cur, spec)
@@ -1594,9 +1792,17 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
         best, val, now = healing.build('jobset', pool, cur, {}, job, sub, spell=spec, need=need or None, keep_weapons=keep_weapons, counts=counts, only_slots=only)
         out.update(best=best, val=val, now=now, n_best=numbers(best, focus, ctx), changes=healing.changes(cur, best, keep_weapons),
                    short=healing.shortfall(healing.totals(best), need or None))
+        # (a hooded cloak over a head piece the file names but he doesn't own: the name must go too, or it comes off / on when he gets that piece)
+        named = {str(k).lower(): str(v.get('name') if isinstance(v, dict) else v) for k, v in set_gear.items()}
+        for c in [b for b in best.values() if b] if out['changes'] else ():
+            for s in c.get('blocks') or ():
+                if named.get(s, 'empty').lower() not in ('', 'empty') and s not in out['changes']:
+                    out['changes'][s] = 'empty'
         out['main_best'] = main_value(best, spec)
         if ideas:
             out['ideas'] = upgrade_ideas(out['best'], spec, ideas, counts, only, keep_weapons, job=job)
+        if no_cloak:                                        # (without its cloak the set can't cast Impact at all: nothing now)
+            out.update(cur=asked, now=0, main_now=0, n_now=numbers(asked, focus, ctx), changes=healing.changes(asked, best, keep_weapons))
     return out
 
 

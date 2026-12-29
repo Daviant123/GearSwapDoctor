@@ -429,8 +429,87 @@ FIXES.append(('actions.py',
               '            tp_return += 95 * min(1,player.stats.get("Conserve TP",0)/100)\n',
               '            tp_return += 105 * min(1,player.stats.get("Conserve TP",0)/100) # (GearSwap Doctor: 10-200 TP averages 105)\n'))
 
+# Magic weapon skills (2026-12-29): wsdist's magic accuracy for them had no combat skill at all, so against a monster with a Magic Evasion a
+# Leaden Salute landed at 1/8 every time. LandSandBoat (scripts/globals/weaponskills.lua, combat/basic/magic_hit_rate.lua): the weapon's
+# combat skill counts, as a spell's magic skill does; an item level weapon's own skill doesn't (its Magic Accuracy skill does, main hand only).
+# The stat compared: the one the weapon skill's damage compares (BG Wiki's pages: MND for Omniscience / Garland of Bliss, AGI for Leaden
+# Salute / Trueflight / Wildfire, CHR for Primal Rend), INT for the rest. Not published anywhere for landing: at most +-30.
+FIXES.append(('actions.py',
+              '        magic_accuracy += dstat_macc \n',
+              '        _gsd_st = {"Omniscience": ("MND", "MND"), "Garland of Bliss": ("MND", "MND"), "Leaden Salute": ("AGI", "INT"), "Trueflight": ("AGI", "INT"),\n'
+              '                   "Wildfire": ("AGI", "INT"), "Primal Rend": ("CHR", "INT")}.get(ws_name) # (GearSwap Doctor: the stat its damage compares)\n'
+              '        if _gsd_st:\n'
+              '            dstat_macc = get_dstat_macc(player.stats[_gsd_st[0]], enemy.stats[_gsd_st[1]])\n'
+              '        _gsd_sk = str(player.gearset["ranged" if ws_type == "ranged" else "main"].get("Skill Type", "None")) + " Skill"\n'
+              '        magic_accuracy += player.stats.get(_gsd_sk, 0) # (GearSwap Doctor: the combat skill, without an item level gun\'s own)\n'
+              '        if ws_type == "ranged":\n'
+              '            magic_accuracy -= player.gearset["ranged"].get(_gsd_sk, 0) + player.gearset["ammo"].get(_gsd_sk, 0)\n'
+              '        magic_accuracy += dstat_macc \n'))
+# ... and they never miss (BG Wiki Elemental Weapon Skill), so their TP comes back whole; a ranged one's from the gun, not the main hand
+FIXES.append(('actions.py',
+              '            tp_return = get_tp(magic_hit_rate, mdelay, stp)\n',
+              '            tp_return = get_tp(1.0, magic_delay, stp) # (GearSwap Doctor: never misses; the weapon used)\n'))
+# Ninjutsu: INT against the monster's INT counts for landing too - nuking.py's own notes say so, the ninjutsu part never added it
+FIXES.append(('actions.py',
+              '        magic_accuracy += player.stats.get("Ninjutsu Magic Accuracy",0) + player.stats.get("Ninjutsu Skill",0)\n',
+              '        magic_accuracy += player.stats.get("Ninjutsu Magic Accuracy",0) + player.stats.get("Ninjutsu Skill",0) \\\n'
+              '            + get_dstat_macc(player.stats["INT"], enemy.stats["INT"]) # (GearSwap Doctor)\n'))
+# Scholar (BG Wiki Ebullience, Helix, Dark Arts, read 2026-12-29). Ebullience's +40 magic damage (job points) went to a stat called "Magic damage",
+# which nothing reads. A helix gets +16 damage from Dark Arts, and its merits are +10 % of its damage, not Magic Atk. Bonus +10.
+FIXES.append(('create_player.py',
+              '                self.stats["Magic damage"] = self.stats.get("Magic Damage",0) + 40 # We deal with the damage bonus from Ebullience',
+              '                self.stats["Magic Damage"] = self.stats.get("Magic Damage",0) + 40 # We deal with the damage bonus from Ebullience'))
+FIXES.append(('actions.py',
+              '                magic_attack += player.stats.get("Helix Magic Attack",0)\n',
+              '                gsd_helix = 1 + player.stats.get("Helix Magic Attack",0)/100 # (GearSwap Doctor: BG Wiki Helix, the merits are % damage)\n'))
+FIXES.append(('actions.py',
+              '            base_damage = int(v + magic_damage_stat + (dINT-window)*m) # Black Magic uses (dINT-window)*m.',
+              '            if tier=="helix":\n'
+              '                v += 16*(player.main_job=="sch") # (GearSwap Doctor: Dark Arts, BG Wiki)\n'
+              '            base_damage = int(v + magic_damage_stat + (dINT-window)*m) # Black Magic uses (dINT-window)*m.'))
+FIXES.append(('actions.py',
+              '        # print("base",damage)\n        damage = int(damage * element_magic_attack_bonus)\n        # print("orph",damage)\n        damage = int(damage * affinity)\n        # print("affinity",damage)\n        damage = int(damage * resist_state)\n        # print("res1",damage)\n        damage = int(damage * resist_rank_resist_state)\n',
+              '        # print("base",damage)\n        if tier=="helix":\n            damage = int(damage * gsd_helix)\n        damage = int(damage * element_magic_attack_bonus)\n        # print("orph",damage)\n        damage = int(damage * affinity)\n        # print("affinity",damage)\n        damage = int(damage * resist_state)\n        # print("res1",damage)\n        damage = int(damage * resist_rank_resist_state)\n'))
+# Impact's damage (BG Wiki Impact, 2026-12-29: base value 939, multiplier 2.335): wsdist had 1 as a stand-in
+FIXES.append(('actions.py',
+              '            m, v, window = 0, 0, 0\n            base_damage = 1\n',
+              '            m, v, window = 2.335, 939, 0 # (GearSwap Doctor: BG Wiki Impact)\n            base_damage = int(v + magic_damage_stat + dINT*m)\n'))
+# Damage types (BG Wiki Damage Type): a Colibri takes 25 % more from daggers and polearms, a Wivre 12.5 % less from swords and axes. The monster's
+# own list (gsd_enemies.weapon_types, in enemy.stats['Weapon Types']) multiplies each hand's pDIF by that hand's weapon.
+FIXES.append(('actions.py',
+              'from blu_spells import blu_spell_data\n',
+              'from blu_spells import blu_spell_data\n'
+              'import threading as _gsd_threading\n'
+              '_gsd_now = _gsd_threading.local()\n\n'
+              'def _gsd_types(enemy): # (GearSwap Doctor: what this monster takes from each kind of weapon)\n'
+              '    _gsd_now.types = enemy.stats.get("Weapon Types") or {}\n\n'
+              'def _gsd_typed(f):\n'
+              '    def g(attack, weapon, *a):\n'
+              '        out, m = f(attack, weapon, *a), getattr(_gsd_now, "types", {}).get(weapon, 1.0)\n'
+              '        if m == 1.0:\n'
+              '            return out\n'
+              '        if isinstance(out, tuple):\n'
+              '            return (out[0]*m,) + tuple(out[1:])\n'
+              '        p = type(out)(out*m)\n'
+              '        if hasattr(out, "crit_part"): # (its crit share goes with it)\n'
+              '            p.crit_part = out.crit_part*m\n'
+              '        return p\n'
+              '    return g\n\n'
+              'get_avg_pdif_melee, get_avg_pdif_ranged = _gsd_typed(get_avg_pdif_melee), _gsd_typed(get_avg_pdif_ranged)\n'
+              'get_pdif_melee, get_pdif_ranged = _gsd_typed(get_pdif_melee), _gsd_typed(get_pdif_ranged)\n'))
+FIXES.append(('actions.py',
+              '    enemy_defense = max(1, enemy.stats["Defense"])\n    enemy_evasion = max(1, enemy.stats["Evasion"])\n',
+              '    _gsd_types(enemy) # (GearSwap Doctor)\n'
+              '    enemy_defense = max(1, enemy.stats["Defense"])\n    enemy_evasion = max(1, enemy.stats["Evasion"])\n'))
+FIXES.append(('actions.py',
+              '        enemy_evasion = max(1, enemy.stats.get("Evasion", 1))\n',
+              '        _gsd_types(enemy) # (GearSwap Doctor)\n        enemy_evasion = max(1, enemy.stats.get("Evasion", 1))\n'))
+FIXES.append(('actions.py',
+              '    enemy_evasion = enemy.stats["Evasion"]\n',
+              '    _gsd_types(enemy) # (GearSwap Doctor: weapon skills)\n    enemy_evasion = enemy.stats["Evasion"]\n'))
 
-HELPERS = ('_gsd_pdif', '_gsd_qlims_melee', '_gsd_capped_avg')  # (defined by the first get_pdif.py fix for #4 / #17)
+
+HELPERS = ('_gsd_pdif', '_gsd_qlims_melee', '_gsd_capped_avg', '_gsd_types')  # (defined by the first get_pdif.py fix for #4 / #17)
 
 
 def apply_fixes(folder=None):

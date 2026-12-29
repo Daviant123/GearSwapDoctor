@@ -21,21 +21,32 @@ PET_RX = [(k, re.compile(rx, re.I)) for k, rx in [
     ('att', r'(?<![a-z] )(?<![a-z.])(?<!Rng\. )(?<!R\. )(?:Attack|Atk\.) ?\+(\d+)(?!\s*%)'), ('ratt', r'(?:Ranged Attack|Rng\. ?Atk\.|R\. ?Atk\.) ?\+(\d+)(?!\s*%)'),
     ('matk', r'(?:"Magic Atk\. Bonus"|"?Mag\. ?Atk\. ?Bns\.?"?|MAB) ?\+(\d+)'), ('haste', r'\bHaste ?\+(\d+)'),
     ('da', r'(?:"Double Attack"|"Dbl\. ?Atk\."|Double Attack) ?\+(\d+)'), ('ta', r'"?(?:Triple Attack|Trpl\. ?Atk\.)"? ?\+(\d+)'), ('qa', r'"?Quad(?:ruple)? Attack"? ?\+(\d+)'),
-    ('crit', r'(?:Critical hit rate|Crit\. ?hit rate) ?\+(\d+)'), ('stp', r'"Store TP" ?\+(\d+)'), ('regen', r'"?Regen"? ?\+(\d+)'), ('refresh', r'"?Refresh"? ?\+(\d+)'),
+    ('crit', r'(?<!Magic )(?:Critical hit rate|Crit\. ?hit rate) ?\+(\d+)'), ('stp', r'"Store TP" ?\+(\d+)'), ('regen', r'"?Regen"? ?\+(\d+)'), ('refresh', r'"?Refresh"? ?\+(\d+)'),
     ('regain', r'"?Regain"? ?\+(\d+)'), ('dt', r'(?<![a-z] )(?:Damage taken|DT) ?-(\d+)'), ('pdt', r'(?:Physical Damage taken|Phys\. dmg\. taken|PDT) ?-(\d+)'),
     ('mdt', r'(?:Magic Damage taken|Mag\. dmg\. taken|MDT) ?-(\d+)'), ('enmity', r'Enmity ?\+(\d+)'), ('hp', r'(?<![a-z])HP ?\+(\d+)'), ('str', r'\bSTR ?\+(\d+)'), ('dex', r'\bDEX ?\+(\d+)'),
     ('vit', r'\bVIT ?\+(\d+)'), ('int', r'\bINT ?\+(\d+)'), ('mnd', r'\bMND ?\+(\d+)'), ('lvl', r'\bLv\.? ?\+(\d+)'), ('wsd', r'Weapon Skill Damage ?\+(\d+)'), ('tpb', r'"?TP Bonus"? ?\+(\d+)'),
     ('fast', r'"Fast Cast" ?\+(\d+)'),
+    # (2026-12-29: capes' "Pet: Magic Damage+20", Fickblix's Ring "Damage+10%", Glyphic Pigaches' magic crits - read as melee crits before -, Agwu's Axe)
+    ('mdmg', r'Magic Damage ?\+(\d+)(?!\s*%)'), ('dmg', r'(?<![a-z"] )(?<![a-z"])Damage(?: dealt)? ?\+(\d+) ?%'), ('mcrit', r'Magic Critical hit rate ?\+(\d+)'),
+    ('all', r'\bAll Attr\. ?\+(\d+)'), ('wdmg', r'Melee DMG: ?\+(\d+)'),
 ]]
 # where a pet's part of the text ends
 _ENDS = re.compile(r'(?:Summoned Pet:|Sortie:|Odyssey:|\bSet:|Unity Ranking:|Latent effect|Avatar:|Wyvern:|Luopan:|Enchantment:|Reives:|Campaign:|Assault:|Salvage:|Dynamis[^:]{0,20}:|Besieged:|Nighttime:|Daytime:|Dusk[^:]{0,12}:|Dawn[^:]{0,12}:|\bOn [A-Za-z]+:)')
+# what only works in one kind of place, or now and then ("Reives: Avatar: ...", "Domain Invasion: ... Pet: Accuracy+120"): not in an everyday set
+_SPECIAL = re.compile(r'(?:Latent effect|Reives|Besieged|Domain Invasion|Campaign|Assault|Salvage|Dynamis(?: \(D\))?): .*?(?=\bSet\b[^:\n]{0,14}:|$)', re.S)
 # the master's own, for what he and the pet do together
 MASTER_RX = [(k, re.compile(rx)) for k, rx in [('m_da', r'"Double Attack" ?\+(\d+)|"Dbl\. ?Atk\." ?\+(\d+)'), ('m_ta', r'"Triple Attack" ?\+(\d+)'), ('m_stp', r'"Store TP" ?\+(\d+)')]]
 GEAR_HASTE_CAP, TANK_DT = 25, 36
 
 
+def everyday(text):
+    """The text without the parts that only work in Reives, Besieged, Dynamis ... or as a latent effect."""
+    return _SPECIAL.sub('', text or '')
+
+
 def parse(text):
     """{'pet_haste': 5, ...} from an item's text or one augment. What's after "Pet:" or "Automaton:", up to the next heading."""
+    text = everyday(text)
     out = {}
     for m in re.finditer(r'(?<!Summoned )(?:Pet|Automaton):', text):
         rest = text[m.end():]

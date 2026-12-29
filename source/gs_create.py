@@ -70,14 +70,14 @@ WS = {
     'RUN': ['Dimidiation', 'Fimbulvetr', 'Resolution'],
 }
 RX = [(k, re.compile(rx)) for k, rx in [
-    ('INT', r'\bINT ?\+(\d+)'), ('AGI', r'\bAGI ?\+(\d+)'), ('STR', r'\bSTR ?\+(\d+)'), ('DEX', r'\bDEX ?\+(\d+)'), ('matk', r'"Magic Atk\. Bonus" ?\+(\d+)|"Mag\. ?Atk\. ?Bns\." ?\+(\d+)'),
+    ('INT', r'\bINT ?\+(\d+)'), ('AGI', r'\bAGI ?\+(\d+)'), ('STR', r'\bSTR ?\+(\d+)'), ('DEX', r'\bDEX ?\+(\d+)'), ('matk', r'(?<!Elemental )"Magic Atk\. Bonus" ?\+(\d+)|"Mag\. ?Atk\. ?Bns\." ?\+(\d+)'),
     ('mdmg', r'Magic Damage ?\+(\d+)'), ('macc', r'Magic Accuracy ?\+(\d+)|Mag\. ?Acc\. ?\+(\d+)'), ('mbb', r'Magic burst damage ?\+(\d+)'), ('mbb2', r'Magic burst damage II ?\+(\d+)'),
     ('acc', r'(?<![a-z] )\bAccuracy ?\+(\d+)'), ('att', r'(?<![a-z] )\bAttack ?\+(\d+)'), ('racc', r'Ranged Accuracy ?\+(\d+)'), ('ratt', r'Ranged Attack ?\+(\d+)'), ('stp', r'"Store TP" ?\+(\d+)'),
     ('enh_skill', r'Enhancing magic skill ?\+(\d+)'), ('enh_dur', r'Enhancing magic (?:effect )?duration ?\+(\d+)'), ('enf_skill', r'Enfeebling magic skill ?\+(\d+)'), ('dark_skill', r'Dark magic skill ?\+(\d+)'),
     ('div_skill', r'Divine magic skill ?\+(\d+)'), ('ele_skill', r'Elemental magic skill ?\+(\d+)'), ('nin_skill', r'Ninjutsu skill ?\+(\d+)'), ('nin_dmg', r'Ninjutsu damage ?\+(\d+)'), ('blue_skill', r'Blue magic skill ?\+(\d+)'),
     ('sing', r'Singing skill ?\+(\d+)'), ('instr', r'(?:String|Wind) instrument skill ?\+(\d+)'), ('songs', r'All songs ?\+(\d+)'), ('song_dur', r'Song (?:effect )?duration ?\+(\d+)'), ('song_fast', r'Song spellcasting time ?-(\d+)'),
     ('geo_skill', r'Geomancy skill ?\+(\d+)'), ('geomancy', r'\bGeomancy ?\+(\d+)'), ('bell', r'Handbell skill ?\+(\d+)'), ('indi_dur', r'"?Indicolure"? (?:spell |effect )?duration ?\+(\d+)'), ('smn_skill', r'Summoning magic skill ?\+(\d+)'),
-    ('bp1', r'"?Blood Pact"? (?:ability delay|ab\. ?del\.|recast time) ?-(\d+)'), ('bp2', r'"?Blood Pact"? (?:ability delay|ab\. ?del\.|recast time) II ?-(\d+)'), ('perp', r'Avatar perpetuation cost ?-(\d+)'), ('th', r'"Treasure Hunter" ?\+(\d+)'), ('roll', r'"Phantom Roll" ?\+ ?(\d+)(?! *%)|(?<!")Phantom Roll ?\+(\d+)'),
+    ('bp1', r'"?Blood Pact"? (?:ability delay|ab\. ?del\.|recast time|recast delay) ?-(\d+)'), ('bp2', r'"?Blood Pact"? (?:ability delay|ab\. ?del\.|recast time|recast delay) II ?-(\d+)'), ('th', r'"Treasure Hunter" ?\+(\d+)'), ('roll', r'"Phantom Roll" ?\+ ?(\d+)(?! *%)|(?<!")Phantom Roll ?\+(\d+)'),
     ('qd', r'"Quick Draw" ?\+(\d+)'), ('snap', r'"Snapshot" ?\+(\d+)'), ('rapid', r'"Rapid Shot" ?\+(\d+)'), ('trueshot', r'"True Shot" ?\+(\d+)'), ('recycle', r'"Recycle" ?\+(\d+)'), ('drain', r'"Drain" and "Aspir" potency ?\+(\d+)'),
     ('dual', r'"Dual Wield" ?\+(\d+)'),
 ]]
@@ -94,6 +94,7 @@ def parse(text):
         if n:
             out[k] = n
     # an Avatar's part: SMN, and any pet that isn't an automaton (Pet: is read by pup.parse too; the names don't clash)
+    text = pup.everyday(text)
     for m in AV_RX.finditer(text):
         rest = text[m.end():]
         c = re.search(r'\bSet:|Latent effect|Unity Ranking:|Wyvern:|Automaton:|Enchantment:', rest)

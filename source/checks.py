@@ -616,7 +616,7 @@ def check(loaded, items, bags, job=None):
                             'detail': "the set asks for augments your copy doesn't have, so GearSwap leaves the slot as it was. Asked for: "
                                       + ', '.join(str(a) for a in g['augments'] if a and str(a) != 'none') + '. Yours: ' + ' / '.join(', '.join(c) for c in have)}
     # the file's own gear tests (if player.equipment.neck == "Mnbw. Whistle" then ...): the game reports the item's real name, so a
-    # misspelled one never matches and that rule never runs (Brooke's BRD Lullaby timer, 2026-11-28)
+    # misspelled one never matches and that rule never runs (a BRD's Lullaby timer, 2026-11-28)
     for name, line in equipment_tests(loaded):
         if name.lower() in SKIP_NAMES or items.find(name):
             continue

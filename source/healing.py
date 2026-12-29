@@ -375,7 +375,7 @@ def job_base(job, sub):
 
 
 # Healing Magic skill with no gear, at 99 (BG-Wiki); WHM with its job gifts. As a sub job: the level 49 numbers.
-SKILL_MAIN = {'WHM': 450, 'PLD': 373, 'RDM': 368, 'SCH': 404}
+SKILL_MAIN = {'WHM': 450, 'PLD': 373, 'RDM': 368, 'SCH': 404}      # (SCH under Light Arts; + merits, gifts, master levels: magic_skill.py)
 SKILL_SUB = {'WHM': 150, 'PLD': 139, 'RDM': 139, 'SCH': 144}
 FAST_MAIN = {'RDM': 38, 'BLU': 0}
 FAST_SUB = {'RDM': 15}
@@ -393,8 +393,10 @@ def _cure_merit(job):
 
 
 def defaults(job, sub):
+    import magic_skill
     mnd, vit, chr_ = job_base(job, sub)
-    return {'MND': mnd, 'VIT': vit, 'CHR': chr_, 'skill': max(SKILL_MAIN.get(job, 0), SKILL_SUB.get(sub, 0)), 'jp': 0,
+    own = magic_skill.base(job, 'healing', SKILL_MAIN.get(job, 0))
+    return {'MND': mnd, 'VIT': vit, 'CHR': chr_, 'skill': max(own, SKILL_SUB.get(sub, 0)), 'jp': 0,
             'waltz_jp': 0, 'target_vit': 130, 'fast': max(FAST_MAIN.get(job, 0), FAST_SUB.get(sub, 0)), 'daywx': 0,
             'sub_dnc': sub == 'DNC' and job != 'DNC', 'cure_merit': _cure_merit(job)}
 
@@ -417,6 +419,11 @@ def totals(gear):
             add(t, b)
             if b.get('potency2'):
                 t['set_bonus'] = b['potency2']
+    # (Academic's Pants "Light Arts"+24, Academic's Gown "Dark Arts"+24: magic skill while those Arts are up, and a Scholar casts these under
+    #  them - BG Wiki Light Arts / Dark Arts. Enfeebling takes either: job_sets.numbers)
+    for arts, skills in (('la_skill', ('skill', 'enh_skill', 'div_skill')), ('da_skill', ('dark_skill', 'ele_skill'))):
+        for k in skills if t.get(arts) else ():
+            t[k] = t.get(k, 0) + t[arts]
     for dur, aug in (('enh_dur', 'enh_aug'), ('enf_dur', 'enf_aug')):
         # (the duration a piece's text lists and the duration in augments ("Enh. Mag. eff. dur. +10", a Duelist's Torque) are two sums that
         #  multiply each other: +50 % listed and +40 % augmented is +110 %, not +90 % - BG Wiki Enhancing Magic / Enfeebling Magic, 2026-12-28)

@@ -425,6 +425,9 @@ def ideas(row, r, ctx, every, n=3):
     """[(slot, item name, points more)]: the pieces he doesn't own that would do the most for this set (one at a time in the best set)."""
     if row['judge'] == 'job':
         spec = (r['focus'], job_sets.ctx_for(ctx.job, ctx.sub, job_sets.ability_of(row['path']), None)) if hasattr(job_sets, 'ctx_for') else r['focus']
+        import pet_moves
+        if isinstance(spec, tuple):
+            spec[1]['pet'] = pet_moves.move_for(row['path'], r['focus'])
         try:
             return job_sets.upgrade_ideas(r['best'], spec, every, ctx.counts, None, True, n, job=ctx.job)
         except Exception:

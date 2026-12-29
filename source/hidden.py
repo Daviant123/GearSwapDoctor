@@ -60,6 +60,12 @@ SETS = {
     'dasra': {'text': ('hp+50 mp+50',), 'kind': 'all', 'need': 2, 'add': {'HP': 50, 'MP': 50}, 'words': 'HP +50 and MP +50 with both rings'},
     'serpentes': {'text': ('"cure" potency +5%',), 'kind': 'all', 'need': 2, 'add': {'potency': 5}, 'words': 'Cure potency +5 % with both pieces'},
     'alcedo': {'text': ('magic damage taken-5%',), 'kind': 'all', 'need': 2, 'add': {'mdt': 5}, 'words': 'Magic damage taken -5 % with both pieces'},
+    # Apogee +1 (BG Wiki Apogee_Attire_Set, read 2026-12-29)
+    'apogee': {'text': ('increases "blood pact" damage',), 'name': 'apo', 'kind': 'table', 'table': {2: 4, 3: 6, 4: 8, 5: 10}, 'stats': ('bp_dmg',),
+               'words': 'Blood Pact damage +4 / 6 / 8 / 10 % with 2 / 3 / 4 / 5 pieces'},
+    # Convoker's +2 and up with the Regal Belt: "Set (avatar only)" - the avatar's, not yours (BG Wiki Regal_Belt: +15 a piece)
+    'af_avatar': {'text': (), 'kind': 'step', 'per': 15, 'stats': ('ava_acc', 'ava_racc', 'ava_macc'),
+                  'words': "The avatar's Accuracy, Ranged Accuracy and Magic Accuracy +15 for each piece after the first"},
     'susurrus': {'text': ('hp+90',), 'kind': 'all', 'need': 2, 'add': {'HP': 90}, 'words': 'HP +90 with both pieces'},
 }
 MOST = 5
@@ -69,10 +75,13 @@ for _k, _s in SETS.items():
     for _t in _s['text']:
         _BY_TEXT.setdefault(_t, []).append(_k)
 _SET_RX = re.compile(r'\bSet: *(.*)$')
+_AVATAR_SET = re.compile(r'\bSet \((?:Avatar|avatar only)\): *(?:Inc|Acc)')
 
 
 def family(text, name=''):
     """The set (a key of SETS) an item's text puts it in, or None: no "Set:" line, or a set whose bonus isn't known here."""
+    if _AVATAR_SET.search(text or ''):
+        return 'af_avatar'
     m = _SET_RX.search(text or '')
     if not m:
         return None
@@ -137,6 +146,11 @@ NAMED = [
     # Moonshade Earring: Windower's res has no text for it. BG Wiki: Latent "Refresh"+1 "active when you are not engaged with an enemy; however,
     # it is not active while resting" - so it counts in idle sets (2026-11-23)
     (re.compile(r''), 'moonshade earring', {'refresh': 1}),
+    # (BG Wiki Aymur, Nirvana, read 2026-12-29: "Pet: Attack Bonus V" is +80, 'Enhances "Sic" and "Ready"' 1,000 TP in all; Nirvana's pacts +40 %.
+    #  Ferine Manoplas: FFXIAH's Beastmaster compendium)
+    (re.compile(r'Pet: Attack Bonus V'), 'aymur', {'pet_att': 80}), (re.compile(r'Enhances "Sic" and "Ready"'), 'aymur', {'ready_tp': 1000}),
+    (re.compile(r'Enhances "Sic" and "Ready"'), 'frn. manoplas +2', {'ready_tp': 500}), (re.compile(r'Enhances "Sic" and "Ready"'), 'frn. manoplas +1', {'ready_tp': 250}),
+    (re.compile(r'Increases "Blood Pact" damage'), 'nirvana', {'bp_dmg': 40}),
 ]
 
 

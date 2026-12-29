@@ -364,6 +364,10 @@ WHY.update({
     ('SCH', 'Regen'): 'Regen V is a Scholar\'s best heal: Arbatel Bonnet for potency, Arbatel Bracers with Perpetuance for duration, Musa +25 potency.',
     ('SCH', 'Fast cast'): 'Fast Cast to 80 %; "Grimoire: spellcasting time" pieces (Pedagogy Mortarboard, Academic\'s Loafers) count on top in the right Arts.',
     ('RUN', 'Phalanx'): 'Phalanx: Enhancing skill steps (500 = 35) plus Phalanx+ gear, as for a Paladin.',
+    ('RUN', 'Lunge'): 'Lunge / Swipe: Magic Atk. Bonus and magic accuracy (they can be magic burst); your weapon skill and the runes do the rest. Magic Damage '
+                      'gear does nothing for them.',
+    ('RUN', 'Vivacious Pulse'): "Vivacious Pulse heals half your Divine magic skill plus half of each rune's own stat (Ignis STR, Gelus DEX, Flabra VIT, Tellus AGI, "
+                                "Sulpor INT, Unda MND, Lux CHR); Erilaz Galea makes it take off ailments too.",
     ('RUN', 'Enmity'): 'Flash, Foil and rune abilities: enmity, with damage taken kept.',
     ('THF', 'Treasure Hunter'): 'Treasure Hunter +8 with the trait is all that counts when you tag (gear above that is wasted); it grows by itself in the fight.',
     ('THF', 'Sneak Attack'): 'Sneak Attack: DEX (Skulker\'s Armlets add to it).',
@@ -398,8 +402,13 @@ WHY.update({
     ('SMN', 'Blood Pact: physical'): "Physical pacts (Volt Strike, Predator Claws): Blood Pact damage, pet attack and accuracy, pet Double Attack for "
                                      "multi-hit pacts; Summoner's Collar +2, Indomitable / Merlinic / Helios hands, Apogee or Beckoner's boots, "
                                      "Convoker's Doublet (Glyphic once accuracy isn't needed); avatar level + everywhere it fits.",
-    ('SMN', 'Blood Pact: magic'): "Magic pacts (Meteor Strike, Thunderstorm, Flaming Crush): Blood Pact damage and pet magic attack (about 2.5 "
+    ('SMN', 'Blood Pact: magic'): "Magic pacts (Meteor Strike, Thunderstorm): Blood Pact damage and pet magic attack (about 2.5 "
                                   "magic attack is worth 1 Blood Pact damage), pet TP Bonus (Enticer's Pants), Summoner's Collar +2.",
+    ('SMN', 'Blood Pact: hybrid'): "Flaming Crush is half physical, half fire: Blood Pact damage first, then the avatar's magic attack and attack together; "
+                                   "the .Acc set for its accuracy.",
+    ('SMN', 'Avatar out'): 'With an avatar out: it costs 15 MP a tick at 99, so perpetuation cost down (14 from gear is all that counts; it never goes under 1 MP), '
+                           'Refresh, the ammo that gives its level, and Avatar\'s Favor gear; then your own damage taken.',
+    ('SMN', 'Avatar out: damage taken'): 'Staying alive with an avatar out: your damage taken to 50 %, then perpetuation cost down and Refresh.',
     ('SMN', 'Blood Pact: accuracy'): 'Pact accuracy: pet accuracy / magic accuracy, and Summoning skill above the level cap.',
     ('SMN', 'Blood Pact: skill'): 'Wards: Summoning skill - 1 to 3 minute wards last 1 s longer for every point over 300.',
     ('BST', 'Ready: physical'): "Physical Ready: pet attack and accuracy, pet TP Bonus (Aymur +1000, Nukumi Manoplas +550 to +700), pet Double "
@@ -483,7 +492,7 @@ GROUPS = {
     'blue magic': 'Blue magic (buffs, cures, accuracy)',
     'phantom roll': 'Rolls and Quick Draw', 'quick draw': 'Rolls and Quick Draw',
     'snapshot': 'Shooting', 'ranged shots': 'Shooting',
-    'songs': 'Songs', 'geocolure': 'Geomancy', 'indicolure': 'Geomancy', 'entrust': 'Geomancy', 'blood pact': 'Pets', 'ready': 'Pets',
+    'songs': 'Songs', 'geocolure': 'Geomancy', 'indicolure': 'Geomancy', 'entrust': 'Geomancy', 'blood pact': 'Pets', 'ready': 'Pets', 'avatar out': 'Pets', 'myrkr': 'Weapon skills', 'death': 'Nukes and blue magic damage', 'occult acumen': 'Nukes and blue magic damage',
     'utsusemi': 'Ninjutsu', 'ninjutsu': 'Ninjutsu',
 }
 
