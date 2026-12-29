@@ -522,6 +522,12 @@ def plan_set(names, path, gear, job, sub, owned_ids, items, index, buffs=None, w
             notes.append(f"off hand: {shield[1]['Name']} ({shield[0]}, single wield)")
     if ws and melee:
         notes = _guess_off_hand(notes, cur, weapons)
+    if ws and not melee and (cur.get('sub') or {}).get('Type') == 'Weapon' and not can_dual_wield(job, sub):
+        # (2026-12-29: a set with a knife in the off hand on RDM/WAR: the game won't hold it, the search refused every swap because of it and
+        #  the set was called the best there is)
+        notes = notes + [f"off hand {cur['sub']['Name']} left out: {job}/{sub} can't dual wield"]
+        cur = {k: v for k, v in cur.items() if k != 'sub'}
+        owned = dict(owned, sub=[])
     main = cur.get('main')
     out.update(owned=owned, cur=cur)
     if main and out['skill'] in ('Archery', 'Marksmanship') and cur.get('ranged'):
@@ -709,9 +715,9 @@ def ws_upgrades(loaded, job, sub, owned_ids, items, index, only=None, progress=N
                 continue
             owned, cur, notes, skill = plan['owned'], plan['cur'], plan['notes'], plan['skill']
             if 'main' not in cur:
-                only = W.ws_weapons_only(job, ws)
-                out.append({'set': s['path'], 'ws': ws, 'error': f"{job} can only use {ws} with {' / '.join(only)} in the main hand: none in your bags"
-                            if only else f'no {skill or "matching"} weapon {job} can use in the bags to test it with'})
+                need_w = W.ws_weapons_only(job, ws)      # (never 'only': that is which weapon skills to judge)
+                out.append({'set': s['path'], 'ws': ws, 'error': f"{job} can only use {ws} with {' / '.join(need_w)} in the main hand: none in your bags"
+                            if need_w else f'no {skill or "matching"} weapon {job} can use in the bags to test it with'})
                 continue
             req = W.dt_requirement((targets or {}).get(s['path']))
             kept = False
@@ -973,7 +979,7 @@ def idle_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, real=
     for s in todo + wanted:
         target = (targets or {}).get(s['path']) or {}
         need = need_of(target)
-        r = idle.judge(s['path'], s['gear'], job, sub, cands, counts, items, _IDLE_DATA, need=need, keep_weapons=True if target.get('main') or target.get('sub') else None)
+        r = _either_copy(s['gear'], cands, lambda cs: idle.judge(s['path'], s['gear'], job, sub, cs, counts, items, _IDLE_DATA, need=need, keep_weapons=True if target.get('main') or target.get('sub') else None))
         if stats is not None:
             stats.setdefault('judged', []).append({'set': s['path'], 'focus': r['focus'], 'now': idle.words(r['n_now'], r['base']), 'best': idle.words(r['n_best'], r['base'])})
         gain = (r['val'] - r['now']) / r['now'] * 100 if r['now'] else (100 if r['val'] > 0 else 0)
@@ -984,7 +990,7 @@ def idle_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, real=
         dtf = _dt_fields(info, req)
         dt_fix = bool(req) and not dtf.get('dt_was_met') and bool(r['changes'])
         if r['changes'] and (gain >= 1 or dt_fix):
-            changes = {k: (v['name'] if isinstance(v, dict) else v) for k, v in r['changes'].items()}
+            changes = dict(r['changes'])        # ({name, augments} when he has two different copies: the name alone lets GearSwap pick the wrong one)
             out.append(dict({'set': s['path'], 'ws': 'Idle: ' + s['path'][len('sets.'):], 'kind': 'idle', 'now': r['now'], 'best': r['val'], 'gain': round(gain, 1), 'unit': 'idle',
                              'now_text': idle.words(r['n_now'], r['base']), 'best_text': idle.words(r['n_best'], r['base']), 'changes': changes,
                              'notes': r['notes'] + ([meva_note(dtf)] if dtf.get('meva_asked') else []), 'dt_fix': dt_fix}, **dtf))
@@ -1026,12 +1032,12 @@ def pet_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, real=N
     for s in pup.checked_sets(loaded):
         target = (targets or {}).get(s['path']) or {}
         need = need_of(target)
-        r = pup.judge(s['path'], s['gear'], job, sub, cands, counts, items, _IDLE_DATA, need=need)
+        r = _either_copy(s['gear'], cands, lambda cs: pup.judge(s['path'], s['gear'], job, sub, cs, counts, items, _IDLE_DATA, need=need))
         if stats is not None:
             stats.setdefault('judged', []).append({'set': s['path'], 'focus': r['focus'], 'now': pup.words(r['n_now'], r['focus']), 'best': pup.words(r['n_best'], r['focus'])})
         gain = (r['val'] - r['now']) / r['now'] * 100 if r['now'] else (100 if r['val'] > 0 else 0)
         if r['changes'] and gain >= 1:
-            changes = {k: (v['name'] if isinstance(v, dict) else v) for k, v in r['changes'].items()}
+            changes = dict(r['changes'])        # ({name, augments} when he has two different copies: the name alone lets GearSwap pick the wrong one)
             out.append({'set': s['path'], 'ws': 'Automaton: ' + s['path'][len('sets.'):], 'kind': 'pet', 'now': r['now'], 'best': r['val'], 'gain': round(gain, 1), 'unit': 'pet',
                         'now_text': pup.words(r['n_now'], r['focus']), 'best_text': pup.words(r['n_best'], r['focus']), 'changes': changes, 'notes': r['notes'], 'dt_fix': False})
     return out
@@ -1080,14 +1086,14 @@ def pld_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, limit=
         if key in done:
             r = done[key]
         else:
-            r = done[key] = pld.judge(s['path'], s['gear'], job, sub, cands, counts, items, _IDLE_DATA, need=need, idle_hp=ihp)
+            r = done[key] = _either_copy(s['gear'], cands, lambda cs: pld.judge(s['path'], s['gear'], job, sub, cs, counts, items, _IDLE_DATA, need=need, idle_hp=ihp))
         tip = pld.advice(r['n_best'], r['focus'], ihp)
         if stats is not None:
             stats.setdefault('judged', []).append({'set': s['path'], 'focus': r['focus'], 'now': pld.words(r['n_now'], r['focus']), 'best': pld.words(r['n_best'], r['focus']), 'tip': tip})
         gain = (r['val'] - r['now']) / r['now'] * 100 if r['now'] else (100 if r['val'] > 0 else 0)
         fix = bool(need) and r.get('short_now', 0) > r['short']          # (it gets the numbers he set, even if something else costs)
         if r['changes'] and (gain >= 1 or fix):
-            changes = {k: (v['name'] if isinstance(v, dict) else v) for k, v in r['changes'].items()}
+            changes = dict(r['changes'])        # ({name, augments} when he has two different copies: the name alone lets GearSwap pick the wrong one)
             out.append({'set': s['path'], 'ws': 'Tank: ' + s['path'][len('sets.'):], 'kind': 'pld', 'now': r['now'], 'best': r['val'], 'gain': round(gain, 1), 'unit': 'pld',
                         'now_text': pld.words(r['n_now'], r['focus']), 'best_text': pld.words(r['n_best'], r['focus']), 'changes': changes,
                         'notes': r['notes'] + ([tip] if tip else []) + ([f"short of what you set by {r['short']}"] if r['short'] else []), 'dt_fix': fix})
@@ -1111,6 +1117,19 @@ def _owned_cands(loaded, job, bags, items, real=None):
     owned = [items.by_id[i] for i in seen if not (job in checks.JOBS and items.by_id[i]['jobs'] and not items.by_id[i]['jobs'] & (1 << checks.JOBS[job]))]
     healing.NATION = (bags or {}).get('_nation')
     return healing.candidates(owned, _IDLE_DATA, healing.known_augments([loaded]), real), counts
+
+
+def _either_copy(gear, cands, judge):
+    """judge(his gear) of one set. A set that only says "Telchine Gloves" while he has two different pairs: GearSwap leaves on whichever pair is
+    already worn (after a Fast Cast precast, the Fast Cast pair), so the set is judged with the other pair too and the worse of the two counts
+    (2026-12-29). Writing the pair with its augments then settles it."""
+    r = judge(cands)
+    plain = {str(g['name']).lower() for g in gear.values() if not g.get('augments')}
+    if any(c.get('copies', 1) > 1 and (c['name'].lower() in plain or str(c.get('enl')).lower() in plain) for c in cands):
+        r2 = judge(list(reversed(cands)))
+        if r2['changes'] and r2['val'] - r2['now'] > r['val'] - r['now']:
+            return r2
+    return r
 
 
 def job_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, only=None, ideas=True, progress=None, real=None):
@@ -1137,7 +1156,7 @@ def job_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, only=N
             if key in done:
                 r = done[key]
             else:
-                r = done[key] = job_sets.judge(s['path'], s['gear'], job, sub, cands, counts, items, _IDLE_DATA, need=need, ideas=every)
+                r = done[key] = _either_copy(s['gear'], cands, lambda cs: job_sets.judge(s['path'], s['gear'], job, sub, cs, counts, items, _IDLE_DATA, need=need, ideas=every))
         except Exception as e:                              # (one odd set never stops the check-up)
             if stats is not None:
                 stats.setdefault('errors', []).append(f"{s['path']}: {e}")
@@ -1155,7 +1174,7 @@ def job_upgrades(loaded, job, sub, bags, items, targets=None, stats=None, only=N
             gain = 0
         fix = bool(need) and r.get('short_now', 0) > r['short']
         if r['changes'] and (gain >= 1 or fix):
-            changes = {k: (v['name'] if isinstance(v, dict) else v) for k, v in r['changes'].items()}
+            changes = dict(r['changes'])        # ({name, augments} when he has two different copies: the name alone lets GearSwap pick the wrong one)
             out.append({'set': s['path'], 'ws': f"{r['focus']}: " + s['path'][len('sets.'):], 'kind': 'jobset', 'now': r['now'], 'best': r['val'], 'gain': round(gain, 1),
                         'unit': 'jobset', 'focus': r['focus'], 'now_text': job_sets.say(r['n_now'], r['focus']), 'best_text': job_sets.say(r['n_best'], r['focus']),
                         'changes': changes, 'notes': r['notes'] + ([tip] if tip else []) + ([idea] if idea else []) +

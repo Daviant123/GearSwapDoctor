@@ -22,6 +22,7 @@ Formulas and caps: RESEARCH.md, "Healing" (BG-Wiki Cure Formula, Cure Potency, W
 import math
 import os
 import re
+import stat_words
 
 import checks
 
@@ -93,7 +94,7 @@ KINDS = {
                'how': 'Chance to remove Doom: (10 + skill / 30) x (1 + Cursna gear / 100). "Verification needed" on the wiki: good for '
                       'comparing sets.'},
     'regen': {'title': 'Regen', 'spells': [], 'unit': '',
-              'how': 'Regen potency first, then Regen duration, then enhancing haste. The exact HP per tick is not well known.'},
+              'how': 'HP healed over the whole Regen: Regen potency, times how long it lasts (Regen duration seconds, enhancing duration %).'},
     'waltz': {'title': 'Waltz', 'spells': ['Curing Waltz IV', 'Curing Waltz V', 'Curing Waltz III', 'Curing Waltz II', 'Curing Waltz',
                                            'Divine Waltz II', 'Divine Waltz'], 'unit': 'HP',
               'how': 'HP healed: Waltz potency up to 50 %, then your CHR. The target\'s VIT counts too. Half as much from CHR on a /DNC.'},
@@ -126,7 +127,7 @@ ENMITY_RX = re.compile(r'Enmity ?([+\-]\d+)')
 # what doesn't count: a set bonus, Unity, a latent effect, a pet's or a place's bonus.
 # "Luopan:" too (2026-12-24): Idris' "Luopan: Damage taken -25%" and Bagua Sandals' / Azimuth Hood's "Luopan: "Regen"" are the Geomancer's luopan's,
 # not yours - before this every idle / job set counted Idris as -25 % of YOUR damage taken and the luopan Regen as your Regen
-CUT_RX = re.compile(r'(?:\bSet:|Unity Ranking:|Latent effect|Pet:|Luopan:|Avatar:|Wyvern:|Automaton:|Enchantment:|Reives:|Campaign:|Assault:|'
+CUT_RX = re.compile(r'(?:\bSet:|Unity [Rr]anking:|Latent [Ee]ffect|Pet:|Luopan:|Avatar:|Wyvern:|Automaton:|Enchantment:|Reives:|Campaign:|Assault:|'
                     r'Salvage:|Dynamis[^:]{0,20}:|Besieged:|Nighttime:|Daytime:|Dusk[^:]{0,12}:|Dawn[^:]{0,12}:|\bOn [A-Za-z]+:)')
 
 MP_RX = re.compile(r'"Cure" MP consumed \+(\d+)')
@@ -136,6 +137,13 @@ CITIZEN_RX = re.compile(r"Citizen of ([A-Za-z' ]+?):")
 NATION = None
 # a latent Refresh (Fucho-no-Obi: only when MP is under half): not counted, but kept so an idle check-up can say so
 LATENT_REFRESH_RX = re.compile(r'Latent effect: "Refresh" ?\+(\d+)')
+
+
+def own(text):
+    """The part of an item's text (or one augment) that always counts for the wearer."""
+    text = stat_words.wearer(text or '')
+    m = CUT_RX.search(text)
+    return text[:m.start()] if m else text
 
 
 def citizen_of(text):
@@ -153,9 +161,7 @@ def parse_text(text):
     c = CITIZEN_RX.search(text)
     if c:
         text = text[:c.start()] + (text[c.end():] if NATION and NATION.lower() == c.group(1).lower() else '')
-    m = CUT_RX.search(text)
-    if m:
-        text = text[:m.start()]
+    text = own(text)
     for k, rx in STAT_RX:
         n = sum(int(x) for x in rx.findall(text))
         if n:
@@ -190,8 +196,7 @@ MAGIC_SKILLS = ('skill', 'enh_skill', 'enf_skill', 'dark_skill', 'div_skill', 'e
 
 def all_skills(text):
     """{every magic skill: n} for a text that raises them all."""
-    m = CUT_RX.search(text or '')
-    n = sum(int(x) for x in ALL_SKILLS_RX.findall((text or '')[:m.start()] if m else (text or '')))
+    n = sum(int(x) for x in ALL_SKILLS_RX.findall(own(text)))
     return {k: n for k in MAGIC_SKILLS} if n else {}
 
 
@@ -219,7 +224,10 @@ TWO_HANDED = {4, 6, 7, 8, 10, 12}       # great sword, great axe, scythe, polear
 
 def candidate(it, data, augments=None):
     """An item as the set builder sees it."""
-    st = parse_text(data.text.get(it['id'], ''))
+    import stat_words
+    raw = data.text.get(it['id'], '')
+    text = stat_words.text(raw)             # (every stat spelled the long way: "Mag. Eva.+", "Enfeebling Magic effect" ... were read as nothing)
+    st = parse_text(text)
     if 'cursna_unknown' in st:
         n = CURSNA_VALUE.get(it['en'].lower()) or CURSNA_VALUE.get(it['enl'].lower()) or 10
         st.pop('cursna_unknown')
@@ -227,18 +235,19 @@ def candidate(it, data, augments=None):
     import gs_create
     import pld
     import pup
-    add(st, pup.parse(data.text.get(it['id'], '')))         # (what it gives a pet)
-    add(st, gs_create.parse(data.text.get(it['id'], '')))   # (the rest a new file's sets ask for)
-    add(st, pld.parse(data.text.get(it['id'], '')))         # (a tank's: Phalanx, enmity kept when hit ...)
+    add(st, pup.parse(text))         # (what it gives a pet)
+    add(st, gs_create.parse(text))   # (the rest a new file's sets ask for)
+    add(st, pld.parse(text))         # (a tank's: Phalanx, enmity kept when hit ...)
     import job_sets
-    add(st, job_sets.parse(data.text.get(it['id'], '')))    # (every job's sets: rolls, casting times, Stoneskin ...)
-    add(st, all_skills(data.text.get(it['id'], '')))
+    add(st, job_sets.parse(text))    # (every job's sets: rolls, casting times, Stoneskin ...)
+    add(st, all_skills(text))
     if it['en'].lower() in job_sets.FAST_NAMED and st.get('fast') == 2:
         st['fast'] = job_sets.FAST_NAMED[it['en'].lower()]
     if it['en'].lower() in job_sets.SS_NAMED and not st.get('ss'):      # ('Enhances "Stoneskin" effect': Siegel Sash, Earthcry Earring ...)
         st['ss'] = job_sets.SS_NAMED[it['en'].lower()]
-    quoted = job_sets.quoted(data.text.get(it['id'], ''))   # (the abilities its text names: "Chain Affinity"+24, Enhances "Diffusion" effect)
-    for a in augments or []:
+    quoted = job_sets.quoted(text)   # (the abilities its text names: "Chain Affinity"+24, Enhances "Diffusion" effect)
+    import rank_lines
+    for a in rank_lines.read((it['en'], it['enl']), augments):      # ("Path: A" / "Rank: 15" written out, short augment words made long)
         add(st, parse_text(str(a)))
         add(st, pup.parse(str(a)))
         add(st, gs_create.parse(str(a)))
@@ -248,7 +257,6 @@ def candidate(it, data, augments=None):
         for k, v in job_sets.quoted(str(a)).items():
             quoted[k] = max(quoted.get(k, 0), v)
     info = data.info.get(it['id'], {})
-    text = data.text.get(it['id'], '')
     import hidden
     for k, v in hidden.named(text, it['en'], it['id']).items():       # (a number the text hides: Carnwenhan's song duration ...)
         st.setdefault(k, v)
@@ -409,6 +417,11 @@ def totals(gear):
             add(t, b)
             if b.get('potency2'):
                 t['set_bonus'] = b['potency2']
+    for dur, aug in (('enh_dur', 'enh_aug'), ('enf_dur', 'enf_aug')):
+        # (the duration a piece's text lists and the duration in augments ("Enh. Mag. eff. dur. +10", a Duelist's Torque) are two sums that
+        #  multiply each other: +50 % listed and +40 % augmented is +110 %, not +90 % - BG Wiki Enhancing Magic / Enfeebling Magic, 2026-12-28)
+        if t.get(aug):
+            t[dur] = round(100 * ((1 + (t[dur] - t[aug]) / 100) * (1 + t[aug] / 100) - 1))
     return t
 
 
@@ -482,7 +495,7 @@ def evaluate(kind, gear, base, spell=None, solace=False):
     elif kind == 'cursna':
         v = round(cursna_rate(t, base), 1)
     elif kind == 'regen':
-        v = t.get('regen_potency', 0) + t.get('regen_duration', 0) / 100
+        v = regen_total(t)
     elif kind == 'idle':
         import idle
         v = idle.value(gear, spell, base)
@@ -501,6 +514,17 @@ def evaluate(kind, gear, base, spell=None, solace=False):
     else:
         raise ValueError(kind)
     return v, t
+
+
+REGEN_SECONDS = 60                     # (how long a Regen lasts with no gear; Regen I a little longer)
+
+
+def regen_total(t):
+    """How much more HP a Regen gives over its whole time with this gear (%): potency gear raises each tick, "Regen" duration adds seconds and
+    enhancing duration multiplies them (BG Wiki Enhancing Magic). Before 2.73 enhancing duration counted for nothing here, so a Red Mage's Regen
+    set was never better with Telchine / Lethargy pieces."""
+    more = (1 + t.get('regen_potency', 0) / 100) * (REGEN_SECONDS + t.get('regen_duration', 0)) / REGEN_SECONDS * (1 + t.get('enh_dur', 0) / 100)
+    return round(100 * (more - 1), 1)
 
 
 def _ties(kind, t, base):
@@ -926,7 +950,7 @@ def fmt_value(kind, v):
     if kind in ('cure', 'curaga', 'selfcure', 'waltz'):
         return f'{v} HP'
     if kind == 'regen':
-        return f'potency +{int(v)}%, duration +{round((v - int(v)) * 100)}'
+        return f'+{v:g}% HP healed in all'
     return f'{v}%'
 
 
@@ -1001,7 +1025,7 @@ def describe(kind, t, base, value, spell=None):
     if kind == 'cursna':
         out.append(f"Doom removal about {value}%  (Cursna gear +{t.get('cursna', 0)}, Healing skill {base['skill'] + t.get('skill', 0)})")
     if kind == 'regen':
-        out.append(f"Regen potency +{t.get('regen_potency', 0)}%   Regen duration +{t.get('regen_duration', 0)}")
+        out.append(f"Regen potency +{t.get('regen_potency', 0)}%   Regen duration +{t.get('regen_duration', 0)} s   enhancing duration +{t.get('enh_dur', 0)}%")
     if kind == 'waltz':
         out.append(cap('Waltz potency', t.get('waltz', 0), CAP_WALTZ))
         out.append(f"CHR {base['CHR'] + t.get('CHR', 0)}")

@@ -312,7 +312,8 @@ def _augs_of(t, all_bags=False):
     out = {}
     if t is None or t.augs is None:
         return out
-    for bag, items in t.augs.items():
+    # (in GearSwap's bag order: inventory, wardrobe, wardrobe 2 ... Lua hands them out in any order, so 'the first copy' was a different one each time, 2026-12-29)
+    for bag, items in sorted(t.augs.items(), key=lambda b: (str(b[0]) not in EQUIP_BAGS, str(b[0]))):
         if (str(bag) not in EQUIP_BAGS and not all_bags) or not items:
             continue
         for iid, copies in items.items():
@@ -522,6 +523,26 @@ def extra_end_hint(loaded):
     return ''
 
 
+def _same_augment(s):
+    """An augment as GearSwap compares it (libs/extdata.lua compare_augments): small letters, only letters, numbers, - and , count."""
+    return re.sub(r'[^a-z0-9,-]', '', str(s).lower())
+
+
+def augment_mismatch(ids, goal):
+    """His copies' augments [[...], ...] when no copy has every augment the set asks for (GearSwap then equips nothing in that slot), else None.
+    None too when it can't be known: no augments saved for the item, or a copy Steward couldn't read."""
+    want = [_same_augment(a) for a in goal if a and str(a) != 'none']
+    if not want or any(str(a).startswith('System:') for a in goal) or any(i in LAST_UNREAD for i in ids):
+        return None
+    have = []
+    for c in (c for i in ids for c in LAST_AUGS.get(i, [])):
+        if c not in have:
+            have.append(c)
+    if not have or any(all(w in [_same_augment(a) for a in c] for w in want) for c in have):
+        return None
+    return have
+
+
 def check(loaded, items, bags, job=None):
     """Problems in one loaded file: [{kind, item, slot, sets: [paths], detail, fix}] - one entry per item and problem."""
     from gs_loader import SLOTS
@@ -582,6 +603,18 @@ def check(loaded, items, bags, job=None):
                 elif not (locs & EQUIP_BAGS):
                     add('stored', name, slot, s['path'], 'is in ' + ', '.join(sorted(locs)) +
                         " - GearSwap can only equip from the inventory or a Mog Wardrobe")
+                elif g.get('augments'):
+                    have = augment_mismatch([it['id'] for it in found if it['id'] in where], g['augments'])
+                    if have:
+                        # (the fix: the plain name for the one copy he owns, else the copy with most of what the set asked for)
+                        want = {_same_augment(a) for a in g['augments']}
+                        mine = max(have, key=lambda c: len(want & {_same_augment(a) for a in c}))
+                        put = name if len(have) == 1 else {'name': name, 'augments': list(mine)}
+                        problems[('augment', name.lower(), slot, s['path'])] = {
+                            'kind': 'augment', 'item': name, 'slot': slot, 'sets': [s['path']], 'edit': ('slots', s['path'], {slot: put}),
+                            'fix': 'your own copy (' + ', '.join(mine) + ')',
+                            'detail': "the set asks for augments your copy doesn't have, so GearSwap leaves the slot as it was. Asked for: "
+                                      + ', '.join(str(a) for a in g['augments'] if a and str(a) != 'none') + '. Yours: ' + ' / '.join(', '.join(c) for c in have)}
     # the file's own gear tests (if player.equipment.neck == "Mnbw. Whistle" then ...): the game reports the item's real name, so a
     # misspelled one never matches and that rule never runs (Brooke's BRD Lullaby timer, 2026-11-28)
     for name, line in equipment_tests(loaded):
@@ -590,7 +623,7 @@ def check(loaded, items, bags, job=None):
         close = closest_name(items, name)
         add('unknown', name, '', f'a gear test in the file (line {line})',
             "isn't an item, so the file's test for it never matches" + (f" - did you mean {close}?" if close else ''), fix=close)
-    order = {'broken': 0, 'unknown': 1, 'slot': 2, 'job': 3, 'missing': 4, 'stored': 5}   # ('setname' / 'ammo': doctor.py adds them)
+    order = {'broken': 0, 'unknown': 1, 'slot': 2, 'job': 3, 'missing': 4, 'stored': 5, 'augment': 6}   # ('setname' / 'ammo': doctor.py adds them)
     return sorted(problems.values(), key=lambda p: (order[p['kind']], p['item'].lower()))
 
 

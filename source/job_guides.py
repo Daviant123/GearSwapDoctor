@@ -312,11 +312,11 @@ WHY = {
     ('RDM', 'Enhancing duration'): ("Haste II, Flurry II, Refresh, Regen, Protect, Shell scale with duration, not skill: \"Enhancing magic duration\" pieces "
                                     "(Telchine augments, Sucellos's Cape, Colada). Augmented % multiply: +25 % and an augmented +25 % = +56 %. On others: "
                                     "Composure with Lethargy pieces."),
-    ('RDM', 'Enhancing skill'): 'Temper II and Enspells keep growing with Enhancing skill (no cap). Barspells and Phalanx stop at 500.',
+    ('RDM', 'Enhancing skill'): 'Temper II grows to 700 Enhancing skill (Triple Attack 40 %), Enspells keep growing. Gain spells, Barspells and Phalanx stop at 500.',
     ('RDM', 'Refresh (cast)'): '"Refresh" potency (Atrophy Tabard +4: +2) first, then duration.',
     ('RDM', 'Stoneskin'): ("Stoneskin = Enhancing skill + 3 x MND - 190, up to 350 (475 with Stoneskin+ gear). A Red Mage caps skill and MND by itself, "
                            "so Stoneskin+ gear is what's left."),
-    ('RDM', 'Aquaveil'): 'Aquaveil blocks interruptions: 2 at 355 skill; Aquaveil+ gear adds more.',
+    ('RDM', 'Aquaveil'): 'Aquaveil blocks interruptions: 1 hit, 2 from 301 Enhancing skill, 3 from 501; Aquaveil+ gear adds more.',
     ('RDM', 'Fast cast'): "Fast Cast stops at 80 %; a Red Mage has 38 % of its own, so 42 % from gear is enough (Atrophy Chapeau +4 is the strongest piece).",
     ('COR', 'Phantom Roll'): ("Only your highest \"Phantom Roll +n\" piece counts (Rostam path C +8; Barataria, Merirosvo, Regal Necklace don't add up). Then "
                               "roll duration (Lanun Tricorne, Compensator, Camulus's Mantle, Chasseur's Gants, Regal Necklace) and the roll's own piece. "
@@ -509,7 +509,7 @@ WANTED = {
             ('sets.midcast["Enhancing Magic"]', 'Enhancing duration', 'any enhancing spell without its own set'),
             ('sets.midcast["Frazzle III"]', 'Enfeebling (skill)', 'Frazzle III: Enfeebling skill to 625'),
             ('sets.midcast["Distract III"]', 'Enfeebling (skill)', 'Distract III: Enfeebling skill to 610'),
-            ('sets.midcast["Temper II"]', 'Enhancing skill', 'Temper II: Enhancing skill, no cap'),
+            ('sets.midcast["Temper II"]', 'Enhancing skill', 'Temper II: Enhancing skill to 700'),
             ('sets.midcast.Stoneskin', 'Stoneskin', 'Stoneskin+ gear'),
             ('sets.midcast.Aquaveil', 'Aquaveil', 'Aquaveil+ gear'),
             ('sets.midcast.Phalanx', 'Phalanx', 'Phalanx+ gear'),

@@ -87,8 +87,7 @@ BP_DMG_RX = re.compile(r'"?Blood Pact"? (?:ability )?(?:damage|Dmg\.?) ?\+ ?(\d+
 
 def parse(text):
     """{stat: value} for what isn't in healing.parse_text: the master's part of an item's text or an augment."""
-    cut = healing.CUT_RX.search(text)
-    own = text[:cut.start()] if cut else text
+    own = healing.own(text)
     out = {}
     for k, rx in RX:
         n = sum(int(y) for x in rx.findall(own) for y in (x if isinstance(x, tuple) else (x,)) if y)

@@ -11,7 +11,7 @@ gsd.job = {
     modes = {CastingMode = {'Normal', 'Resistant'}, IdleMode = {'Normal', 'DT', 'Refresh'}},
 }
 
-local SKILL_ENF = {['Distract III'] = true, ['Frazzle III'] = true, ['Poison II'] = true}
+local SKILL_ENF = {Distract = true, ['Distract II'] = true, ['Distract III'] = true, ['Frazzle III'] = true, ['Poison II'] = true}
 local SKILL_ENH = {Temper = true, ['Temper II'] = true, Phalanx = true, ['Phalanx II'] = true}
 
 function gsd.job.spell_map(spell, map)

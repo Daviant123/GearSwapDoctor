@@ -111,16 +111,30 @@ RANK_BONUS = {"150%": 1.5, "130%": 1.15, "115%": 0.85, "100%": 0.60, "85%": 0.50
 STORM_ELEMENT = {k: v for v, k in STORM_OF.items()}
 
 
+# a blue spell only bursts under Burst Affinity (or Azure Lore), and that ability changes the numbers too (BG Wiki Burst Affinity, 2026-12-29):
+# the spell's stat share counts twice, plus the gear's percentage of it (Hashishin Basmak +3 x2.21, Assimilator's Shalwar +3 x2.16); 20 job
+# points add 40 damage. The 550 job point gift: the stats a blue spell uses count 5 % more, always.
+BURST_AFFINITY_JP = 40
+BLUE_GIFT = 1.05
+
+
+def blue_wsc(st, wsc, burst=False):
+    """The stat share of a blue spell's base damage."""
+    share = sum(int(st.get(k, 0) * BLUE_GIFT) * v for k, v in wsc.items())
+    return share * (2 + st.get('Burst Affinity', 0) / 100) if burst else share
+
+
 def blue_cast(player, enemy, spell_name, input_metric='Damage dealt'):
     """One magical blue spell's average damage, as wsdist's cast_spell gives it: (damage, [damage, TP back, 1])."""
     import nuking
     ftp, wsc, dint_m, element, mp = BLUE[spell_name]
     st, es = player.stats, enemy.stats
     dint = max(0, st.get('INT', 0) - es.get('INT', 0))
-    base = int(ftp * sum(st.get(k, 0) * v for k, v in wsc.items()) + dint_m * dint + st.get('Magic Damage', 0))
+    bursting = bool(player.abilities.get('Magic Burst'))
+    base = int(ftp * blue_wsc(st, wsc, bursting) + dint_m * dint + st.get('Magic Damage', 0)) + (BURST_AFFINITY_JP if bursting else 0)
     macc = st.get('Magic Accuracy', 0) + st.get('main Magic Accuracy Skill', 0) + st.get('Blue Magic Skill', 0)         + nuking.get_dstat_macc(st.get('INT', 0), es.get('INT', 0))
     burst, bonus = 1.0, 1.0
-    if player.abilities.get('Magic Burst'):
+    if bursting:
         macc += 100 + st.get('Magic Burst Accuracy', 0)
         rank = player.abilities.get('Enemy Resist Rank', '100%')
         up = RANKS[max(0, RANKS.index(rank) - 1)] if rank in RANKS else '115%'          # (a burst lowers the resist rank one step)

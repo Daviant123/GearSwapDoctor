@@ -48,6 +48,10 @@ SETS = {
     'ryuo': {'text': ('increases attack',), 'name': 'ryuo', 'kind': 'each', 'per': 10, 'stats': ('att',), 'words': 'Attack +10 for each piece (two or more)'},
     'lustratio': {'text': ('increases weapon skill damage',), 'name': 'lustr', 'kind': 'each', 'per': 2, 'stats': ('wsd',),
                   'words': 'Weapon skill damage +2 % for each piece (two or more)'},
+    # Lethargy (Red Mage empyrean, every quality together): "Augments Composure" - under Composure the enhancing magic you put on OTHERS and your
+    # enfeebling magic last longer, times this on top of all duration gear (BG Wiki Composure / Lethargy Attire Set, read 2026-12-28)
+    'lethargy': {'text': ('augments "composure"',), 'kind': 'table', 'table': {2: 10, 3: 20, 4: 35, 5: 50}, 'stats': ('composure',),
+                 'words': 'Under Composure: enhancing magic on others and enfeebling magic +10 / 20 / 35 / 50 % duration with 2 / 3 / 4 / 5 pieces'},
     # pairs: the text gives the numbers, for both pieces together
     'bladeborn': {'text': ('"double attack"+7%',), 'kind': 'all', 'need': 2, 'add': {'da': 7}, 'words': 'Double Attack +7 % with both earrings'},
     'lifestorm': {'text': ('magic accuracy+12',), 'kind': 'all', 'need': 2, 'add': {'macc': 12}, 'words': 'Magic Accuracy +12 with both earrings'},
@@ -89,6 +93,8 @@ def value(key, n):
         return dict(s['add']) if n >= s['need'] else {}
     if n < 2:
         return {}
+    if s['kind'] == 'table':
+        return {k: s['table'][n] for k in s['stats']}
     v = s['per'] * (n - 1 if s['kind'] == 'step' else n)
     return {k: v for k in s['stats']}
 

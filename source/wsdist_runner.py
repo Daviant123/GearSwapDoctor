@@ -9,8 +9,10 @@ one marked in wsdist as the usual one is assumed (the report says so).
 import contextlib
 import checks  # noqa: E402
 import io
+import item_fixes
 import os
 import re
+import stat_words
 import sys
 import threading
 import zlib
@@ -409,7 +411,7 @@ def gear_index():
         out = {}
         for e in g.all_gear.values():
             out.setdefault(e['Name'].lower(), []).append(e)
-        _GIDX = out
+        _GIDX = item_fixes.apply(out)              # (numbers wsdist has wrong: the game's own)
     return _GIDX
 
 
@@ -568,9 +570,9 @@ def augment_stats(augments):
     path and the rank are not the wearer's stats."""
     out = {}
     for a in augments or ():
-        a = str(a)
-        if a.lower().startswith(('pet:', 'path:', 'rank:', 'avatar:', 'wyvern:', 'automaton:')):
+        if str(a).lower().startswith(('pet:', 'path:', 'rank:', 'avatar:', 'wyvern:', 'automaton:')):
             continue
+        a = stat_words.words(a)                 # ("Mag. Acc+20 /Mag. Dmg.+20": its magic accuracy was lost, 2026-12-29)
         for w, to in _AUG_WORDS:
             a = a.replace(w, to)
         for k, v in text_stats(a).items():
@@ -664,7 +666,7 @@ def _own_text_stats(text, latent=False):
 
 
 # "Wind Elemental" then "Magic Atk. Bonus"+11 (one line or two) in an item's text: that element's spells only (wsdist's names on the right)
-_ELEMENT_MAB = re.compile(r'\b(Fire|Ice|Wind|Earth|Lightning|Thunder|Water|Light|Dark) Elemental\s*"Magic Atk\. Bonus"\s*([+-]\d+)')
+_ELEMENT_MAB = re.compile(r'\b(Fire|Ice|Wind|Earth|Lightning|Thunder|Water|Light|Dark) [Ee]lemental\s*(?:"Magic Atk\. Bonus"|Magic Attack)\s*([+-]\d+)')
 _ELEMENT_NAME = {'Lightning': 'Thunder'}
 
 # BG Wiki's rank tables (2026-12-19, the item pages read in full) for pieces wsdist lists at one rank only: what the ranks add at each rank.
@@ -1748,6 +1750,19 @@ def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', m
                                                check, dict(first), rp, rm, 'Damage dealt', False, 0)
             except UnboundLocalError:                                  # (the same)
                 best = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(first), buffs=stats, abilities=abilities)
+                if not req:
+                    # (a bare slot with one owned choice: wsdist puts it on before it starts and then finds nothing "better", so put it on here)
+                    gs, top = dict(first), act.average_ws(best, enemy, ws, tp, ws_type(ws), 'Damage dealt')[1][0]
+                    for slot in check:
+                        for e in check[slot]:
+                            if _name(e) == 'Empty' or slot in ('main', 'sub', 'ranged') or _name(gs[slot]) != 'Empty' or job.lower() not in e.get('Jobs', ()):
+                                continue
+                            if slot in _PARTNER and _name(gs[_PARTNER[slot]]) == _name(e):
+                                continue
+                            p = cp.create_player(job.lower(), sub.lower(), ml, gearset=dict(gs, **{slot: e}), buffs=stats, abilities=abilities)
+                            d = act.average_ws(p, enemy, ws, tp, ws_type(ws), 'Damage dealt')[1][0]
+                            if d > top:
+                                gs[slot], top, best = e, d, p
             after = act.average_ws(best, enemy, ws, tp, ws_type(ws), 'Damage dealt')
 
             def score(p):
@@ -1846,13 +1861,13 @@ _TEXT_STATS = [
     (r'\bSTR([+-]\d+)', 'STR'), (r'\bDEX([+-]\d+)', 'DEX'), (r'\bVIT([+-]\d+)', 'VIT'), (r'\bAGI([+-]\d+)', 'AGI'),
     (r'\bINT([+-]\d+)', 'INT'), (r'\bMND([+-]\d+)', 'MND'), (r'\bCHR([+-]\d+)', 'CHR'),
     # (Accuracy: not Ranged / Magic, nor Weapon Skill Accuracy or "Barrage" Accuracy - 2026-11-29)
-    (r'(?<!Ranged )(?<!Magic )(?<!Skill )(?<!skill )(?<!" )\bAccuracy([+-]\d+)', 'Accuracy'), (r'(?<!Ranged )(?<!Magic )\bAttack([+-]\d+)', 'Attack'),
+    (r'(?<!Ranged )(?<!Magic )(?<!Skill )(?<!skill )(?<!" )\bAccuracy([+-]\d+)', 'Accuracy'), (r'(?<!Ranged )(?<!Magic )(?<!" )\bAttack([+-]\d+)', 'Attack'),
     (r'Ranged Accuracy([+-]\d+)', 'Ranged Accuracy'), (r'Ranged Attack([+-]\d+)', 'Ranged Attack'),
     (r'Magic Accuracy([+-]\d+)', 'Magic Accuracy'), (r'"Magic Atk\. Bonus"([+-]\d+)', 'Magic Attack'), (r'Magic Damage([+-]\d+)', 'Magic Damage'),
-    (r'"Store TP"([+-]\d+)', 'Store TP'), (r'"TP Bonus"([+-]\d+)', 'TP Bonus'), (r'(?<!")\bTP Bonus ?([+-]\d+)', 'TP Bonus'),(r'"Double Attack"([+-]\d+)', 'DA'),
+    (r'"Store TP"([+-]\d+)', 'Store TP'), (r'"TP Bonus"([+-]\d+)', 'TP Bonus'), (r'(?<!")(?<!" )(?<!Jumps )\bTP Bonus ?([+-]\d+)', 'TP Bonus'),(r'"Double Attack"([+-]\d+)', 'DA'),
     (r'"Triple Attack"([+-]\d+)', 'TA'), (r'"?Quad(?:ruple|\.)? ?(?:Attack|Atk\.)"? ?([+-]\d+)', 'QA'),(r'"Dual Wield"([+-]\d+)', 'Dual Wield'), (r'"Subtle Blow" ?([+-]\d+)', 'Subtle Blow'),
-    (r'Critical hit rate ?([+-]\d+)', 'Crit Rate'), (r'Critical hit damage ?([+-]\d+)', 'Crit Damage'),
-    (r'Weapon skill damage ?([+-]\d+)', 'Weapon Skill Damage'), (r'Haste([+-]\d+)', 'Gear Haste'), (r'"Regain"([+-]\d+)', 'Regain'),
+    (r'(?<!Magic )(?<!" )Critical hit rate ?([+-]\d+)', 'Crit Rate'), (r'(?<!Magic )(?<!" )Critical hit damage ?([+-]\d+)', 'Crit Damage'),
+    (r'Weapon skill damage ?([+-]\d+)', 'Weapon Skill Damage'), (r'(?<!": )Haste([+-]\d+)', 'Gear Haste'), (r'"Regain"([+-]\d+)', 'Regain'),
     (r'(?<![A-Za-z] )(?i:damage taken) ?([+-]\d+)', 'DT'), (r'(?i:physical damage taken) ?([+-]\d+)', 'PDT'),
     (r'(?i:magic damage taken) ?([+-]\d+)', 'MDT'),
     (r'(?i:magic burst damage) ?\+(\d+)(?! *II)', 'Magic Burst Damage'), (r'(?i:magic burst damage II) ?\+(\d+)', 'Magic Burst Damage II'),
@@ -1870,10 +1885,18 @@ _TEXT_STATS = [
     (r'"Occult Acumen" ?\+(\d+)', 'Occult Acumen'), (r'"Recycle" ?\+(\d+)', 'Recycle'), (r'"Fencer" ?\+(\d+)', 'Fencer'),
     (r'Magic burst accuracy ?\+(\d+)', 'Magic Burst Accuracy'), (r'"Blood Pact" damage ?\+(\d+)', 'Blood Pact Damage'),
     (r'"Quick Draw" ?\+(\d+)', 'Quick Draw Damage'),
+    # (2026-12-29, every damage stat wsdist counts: the pieces it doesn't list - Burst Affinity, enspells, ninjutsu, stratagems, double / triple
+    # attack and kick damage - were read without them)
+    (r'"(?:Burst Affinity|Azure Burst)" ?\+(\d+)', 'Burst Affinity'), (r'Sword enhancement spell damage ?\+(\d+)(?!\d*%)', 'EnSpell Damage'),
+    (r'Sword enhancement spell damage ?\+(\d+)%', 'EnSpell Damage%'), (r'(?<!Elemental )[Nn]injutsu damage ?\+(\d+)', 'Ninjutsu Magic Attack'),
+    (r'Elemental ninjutsu damage ?\+(\d+)', 'Ninjutsu Magic Attack'), (r'"Futae" ?\+(\d+)', 'Futae Bonus'), (r'"Conserve TP" ?\+(\d+)', 'Conserve TP'),
+    (r'"Ebullience" ?\+(\d+)', 'Ebullience Bonus'), (r'"Klimaform" ?\+(\d+)', 'Klimaform Damage%'), (r'Elemental weapon skill damage ?\+(\d+)', 'Elemental WS Damage%'),
+    (r'Magic critical hit rate II ?\+(\d+)', 'Magic Crit Rate II'), (r'"?Double Attack"? damage ?\+(\d+)', 'DA Damage%'),
+    (r'"?Triple Attack"? damage ?\+(\d+)', 'TA Damage%'), (r'"Kick(?:s| Attacks)" [Aa]ttack ?\+(\d+)', 'Kick Attacks DMG'), (r'"Hasso"(?:: Haste| ?)\+(\d+)', 'Hasso+ JA Haste'),
 ]
-_CUT = re.compile(r'\b(Pet:|Avatar:|Wyvern:|Automaton:|Latent effect|Aftermath|Unity Ranking|Set:|Dynamis|Daytime|Nighttime|In Assault|'
+_CUT = re.compile(r'\b(Pet:|Avatar:|Wyvern:|Automaton:|Luopan:|Latent effect|Aftermath|Unity Ranking|Set:|Dynamis|Daytime|Nighttime|In Assault|'
                   r'Reives|Campaign|Besieged|Odyssey|Sortie|Weather|Additional effect|vs\.|Enhances|Occasionally|Converts|Adds|Ignores)', re.I)
-_PET = re.compile(r'(Pet|Avatar|Wyvern|Automaton):', re.I)
+_PET = re.compile(r'(Pet|Avatar|Wyvern|Automaton|Luopan):', re.I)
 _GAME = None
 _LONG = {}        # (short name -> the game's long name: "Pumm. Mask +4" -> "pummeler's mask +4")
 
@@ -1926,7 +1949,7 @@ def text_stats(text, skill=None):
     """wsdist stats from an item's text ("DMG:148 Delay:288 STR+6 ... Axe skill +242 ... Pet: Accuracy+10" -> STR 6, Axe Skill 242 ...)."""
     out = {}
     pet = False
-    for line in (text or '').split('\n'):
+    for line in stat_words.wearer(stat_words.text(text)).split('\n'):
         if pet:
             continue                                   # (a pet's stats go on after "Avatar:": Grioavolr's "Magic Atk. Bonus"+115 is the avatar's)
         cut = _CUT.search(line)
@@ -1940,6 +1963,9 @@ def text_stats(text, skill=None):
         for rx, key in _TEXT_STATS:
             for m in re.finditer(rx, line):
                 out[key] = out.get(key, 0) + int(m.group(1))
+        for m in re.finditer(r'\b([A-Z][a-z]+) element bonus:(\d+)', line):          # (stat_words: Donar Gun's 'Lightning elemental "Magic Atk. Bonus"+15')
+            k = f"{_ELEMENT_NAME.get(m.group(1), m.group(1))} Elemental Bonus"
+            out[k] = out.get(k, 0) + int(m.group(2))
     return {k: v for k, v in out.items() if v}
 
 
@@ -2002,8 +2028,13 @@ def _modern(name):
     pick - wsdist doesn't know it"). Everything new is iL119, so the game's own text - updated by Windower with each patch - covers new
     gear before wsdist lists it. Old lower-level armour stays out (it only slowed the builds down)."""
     rec = _game_items().get((name or '').lower())
-    return bool(rec) and (rec[1].get('item_level') or 0) >= 119
+    if not rec:
+        return False
+    return (rec[1].get('item_level') or 0) >= 119 or (rec[1].get('level') or 0) >= 75 and bool(_NUKE_OLD.search(rec[2]))
 
+
+# older pieces nothing newer replaces for one element's spells or a burst (Chimera Hairpin, Weatherspoon Ring, Kaikias' Cape): read like iL119 (2026-12-29)
+_NUKE_OLD = re.compile(r'(?:Fire|Ice|Wind|Earth|Lightning|Water|Light|Dark) [Ee]lemental\s+"Magic Atk\. Bonus"|[Mm]agic burst (?:damage|dmg\.) ?\+')
 
 def game_armor(name):
     """A wsdist entry for armour wsdist doesn't list (Merlinic, Chironic, Telchine, older pieces), from the game's own data: the jobs and
@@ -2017,6 +2048,7 @@ def game_armor(name):
     e = {'Name': long_name(en), 'Name2': long_name(en), 'Jobs': [j for i, j in enumerate(JOB_BITS) if f.get('jobs', 0) & (1 << (i + 1))], 'GSD from game data': True}
     for k, v in text_stats(text).items():
         e[k] = e.get(k, 0) + v
+    item_fixes.own(e)
     if blocks_of(name):
         # (Onca Suit: no leg gear with it - wsdist's check, updater.FIXES. A number - head 1, hands 2, legs 4, feet 8 - since wsdist adds up
         # every value of a piece as a stat)
@@ -2327,6 +2359,9 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
             if slot in ('main', 'sub') and not _can_use(job, current[slot]):
                 current.pop(slot)
                 notes.append(f"{g['name']} ({gs}): {job} can't use it, so it's left out")
+        elif owned_ids and slot not in ('main', 'sub', 'ranged') and items.find(g['name']) \
+                and not any(it['id'] in owned_ids for it in items.find(g['name'])):
+            notes.append(f"{g['name']} ({gs}) isn't in your inventory or wardrobes: not counted")
         else:
             locked.add(slot)
             notes.append(f"{g['name']} ({gs}) isn't in wsdist: kept as it is")
@@ -2436,6 +2471,18 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
                 bits = checks.SLOT_BITS.get(GS_SLOT[slot])
                 if bits and any(it['slots'] & (1 << b) for b in bits):
                     owned.setdefault(slot, []).append(e)
+    named = {SLOT_MAP.get(SLOTS.get(k.lower())): g['name'] for k, g in set_gear.items()}
+    # armour the set names that isn't in his inventory or wardrobes: GearSwap can't wear it, so it neither counts now nor stays in the new set
+    # (2026-12-29: a set of borrowed names was judged as if he wore them, and nothing he owns ever beat them)
+    if owned_ids:
+        away = [slot for slot, e in current.items() if slot not in ('main', 'sub', 'ranged')
+                and not any(it['id'] in owned_ids for it in items.find(e['Name']))]
+        if away:
+            notes.append(f"not in your inventory or wardrobes, so not counted: {', '.join(sorted({named.get(s, current[s]['Name']) for s in away}))}")
+            for slot in away:
+                current.pop(slot)
+                if slot in locked:                      # (ammo that is kept as the set has it: nothing to keep)
+                    owned[slot] = []
     for slot in locked:
         owned[slot] = [current[slot]] if slot in current else []
     return owned, current, notes, skill

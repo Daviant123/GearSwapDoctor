@@ -77,16 +77,17 @@ MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in 
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
 NO_PCT = ('meva', 'acc', 'th', 'macc')
-VERSION = '2.72.0'
+VERSION = '2.73.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
 KIND_TEXT = {'broken': 'Broken', 'unknown': 'Misspelled', 'slot': 'Wrong slot', 'job': 'Wrong job',
              'missing': 'Not owned', 'stored': 'In storage', 'ammo': 'Takes your gun / instrument off', 'setname': 'Set never used', 'noset': 'Set missing',
-             'filename': 'File never loads', 'bellammo': 'Ammo takes the handbell off', 'nomodeset': 'Mode has no set', 'twice': 'Worn twice'}
+             'filename': 'File never loads', 'bellammo': 'Ammo takes the handbell off', 'nomodeset': 'Mode has no set', 'twice': 'Worn twice',
+             'augment': 'Augments differ'}
 KIND_COLOR = {'broken': '#f4b4b4', 'unknown': '#f4b4b4', 'slot': '#f7d79a', 'job': '#f7d79a', 'missing': '#d9d9f7',
               'stored': '#d9e9f7', 'ammo': '#f4b4b4', 'setname': '#f4b4b4', 'noset': '#f7d79a', 'filename': '#f7d79a',
-              'bellammo': '#f4b4b4', 'nomodeset': '#f7d79a', 'twice': '#f7d79a'}
+              'bellammo': '#f4b4b4', 'nomodeset': '#f7d79a', 'twice': '#f7d79a', 'augment': '#f7d79a'}
 GRID = [['main', 'sub', 'range', 'ammo'], ['head', 'neck', 'ear1', 'ear2'], ['body', 'hands', 'ring1', 'ring2'],
         ['back', 'waist', 'legs', 'feet']]
 SLOT_TEXT = {'main': 'Main', 'sub': 'Sub', 'range': 'Range', 'ammo': 'Ammo', 'head': 'Head', 'neck': 'Neck', 'ear1': 'Ear 1',
@@ -150,7 +151,7 @@ WPN_AUTO = '(as in the file)'
 # How much each kind matters, and what it means / what to do, in plain words (his request 2026-10-30: "gearswap doctor
 # gui is not very user friendly and hard to understand. add in more things to help the user make decisions")
 KIND_LEVEL = {'broken': 'must', 'unknown': 'must', 'slot': 'should', 'job': 'should', 'stored': 'should', 'missing': 'info', 'ammo': 'must', 'setname': 'must', 'noset': 'should', 'filename': 'should',
-              'bellammo': 'must', 'nomodeset': 'should', 'twice': 'should'}
+              'bellammo': 'must', 'nomodeset': 'should', 'twice': 'should', 'augment': 'should'}
 LEVEL_TEXT = {'must': 'Must fix', 'should': 'Should fix', 'info': 'Just so you know'}
 LEVEL_COLOR = {'must': '#d9534f', 'should': '#e0a030', 'info': '#9a9a9a', 'good': '#4caf50'}
 LEVEL_RANK = {'must': 0, 'should': 1, 'info': 2}
@@ -192,6 +193,9 @@ KIND_HELP = {
     'stored': ("You own it, but it's in storage (Mog Safe, Locker, Satchel, Sack, Case...). GearSwap only equips gear from "
                "the inventory and the Mog Wardrobes.",
                "Move it into a Mog Wardrobe (Steward's Store does it for you, or by hand at the Mog House)."),
+    'augment': ("The set asks for this item with augments your copy doesn't have (you changed them, or the set came from someone else). GearSwap then "
+                "doesn't wear it at all, even though you own one.",
+                "Tick it and click Apply ticked: the set names your own copy."),
     'missing': ("This character doesn't have the item anywhere.",
                 "Usually nothing to do: sets copied from a guide often name gear you don't have. Only matters if you "
                 "plan to get it - until then GearSwap just skips that slot."),
@@ -441,6 +445,11 @@ HP_ORDER_HELP = ("When a set comes on, GearSwap changes the pieces one after ano
                  "and your HP is cut to it - and it doesn't come back when the max goes up again (the FFXIAH PLD guide). GearSwap puts on the pieces with the highest "
                  "\"priority\" first: this gives each piece its own HP as its priority, so HP pieces go on first. Only the order changes, not the gear.")
 BIG_GAIN_NOTE = "Gains this big usually mean the set you have now names gear you don't own, so wsdist counts those slots as empty - check the swaps before applying."
+
+
+def item_name(v):
+    """A change's item name: its own words, or the name of {name, augments} (one of his two different copies)."""
+    return v['name'] if isinstance(v, dict) else v
 
 
 def nowbest(u):
@@ -1546,7 +1555,7 @@ class App(tk.Tk):
         if dt_words(u):
             lines.append(dt_words(u))
         for slot, new in u['changes'].items():
-            bag = where.get(new.lower())
+            bag, new = where.get(item_name(new).lower()), fixer.item_text(new)      # (one of his two copies: with its augments)
             lines.append(f"  {SLOT_TEXT.get(slot, slot):<7} {now.get(slot) or '(empty)'}  ->  {new}" + (f"   (in your {bag})" if bag else ''))
         if u['gain'] > 100:
             lines.append(BIG_GAIN_NOTE)
@@ -1731,7 +1740,7 @@ class App(tk.Tk):
             self._card('good', f"{u['ws']}: {verdict_u(u).lower()} ({gain_text(u)} {'faster to a weapon skill' if u.get('kind') == 'tp' else 'better for its job' if by_need else 'damage'}) in {f['file']}",
                        (f"A better set for what it is for, from gear you already own: {n} item(s) change " if by_need else
                         f"wsdist found a better set from gear you already own: {n} item(s) change ")
-                       + f"({', '.join(list(u['changes'].values())[:4])}{' ...' if n > 4 else ''}). "
+                       + f"({', '.join(item_name(v) for v in list(u['changes'].values())[:4])}{' ...' if n > 4 else ''}). "
                        + (f"{nowbest(u)}." if by_need else f"{'Time to a weapon skill' if u.get('kind') == 'tp' else 'Average damage'}: {nowbest(u)}.")
                        + (' ' + BIG_GAIN_NOTE if u['gain'] > 100 and not by_need else ''),
                        [('Look', lambda f=f, u=u: self.show_upgrade_for(f['path'], u['set'])),
@@ -1741,7 +1750,7 @@ class App(tk.Tk):
                        'The Upgrades tab lists them all with how big each gain is.', [('Open Upgrades', lambda: self.nb.select(self.tab_upgrades))])
         # 4. should fix
         for kind, title in (('stored', "item(s) are in storage, so GearSwap can't use them"), ('slot', 'item(s) are in the wrong slot'),
-                            ('job', "item(s) can't be worn by this job"), ('noset', 'nuking job(s) with no nuke set'),
+                            ('job', "item(s) can't be worn by this job"), ('augment', "item(s) stay off: the set names augments you don't have"), ('noset', 'nuking job(s) with no nuke set'),
                             ('filename', 'file(s) GearSwap never loads (wrong file name)')):
             if by.get(kind):
                 names = sorted({p['item'] for f, p in by[kind]})
@@ -3911,7 +3920,7 @@ class App(tk.Tk):
                     names = lambda g: {s: c['name'] for s, c in g.items() if c}  # noqa: E731
                     a, b = names(res['cur']), names(res['best'])
                     for s, v in res['changes'].items():
-                        tx.insert('end', f"   {s}: {a.get(s, 'empty')}  ->  {v['name'] if isinstance(v, dict) else v}\n")
+                        tx.insert('end', f"   {s}: {a.get(s, 'empty')}  ->  {fixer.item_text(v)}\n")
                 tx.insert('end', '\n')
             else:
                 tx.insert('end', 'Your set is already the best your gear can do for this.\n\n')
@@ -5754,7 +5763,7 @@ class App(tk.Tk):
             return
         now = self.set_gear(path, u['set'])
         best = dict(now)
-        best.update(u['changes'])
+        best.update({k: item_name(v) for k, v in u['changes'].items()})
         marks = {s: '#c8efc0' for s in u['changes']}
         self.upg_head.config(text=f"{u['ws']:<22} now {u['now']:>6}   best {u['best']:>6}   {gain_text(u)}")
         self.grid_now.show(now, {s: '#fbe3c4' for s in u['changes']})
@@ -5767,7 +5776,7 @@ class App(tk.Tk):
         lines += ['', 'The swaps:']
         for slot, new in u['changes'].items():
             old = now.get(slot) or '(empty)'
-            bag = where.get(new.lower())
+            bag, new = where.get(item_name(new).lower()), fixer.item_text(new)      # (one of his two copies: with its augments)
             lines.append(f"  {SLOT_TEXT.get(slot, slot):<7} {old}  ->  {new}" + (f"   (it's in your {bag})" if bag else ''))
         if 0 <= u['gain'] < 5 and not u.get('dt_fix'):
             lines.append('')

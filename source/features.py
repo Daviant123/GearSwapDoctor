@@ -529,7 +529,7 @@ def defaults_any(f, owned, set_paths):
             c = [n for n in choices(owned, extra['slot'], cat) if n.lower() in {x.lower() for x in cat}]
             out[k] = c[0] if c else ''
         elif typ == 'set':
-            out[k] = '' if extra.get('nodefault') else best_set(set_paths, extra.get('like', ''))
+            out[k] = '' if extra.get('nodefault') else best_set([p for p in set_paths if f['key'] != 'react' or worn_when_hit(p)], extra.get('like', ''))
         elif typ == 'items':
             names = []
             for src in extra.get('from', []):
@@ -541,6 +541,15 @@ def defaults_any(f, owned, set_paths):
         else:
             out[k] = default
     return out
+
+
+# sets.midcast["Elemental Magic"], sets.magicburst, sets.precast.WS, sets.StatusRemoval: never what to wear while a monster's move lands
+_NOT_WHEN_HIT = re.compile(r'^sets\.(?:midcast|precast|ja|ws|weapons?|bluemagic)\b|burst|nuk|removal|enfeebl|enhanc|\bcur(?:e|sna)|song|spell|\bfc\b|casting', re.I)
+
+
+def worn_when_hit(path):
+    """A set that can be the answer to a monster's move (react): idle, defense, DT, resist sets - never one for casting or a weapon skill."""
+    return not _NOT_WHEN_HIT.search(path or '')
 
 
 def best_set(set_paths, like):
@@ -696,6 +705,16 @@ def _lua(v, indent=1):
     raise TypeError(type(v))
 
 
+_LOCK_SLOTS = ('main', 'sub', 'range', 'ammo')
+
+
+def slot_names(v):
+    """['main', 'sub', 'range'] from "main, sub, range", from such a list, or from a list a save before 2.73 spoiled ("['main'", "'sub'", "'range']":
+    GearSwap stops with an error on a slot name it doesn't know, so the lock did nothing)."""
+    words = re.findall(r'[a-z]+', ' '.join(map(str, v)) if isinstance(v, (list, tuple)) else str(v or ''))
+    return [s for s in _LOCK_SLOTS if s in words or (s == 'range' and 'ranged' in words)]
+
+
 def clean(conf):
     """Only what the file needs: the ticked features with their options (numbers as numbers, keys -> binds)."""
     out, binds = {}, {}
@@ -718,7 +737,7 @@ def clean(conf):
             elif typ == 'choice' and k in ('wait', 'min'):
                 v = float(v) if '.' in str(v) else int(v)
             elif typ == 'choice' and k == 'slots':
-                v = [s.strip() for s in str(v).split(',') if s.strip()]
+                v = slot_names(v) or slot_names(default)
             elif typ == 'items':
                 v = [n.strip() for n in (v.split(',') if isinstance(v, str) else v) if n and n.strip()]
             elif typ in ('item', 'set', 'text'):
@@ -770,6 +789,12 @@ def read(path):
     except lupa.LuaError:
         return {}
     conf = _to_py(t) if t is not None else {}
+    if isinstance(conf.get('weapons'), dict) and 'slots' in conf['weapons']:
+        conf['weapons']['slots'] = slot_names(conf['weapons']['slots'])
+    if isinstance(conf.get('react'), dict):                 # (a save before 2.73 could put sets.magicburst or sets.midcast[...] there by itself)
+        for k in ('set', 'physical', 'magic', 'hybrid', 'status', 'element'):
+            if conf['react'].get(k) and not worn_when_hit(conf['react'][k]):
+                conf['react'][k] = ''
     binds = conf.get('binds', {}) or {}
     for key, cmd in KEY_CMD.items():
         if key in conf and isinstance(conf[key], dict):

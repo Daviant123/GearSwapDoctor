@@ -105,9 +105,9 @@ end
               'sets.midcast.RefreshSelf', 'sets.midcast.Phalanx', 'sets.midcast.Gain', 'sets.midcast.Enspell'),
         logic='''
 -- Mote maps: MND and INT enfeebles, skill-based ones, and enhancing by what it scales with
-local gsd_mnd = S{'Paralyze', 'Paralyze II', 'Slow', 'Slow II', 'Addle', 'Addle II', 'Silence'}
+local gsd_mnd = S{'Paralyze', 'Paralyze II', 'Slow', 'Slow II', 'Addle', 'Addle II', 'Silence', 'Frazzle', 'Frazzle II', 'Inundation'}
 local gsd_int = S{'Blind', 'Blind II', 'Gravity', 'Gravity II', 'Sleep', 'Sleep II', 'Sleepga', 'Bind', 'Break', 'Dispel', 'Poison', 'Poison II'}
-local gsd_skill_enf = S{'Distract III', 'Frazzle III', 'Poison II'}
+local gsd_skill_enf = S{'Distract', 'Distract II', 'Distract III', 'Frazzle III', 'Poison II'}
 local gsd_skill_enh = S{'Temper', 'Temper II', 'Enfire', 'Enfire II', 'Enblizzard', 'Enblizzard II', 'Enaero', 'Enaero II', 'Enstone',
     'Enstone II', 'Enthunder', 'Enthunder II', 'Enwater', 'Enwater II', 'Gain-STR', 'Gain-DEX', 'Gain-VIT', 'Gain-AGI', 'Gain-INT',
     'Gain-MND', 'Gain-CHR', 'Phalanx', 'Phalanx II'}

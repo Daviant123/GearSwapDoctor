@@ -16,9 +16,11 @@ import os
 import math
 import re
 
-# Enhancing magic skill at 99 with no gear: the job's skill cap + 16 from merits (Master Levels add more: not counted, as pld.ENH_SKILL)
+import magic_skill
+
+# Enhancing magic skill at 99 with no gear, full merits (the jobs phalanx_hit answers for; his own number: magic_skill.base)
 ENH_BASE = {'RDM': 404 + 16, 'RUN': 388 + 16, 'PLD': 334 + 16}
-# Enfeebling magic skill with no gear (RDM A+: 424, + 16 merits). Only RDM has the spells below.
+# Enfeebling magic skill with no gear (RDM A+: 424, + 16 merits; his own: magic_skill.base). Only RDM has the spells below.
 ENF_BASE = {'RDM': 424 + 16}
 ENEMY = 'Apex Toad'             # the monster picked in the app (doctor.checkup and the window set it)
 SPELLS = {
@@ -37,7 +39,7 @@ def phalanx_from_skill(skill):
 
 
 def phalanx_hit(job, enh_skill_gear=0, phalanx_gear=0):
-    base = ENH_BASE.get((job or '').upper())
+    base = magic_skill.base(job, 'enhancing') if (job or '').upper() in ENH_BASE else None
     if base is None:
         return None
     return phalanx_from_skill(base + enh_skill_gear) + phalanx_gear
@@ -96,7 +98,7 @@ def enfeeble(spell, skill_gear=0, mnd_gear=0, effect_gear=0, job='RDM', sub='', 
     job = (job or '').upper()
     if job not in ENF_BASE or spell not in SPELLS.values():
         return None
-    skill = ENF_BASE[job] + skill_gear
+    skill = magic_skill.base(job, 'enfeebling') + skill_gear
     dmnd0 = base_mnd(job, sub) - enemy_stat('MND', enemy)
     dmnd = dmnd0 + mnd_gear
     mult = 1 + effect_gear / 100

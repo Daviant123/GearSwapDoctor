@@ -20,7 +20,15 @@ import fixer
 import healing
 
 BASE_HP = 2000                 # (a PLD's own HP with no gear, about; for "HP +10 %" pieces)
-ENH_SKILL = 350                # Enhancing skill with no gear: 334 + 16 from merits (the guide). Master levels add more.
+ENH_SKILL = 350                # Enhancing skill with no gear: 334 + 16 from merits (the guide)
+
+
+def enh_skill_base():
+    """His own Enhancing skill with no gear (magic_skill.py: his merits and master levels); 350 when nothing is known."""
+    import magic_skill
+    return magic_skill.base('PLD', 'enhancing', ENH_SKILL)
+
+
 SIRD_MERITS = 10               # 5/5 "Spell Interruption Rate" merits: the guide's pick, when his own aren't known (sird_merits)
 SIRD_CAP = 102
 
@@ -51,8 +59,7 @@ UNITY_RX = re.compile(r'Unity Ranking: ?(Enmity|HP) ?\+(\d+)\s*[～~-]\s*(\d+)')
 
 def parse(text):
     """{stat: value} a PLD set cares about that healing.parse_text doesn't read."""
-    cut = healing.CUT_RX.search(text)
-    own = text[:cut.start()] if cut else text
+    own = healing.own(text)
     out = {}
     for k, rx in RX:
         n = sum(int(y) for x in rx.findall(own) for y in (x if isinstance(x, tuple) else (x,)) if y)
@@ -255,7 +262,7 @@ def numbers(gear, focus=None):
     pd, md = healing.dt_totals(t)
     pd, md = min(TOTAL_DT_CAP, pd), min(TOTAL_DT_CAP, md)      # (all of it stops at 87.5 %: with Aegis' MDT II -50 %, 37.5 % more from gear is enough)
     enmity = t.get('enmity', 0) + t.get('u_enmity', 0)
-    skill = ENH_SKILL + t.get('enh_skill', 0)
+    skill = enh_skill_base() + t.get('enh_skill', 0)
     n = {'phys': pd, 'magic': md, 'enmity': enmity, 'keep': t.get('enm_keep', 0), 'sird': t.get('sird', 0) + sird_merits(),
          'phalanx_gear': t.get('phalanx', 0), 'enh_skill': skill, 'phalanx': phalanx_from_skill(skill) + t.get('phalanx', 0),
          'divine': t.get('div_skill', 0), 'fast': t.get('fast', 0), 'potency': t.get('potency', 0), 'received': t.get('received', 0),

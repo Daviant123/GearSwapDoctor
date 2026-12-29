@@ -529,7 +529,7 @@ def file_checks(rows, ctx):
         f = r['r']['focus']
         if f.startswith('Phalanx'):
             skill = r['r']['n_now']['enh_skill']
-            extra = min(skill - pld.step_start(skill), skill - pld.ENH_SKILL)      # (only the skill his gear adds can be traded away)
+            extra = min(skill - pld.step_start(skill), skill - pld.enh_skill_base())      # (only the skill his gear adds can be traded away)
             if extra >= 10 and skill < 500:
                 out.append(('warn', f"{r['path'][5:]}: Enhancing skill {skill} is {extra} past the Phalanx step it's on (it goes in steps). Phalanx gets 1 better at "
                                     f"{pld.next_phalanx_skill(skill)}; until then that skill gear could be Phalanx+ or interruption gear."))

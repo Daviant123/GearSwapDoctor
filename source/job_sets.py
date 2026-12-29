@@ -28,6 +28,7 @@ import checks
 import fixer
 import healing
 import luopan
+import magic_skill
 
 # ------------------------------------------------------------------ what the item text says that the other modules don't read
 RX = [(k, re.compile(rx)) for k, rx in [
@@ -38,12 +39,17 @@ RX = [(k, re.compile(rx)) for k, rx in [
     ('cast_dark', r'Dark magic (?:spell)?casting time ?-(\d+)'), ('cast_blue', r'Blue magic (?:spell)?casting time ?-(\d+)'),
     ('cast_enf', r'Enfeebling magic (?:spell)?casting time ?-(\d+)'), ('cast_utsu', r'"?Utsusemi"? (?:spell)?casting time ?-(\d+)'),
     ('cast_ss', r'"?Stoneskin"? (?:spell)?casting time ?-(\d+)'), ('cast_geo', r'Geomancy (?:spell)?casting time ?-(\d+)'),
-    ('enh_dur2', r'Enh\. Mag\. eff\. dur\. ?\+(\d+)'), ('refresh_pot', r'"Refresh" potency ?\+(\d+)'), ('ss', r'"Stoneskin" ?\+(\d+)'),
+    ('enh_aug', r'Enh\. Mag\. eff\. dur\. ?\+(\d+)'), ('enf_aug', r'Enf\. Mag\. eff\. dur\. ?\+(\d+)'), ('refresh_pot', r'"Refresh" potency ?\+(\d+)'), ('ss', r'"Stoneskin" ?\+(\d+)'),
     ('crit_dmg', r'Critical hit damage ?\+(\d+)'), ('ready_delay', r'"Ready" (?:ability )?delay ?-(\d+)|Ready recast ?-(\d+)'),
     ('ready_tp', r'"Ready" TP Bonus ?\+(\d+)'), ('song_recast', r'Song recast delay ?-(\d+)'), ('nin_recast', r'Ninjutsu recast delay ?-(\d+)'),
     ('utsu', r'"Utsusemi" ?\+(\d+)'), ('step_acc', r'"Steps?" accuracy ?\+(\d+)'), ('jump_tp', r'Jumps? TP Bonus ?\+(\d+)|"Jump" TP Bonus ?\+(\d+)'),
     ('ds_pot', r'"Dread Spikes" (?:potency|absorption|effect) ?\+(\d+)%'), ('absorbtp', r'"Absorb-TP" (?:effect|absorbed) ?\+(\d+)'),
     ('absorb_pot', r'"Absorb" effect ?\+(\d+)%'),
+    # (found unread 2026-12-29, BG Wiki's item pages: Archmage's Sabots +3 "Elemental magic status ailment effects +30" = Burn, Choke ... take 30 more off
+    #  the stat and 15 more HP a tick; Vitiation Gloves +3 "Gain magic effect +30" = 30 more of the stat; Piety Pantaloons "Elemental resistance spells")
+    ('ele_debuff', r'Elemental magic status (?:ailment effects?|down effect) ?\+(\d+)'), ('gain', r'"?Gain"? magic effects? ?\+(\d+)'),
+    ('bar', r'Elemental resistance (?:spells|magic) ?\+(\d+)'), ('dark_dur', r'Dark magic (?:effect )?duration ?\+(\d+)'),
+    ('blue_recast', r'Blue magic recast delay ?-(\d+)'),
     ('absorb_dur', r'"Absorb" effect duration ?\+(\d+)'), ('crit', r'Critical hit rate ?\+(\d+)'), ('charm', r'"Charm" ?\+(\d+)'), ('blue_cast_fast', r'Blue magic spellcasting time ?-(\d+)'),
     # (gs_create reads both into 'instr'; a song uses only the skill of the instrument held, and Horde Lullaby's reach only String skill)
     ('string', r'String instrument skill ?\+(\d+)'), ('wind', r'Wind instrument skill ?\+(\d+)'),
@@ -59,15 +65,15 @@ QUOTE_RX = re.compile(r'"([^"]{3,40})"(?:[^"+\-\n|]{0,26}?)?(?:\s*([+\-])\s*(\d+
 
 def parse(text):
     """{stat: value}: the job-set stats of an item's text or one augment that healing.parse_text, gs_create.parse and pld.parse don't read."""
-    cut = healing.CUT_RX.search(text)
-    own = text[:cut.start()] if cut else text
+    own = healing.own(text)
     out = {}
     for k, rx in RX:
         n = sum(int(y) for x in rx.findall(own) for y in (x if isinstance(x, tuple) else (x,)) if y)
         if n:
             out[k] = n
-    if 'enh_dur2' in out:                                   # (Telchine's augment "Enh. Mag. eff. dur. +10": counted as duration %)
-        out['enh_dur'] = out.get('enh_dur', 0) + out.pop('enh_dur2')
+    for dur, aug in (('enh_dur', 'enh_aug'), ('enf_dur', 'enf_aug')):
+        if aug in out:                                      # (an augment's duration counts for the piece as duration; healing.totals multiplies the two)
+            out[dur] = out.get(dur, 0) + out[aug]
     if 'Enhances "Aquaveil"' in own or '"Aquaveil" +' in own:
         out['aquaveil'] = 1
     if 'Enhances "Fast Cast" effect' in own and 'fast' not in healing.parse_text(text):      # (90 older pieces give no number: Loquac. Earring ...)
@@ -201,10 +207,14 @@ FOCUS = {
     # enhancing (BG Wiki Enhancing_Magic: duration gear multiplies; most skill-based spells stop at 500 skill)
     'Enhancing duration': {'pts': {'enh_dur': 8, 'enh_skill': 0.5, 'conserve': 0.3, 'fast': 0.5, 'MND': 0.05}, 'show': ['enh_dur', 'enh_skill'],
                            'how': 'Enhancing magic duration first (Haste, Flurry, Protect, Shell, Refresh on others ...); skill does nothing for these.'},
-    'Enhancing skill': {'pts': {'enh_skill': 3, 'enh_dur': 2, 'conserve': 0.2, 'MND': 0.1}, 'show': ['enh_skill', 'enh_dur'],
+    # (sets.buff.ComposureOther: 2 / 3 / 4 / 5 Lethargy pieces make it last 10 / 20 / 35 / 50 % longer, on top of all other duration gear)
+    'Enhancing duration: Composure': {'pts': {'enh_dur': 8, 'enh_skill': 0.2, 'conserve': 0.3, 'fast': 0.5, 'MND': 0.05}, 'show': ['enh_dur', 'composure'],
+                                      'how': 'Enhancing magic on other people under Composure: 2 / 3 / 4 / 5 Lethargy pieces make it last 10 / 20 / 35 / 50 % '
+                                             'longer, multiplied with every other duration piece.'},
+    'Enhancing skill': {'pts': {'enh_skill': 3, 'enh_dur': 2, 'conserve': 0.2, 'MND': 0.1, 'gain': 30}, 'show': ['enh_skill', 'enh_dur'],
                         'how': 'Enhancing magic skill (Temper, Enspells, Gain, Barspells get stronger with it, most stop at 500), then duration.'},
-    'Barspells': {'pts': {'enh_skill': 3, 'enh_dur': 2, 'MND': 0.1, 'bar': 30}, 'show': ['enh_skill', 'enh_dur'],
-                  'how': 'Enhancing magic skill (the resistance grows with it), then duration.'},
+    'Barspells': {'pts': {'enh_skill': 3, 'enh_dur': 2, 'MND': 0.1, 'bar': 15}, 'show': ['enh_skill', 'enh_dur'],
+                  'how': 'Enhancing magic skill (5 skill = 1 more resistance) and "Elemental resistance spells" gear, then duration.'},
     'Refresh (cast)': {'pts': {'refresh_pot': 40, 'enh_dur': 8, 'enh_skill': 0.2, 'fast': 0.3}, 'show': ['refresh_pot', 'enh_dur'],
                        'how': 'Refresh potency gear first (each +1 is 1 more MP a tick), then enhancing duration.'},
     # (scored as the HP it absorbs, stoneskin(): 'ss' is the points for 1 HP; skill and MND count only below the 350 cap)
@@ -221,18 +231,18 @@ FOCUS = {
                          'how': 'Magic accuracy, Enfeebling skill and MND (Slow, Paralyze, Silence, Addle, Distract, Frazzle); enfeebling effect gear next.'},
     'Enfeebling (INT)': {'pts': {'macc': 2, 'enf_skill': 1.5, 'INT': 1.2, 'enf_eff': 4, 'enf_dur': 2, 'macc_skill': 1.5}, 'show': ['macc', 'enf_skill', 'INT'],
                          'how': 'Magic accuracy, Enfeebling skill and INT (Blind, Gravity, Sleep, Bind, Break, Poison, Dispel).'},
-    'Enfeebling (skill)': {'pts': {'enf_skill': 3, 'macc': 1, 'MND': 0.5, 'enf_eff': 5, 'macc_skill': 1}, 'show': ['enf_skill', 'macc'],
+    'Enfeebling (skill)': {'pts': {'enf_skill': 3, 'macc': 1, 'MND': 0.5, 'enf_eff': 5, 'enf_dur': 1, 'macc_skill': 1}, 'show': ['enf_skill', 'macc'],
                            'how': 'Enfeebling skill first: Distract III, Frazzle III, Poison II and the like get stronger with it.'},
     'Enfeebling (accuracy)': {'pts': {'macc': 3, 'enf_skill': 2, 'MND': 0.6, 'INT': 0.6, 'macc_skill': 2, 'enf_dur': 1}, 'show': ['macc', 'enf_skill'],
                               'how': 'Landing it: magic accuracy and Enfeebling skill (sets for tough monsters, Dia / Bio, Inundation).'},
-    'Elemental enfeeble': {'pts': {'macc': 2, 'INT': 1.5, 'ele_skill': 1.5, 'macc_skill': 1}, 'show': ['macc', 'INT', 'ele_skill'],
-                           'how': 'Burn, Choke, Frost ...: INT and magic accuracy, Elemental skill.'},
+    'Elemental enfeeble': {'pts': {'macc': 2, 'INT': 1.5, 'ele_skill': 1.5, 'macc_skill': 1, 'ele_debuff': 4}, 'show': ['macc', 'INT', 'ele_debuff', 'ele_skill'],
+                           'how': 'Burn, Choke, Frost ...: "Elemental magic status ailment effects" gear (it lowers the stat by that much more), INT and magic accuracy, Elemental skill.'},
     'Impact': {'pts': {'macc': 2.5, 'INT': 1, 'ele_skill': 0.5, 'enf_skill': 0.5, 'dark_skill': 0.3, 'macc_skill': 1}, 'show': ['macc', 'INT'],
                'how': 'Impact (its cloak kept): magic accuracy first, it lowers every stat of the monster.'},
     # dark magic
     'Drain and Aspir': {'pts': {'drain': 6, 'dark_skill': 2, 'macc': 1, 'INT': 0.3, 'fast': 0.2}, 'show': ['drain', 'dark_skill', 'macc'],
                         'how': '"Drain" and "Aspir" potency first, then Dark magic skill (they drain more with it), magic accuracy.'},
-    'Absorb': {'pts': {'macc': 3, 'dark_skill': 1.5, 'absorb_dur': 2, 'absorb_pot': 2, 'INT': 0.4, 'macc_skill': 2}, 'show': ['macc', 'dark_skill', 'absorb_dur'],
+    'Absorb': {'pts': {'macc': 3, 'dark_skill': 1.5, 'absorb_dur': 2, 'dark_dur': 2, 'absorb_pot': 2, 'INT': 0.4, 'macc_skill': 2}, 'show': ['macc', 'dark_skill', 'absorb_dur'],
                'how': 'Absorb spells: magic accuracy (a resist takes nothing), Dark skill, Absorb duration.'},
     'Stun': {'pts': {'macc': 3, 'dark_skill': 1.5, 'INT': 0.3, 'fast': 1, 'haste': 1, 'macc_skill': 2}, 'show': ['macc', 'dark_skill', 'fast'],
              'how': 'Stun: magic accuracy and Dark skill; gear haste and Fast Cast (at half) make it ready again sooner.'},
@@ -241,7 +251,7 @@ FOCUS = {
                             'Crepuscular Scythe +50 % (BG Wiki). Max HP and potency first.'},
     'Absorb-TP': {'pts': {'absorbtp': 4, 'macc': 3, 'dark_skill': 1, 'absorb_pot': 2, 'macc_skill': 2, 'INT': 0.3}, 'show': ['absorbtp', 'macc', 'dark_skill'],
                   'how': '"Absorb-TP" effect (Heathen\'s Gauntlets +3 +30 %), then magic accuracy and Dark magic skill.'},
-    'Dark magic': {'pts': {'dark_skill': 3, 'macc': 1, 'INT': 0.3}, 'show': ['dark_skill', 'macc'], 'how': 'Dark magic skill (Endark, Bio, Dread Spikes ...).'},
+    'Dark magic': {'pts': {'dark_skill': 3, 'macc': 1, 'INT': 0.3, 'dark_dur': 1}, 'show': ['dark_skill', 'macc'], 'how': 'Dark magic skill (Endark, Bio, Dread Spikes ...).'},
     # divine / enmity
     'Flash': {'pts': {'enmity': 4, 'macc': 1.5, 'div_skill': 1, 'phys': 0.5, 'magic': 0.5}, 'show': ['enmity', 'macc'],
               'how': 'Flash for hate: enmity +, magic accuracy so it lands.'},
@@ -378,10 +388,11 @@ FOCUS['Blue magic: cures'] = {'pts': {}, 'show': [], 'caps': {}, 'healing': 'cur
 FOCUS['Blue magic: cures (yourself)'] = {'pts': {}, 'show': [], 'caps': {}, 'healing': 'selfcure', 'blue': True,
                                          'how': _BLU_HOW + ' On yourself "Cure potency received" counts too (to 30 %).'}
 
-LABEL = {'fast': 'Fast Cast', 'quick': 'Quick Magic', 'haste': 'gear haste', 'sird': 'interruption down', 'conserve': 'Conserve MP', 'phys': 'physical damage taken',
+LABEL = {'composure': 'Lethargy set under Composure', 'enf_dur': 'enfeebling duration', 'enf_eff': 'enfeebling effect', 'fast': 'Fast Cast', 'quick': 'Quick Magic', 'haste': 'gear haste', 'sird': 'interruption down', 'conserve': 'Conserve MP', 'phys': 'physical damage taken',
          'magic': 'magic damage taken', 'enmity': 'enmity', 'enh_dur': 'enhancing duration', 'enh_skill': 'Enhancing skill', 'refresh_pot': 'Refresh potency',
          'ss': 'Stoneskin', 'MND': 'MND', 'INT': 'INT', 'CHR': 'CHR', 'AGI': 'AGI', 'DEX': 'DEX', 'VIT': 'VIT', 'aquaveil': 'Aquaveil gear', 'phalanx': 'Phalanx',
          'macc': 'magic accuracy', 'enf_skill': 'Enfeebling skill', 'ele_skill': 'Elemental skill', 'drain': 'Drain / Aspir potency', 'dark_skill': 'Dark skill',
+         'ele_debuff': 'Burn / Choke ... effect', 'gain': 'Gain spell effect', 'bar': 'Barspell resistance', 'dark_dur': 'Dark magic duration', 'blue_recast': 'Blue magic recast',
          'absorb_dur': 'Absorb duration', 'ds_absorb': 'Dread Spikes absorbs (HP)', 'ds_pot': 'Dread Spikes potency', 'absorbtp': '"Absorb-TP" effect',
          'absorb_pot': '"Absorb" effect', 'hp': 'HP', 'HP': 'HP', 'div_skill': 'Divine skill', 'songs': 'All songs', 'song_one': "the song's own", 'song_dur': 'song duration',
          'sing': 'Singing skill', 'string': 'String instrument skill', 'wind': 'Wind instrument skill', 'snap': 'Snapshot', 'rapid': 'Rapid Shot', 'racc': 'ranged accuracy', 'ratt': 'ranged attack', 'stp': 'Store TP',
@@ -393,7 +404,7 @@ LABEL = {'fast': 'Fast Cast', 'quick': 'Quick Magic', 'haste': 'gear haste', 'si
          'potency': 'Cure potency', 'received': 'Cure received', 'step_acc': 'Step accuracy', 'acc': 'accuracy', 'att': 'attack', 'jump_tp': 'jump TP bonus', 'crit_dmg': 'critical hit damage',
          'wyv_hp': 'wyvern HP', 'wyv_hp_pct': 'wyvern HP %', 'wyv_lvl': 'wyvern level', 'breath_plus': 'Breath+', 'breath_enh': '"Enhances breath" pieces',
          'crit': 'critical hit rate', 'holy_water': 'Holy Water', 'cursna_rec': 'Cursna received', 'charm': 'Charm', 'mbb': 'Magic burst damage', 'nin_dmg': 'Ninjutsu damage'}
-PCT = {'ds_pot', 'absorbtp', 'absorb_pot', 'crit', 'fast', 'quick', 'haste', 'sird', 'phys', 'magic', 'enh_dur', 'song_dur', 'snap', 'potency', 'crit_dmg', 'indi_dur',
+PCT = {'composure', 'enf_dur', 'ds_pot', 'absorbtp', 'absorb_pot', 'crit', 'fast', 'quick', 'haste', 'sird', 'phys', 'magic', 'enh_dur', 'song_dur', 'snap', 'potency', 'crit_dmg', 'indi_dur',
        'received'}
 
 
@@ -437,7 +448,7 @@ NIN_ENF = ('kurayami', 'hojo', 'aisha', 'yurin', 'jubaku', 'dokumori', 'enfeebli
 NIN_SKILL = ('migawari', 'gekka', 'yain', 'kakka', 'myoshu', 'tonko', 'monomi')
 MND_ENF = ('slow', 'paralyze', 'silence', 'addle', 'distract', 'frazzle', 'mndenfeebles', 'mnd')
 INT_ENF = ('blind', 'gravity', 'sleep', 'bind', 'break', 'poison', 'dispel', 'intenfeebles', 'int', 'sleepga', 'breakga', 'dispelga')
-SKILL_ENF = ('distract iii', 'frazzle iii', 'poison ii', 'poisonga', 'skill', 'potency', 'enfeeblingskill')
+SKILL_ENF = ('distract', 'distract ii', 'distract iii', 'frazzle iii', 'poison ii', 'poisonga', 'skill', 'potency', 'enfeeblingskill')
 ENH_SKILL = ('temper', 'temper ii', 'enfire', 'enblizzard', 'enaero', 'enstone', 'enthunder', 'enwater', 'enfire ii', 'enblizzard ii', 'enaero ii', 'enstone ii',
              'enthunder ii', 'enwater ii', 'gain-str', 'gain-dex', 'gain-vit', 'gain-agi', 'gain-int', 'gain-mnd', 'gain-chr', 'enspell', 'enspells', 'gainspell',
              'enhancingskill', 'skill')
@@ -507,6 +518,7 @@ def handled_elsewhere(path, job):
 
 
 ACC_ENF = ('sleep', 'sleepga', 'bind', 'break', 'breakga', 'silence', 'dispel', 'gravity', 'gravity ii')
+# (Frazzle and Frazzle II are cast first to make the next spells land: full accuracy. Distract I / II grow with skill as Distract III does)
 
 
 def _spell_focus(name, job):
@@ -533,7 +545,7 @@ def _spell_focus(name, job):
     if skill == 'enfeebling':
         if low in SKILL_ENF:
             return 'Enfeebling (skill)'
-        if low.startswith(('dia', 'inundation')) or low.split(' ')[0] in ACC_ENF:
+        if low.startswith(('dia', 'inundation')) or low in ('frazzle', 'frazzle ii') or low.split(' ')[0] in ACC_ENF:
             return 'Enfeebling (accuracy)'
         if low.split(' ')[0] in MND_ENF:
             return 'Enfeebling (MND)'
@@ -644,7 +656,7 @@ def focus_for(path, job=None):
         if what == 'entrust' and job in ('GEO', ''):
             return 'Entrust'
         if what.startswith('composure') and job == 'RDM':          # (Composure + Lethargy pieces: longer enhancing magic on others)
-            return 'Enhancing duration'
+            return 'Enhancing duration: Composure'
         if what in ('sneak attack', 'sneakattack', 'sa'):
             return 'Sneak Attack'
         if what in ('trick attack', 'trickattack', 'ta'):
@@ -868,9 +880,8 @@ def recast_cut(fast_job, fast_gear, haste_gear):
 # Stoneskin (BG Wiki Stoneskin, read 2026-12-18): HP absorbed = Enhancing skill + 3 x MND - 190 (when skill / 3 + MND is 130 or more; from 80 to
 # 130 it is 2 x skill / 3 + 2 x MND - 60), at most 350. "Stoneskin +n" gear goes past the cap: 475 HP with every piece.
 SS_CAP, SS_MOST = 350, 475
-# Enhancing skill with no gear (BG Wiki Category:Enhancing Magic): the main job's cap at 99 + 16 from merits (as real.ENH_BASE; SCH under Light
-# Arts), a sub job's cap at 49. Master Levels add a little more: not counted. WHM, RDM, SCH learn Stoneskin by 44 (a sub job can cast it), RUN at 55.
-SS_SKILL_MAIN = {'RDM': 404 + 16, 'SCH': 404 + 16, 'RUN': 388 + 16, 'WHM': 378 + 16, 'PLD': 334 + 16, 'BLM': 300 + 16}
+# Enhancing skill with no gear (BG Wiki Category:Enhancing Magic): the main job's own skill (magic_skill.py: cap, merits, gifts,
+# master levels; SCH under Light Arts), a sub job's cap at 49. WHM, RDM, SCH learn Stoneskin by 44 (a sub job can cast it), RUN at 55.
 SS_SKILL_SUB = {'RDM': 144, 'SCH': 144, 'RUN': 144, 'WHM': 139, 'PLD': 133, 'BLM': 124}
 SS_MAIN_JOBS, SS_SUB_JOBS = ('WHM', 'RDM', 'SCH', 'RUN'), ('WHM', 'RDM', 'SCH')
 
@@ -892,7 +903,7 @@ def stoneskin(job, sub, t):
     if not job:                             # (no job given: a main-job Red Mage, past the cap like every main-job caster)
         job, sub = 'RDM', sub or 'WHM'
     as_sub = sub if job in SS_MAIN_JOBS or sub in SS_SUB_JOBS else 'RDM'
-    skill0 = max(SS_SKILL_MAIN.get(job, 0), SS_SKILL_SUB.get(as_sub, 0))
+    skill0 = max(magic_skill.base(job, 'enhancing', 0), SS_SKILL_SUB.get(as_sub, 0))
     mnd0 = real.base_mnd(job, as_sub)
     skill, mnd, plus = skill0 + t.get('enh_skill', 0), mnd0 + t.get('MND', 0), t.get('ss', 0)
     raw = stoneskin_strength(skill, mnd)
@@ -1039,8 +1050,31 @@ def song_skill_cap(song):
     return SONG_SKILL_CAPS.get(song, SONG_SKILL_CAP) if song else SONG_SKILL_CAP
 
 
+def skill_stop(path):
+    """The Enhancing skill past which the spell a set is named for gets no better (BG Wiki Temper II: 40 % at 700 skill; Gain- and Boost- spells:
+    500), or None: Temper and Enspells keep growing, and a set for several spells isn't cut."""
+    low = re.sub(r'[^a-z0-9.]', '', (path or '').lower())
+    return 700 if 'temperii' in low or 'temper2' in low else 500 if re.search(r'(?:gain|boost)', low) else None
+
+
 def ctx_for(job, sub, ability=None, song=None, spell=None):
     return {'job': (job or '').upper(), 'sub': (sub or '').upper(), 'ability': ability, 'song': song, 'spell': spell}
+
+
+# relic pieces that make a merit category stronger (their text doesn't say it; BG Wiki's item pages, read 2026-12-29), counted with HIS merits (0 when they
+# aren't known): start of the name, merit, stat, how much for each merit. The durations are 3 seconds a merit: about 2 % of an enfeeble (2 - 3
+# minutes), 1.7 % of an enhancing spell (3 minutes).
+MERIT_GEAR = (('viti. chapeau', 'vitiation chapeau', 'enfeebling_magic_duration', 'enf_dur', 2, 'Enfeebling'),
+              ('viti. gloves', 'vitiation gloves', 'enhancing_magic_duration', 'enh_dur', 1.7, ''),
+              ('arch. tonban', "archmage's tonban", 'elemental_magic_debuff_effect', 'ele_debuff', 2, 'Elemental enfeeble'))
+
+
+def _merit_gear(gear, focus, n):
+    import merits
+    for short, full, merit, stat, per, only in MERIT_GEAR:
+        if stat in (FOCUS.get(focus) or {}).get('pts', {}) and focus.startswith(only) and \
+                any(c and (c.get('name') or '').lower().startswith((short, full)) for c in gear.values()):
+            n[stat] = round(n.get(stat, 0) + per * (merits.count(merit, default=0) or 0), 1)
 
 
 def numbers(gear, focus, ctx=None):
@@ -1065,6 +1099,11 @@ def numbers(gear, focus, ctx=None):
     n['th_cap'] = th_cap(job, sub)
     import pld
     n['phalanx'] = t.get('phalanx', 0)
+    if t.get('composure') and (focus == 'Enhancing duration: Composure' or ((focus or '').startswith('Enfeebling') and job == 'RDM')):
+        # (the Lethargy set, a Red Mage's: his enfeebles count it too, Composure being up)
+        k = 'enh_dur' if focus.startswith('Enhancing') else 'enf_dur'
+        n[k] = round(100 * ((1 + t.get(k, 0) / 100) * (1 + t['composure'] / 100) - 1))
+    _merit_gear(gear, focus or '', n)
     a = ctx.get('ability')
     if a:
         pieces = [boosts(c, a) for c in gear.values() if c]
@@ -1112,11 +1151,20 @@ def numbers(gear, focus, ctx=None):
         n['snap_cap'] = max(0, snap_gear_cap() - ctx['flurry'])
     # real results where a formula is known (real.py, PLAN.md E1): the points of the stats it stands for are dropped in value()
     import real
+    if focus == 'Enhancing skill':
+        # (Temper II stops at 40 % Triple Attack = 700 skill, Gain- / Boost- and Barspells at 500: skill past the spell's stop is worth nothing)
+        n['skill_total'] = magic_skill.base(job, 'enhancing', 0) + n.get('enh_skill', 0)
+        stop = ctx.get('skill_stop')
+        if stop != 500:                      # ("Gain magic effect" gear: only for the Gain spells themselves, not Temper or a set for several spells)
+            n['gain'] = 0
+        if stop and n['skill_total'] > stop:
+            n['skill_over'] = min(n['skill_total'] - stop, n.get('enh_skill', 0))
+            n['enh_skill'] = n.get('enh_skill', 0) - n['skill_over']
     if focus == 'Phalanx':
         hit = real.phalanx_hit(job, t.get('enh_skill', 0), t.get('phalanx', 0))
         if hit is not None:
             n['real'], n['real_value'] = 'Phalanx', hit
-            n['real_words'] = f"Phalanx -{hit} a hit (Enhancing skill {real.ENH_BASE[job] + t.get('enh_skill', 0)}, gear +{t.get('phalanx', 0)})"
+            n['real_words'] = f"Phalanx -{hit} a hit (Enhancing skill {magic_skill.base(job, 'enhancing') + t.get('enh_skill', 0)}, gear +{t.get('phalanx', 0)})"
     elif focus == 'Stoneskin':
         # (the HP the gear adds to what the job absorbs with none: past the 350 cap only Stoneskin+ adds; f['pts']['ss'] points for each HP)
         s = stoneskin(job, sub, t)
@@ -1125,6 +1173,8 @@ def numbers(gear, focus, ctx=None):
     elif focus in RECAST_FOCI:
         # (the recast the gear cuts, past what the job's own Fast Cast cuts; f['pts']['haste'] points for each %, as 1 % gear haste had)
         cut = recast_cut(fb, t.get('fast', 0), t.get('haste', 0))
+        if focus.startswith('Blue magic') and t.get('blue_recast'):     # (Hashishin Bazubands +3 -16 %: a cut of its own, times the others)
+            cut = round(100 - (100 - cut) * (1 - t['blue_recast'] / 100), 2)
         n['recast'] = cut
         n['real'], n['real_value'], n['real_weight'] = 'Recast', round(cut - recast_cut(fb, 0, 0), 2), f['pts']['haste']
         n['real_words'] = (f"recast {round(cut, 1):g} % shorter (gear haste {t.get('haste', 0)} % of 26; Fast Cast {t.get('fast', 0)} % of {n['fast_cap']}"
@@ -1335,7 +1385,8 @@ def useful(cands, focus, ctx=None):
         keys |= set(luopan.POOL_KEYS)
     a = (ctx or {}).get('ability')
     s = (ctx or {}).get('song')
-    return [c for c in cands if any(c['stats'].get(k) for k in keys) or (a and boosts(c, a)) or (s and boosts(c, s))]
+    leth = focus == 'Enhancing duration: Composure'          # (the set bonus is all a Lethargy piece may give here)
+    return [c for c in cands if any(c['stats'].get(k) for k in keys) or (leth and c.get('set') == 'lethargy') or (a and boosts(c, a)) or (s and boosts(c, s))]
 
 
 def _locked(cur, data):
@@ -1473,6 +1524,8 @@ def judge(path, set_gear, job, sub, cands, counts, items, data, need=None, focus
             notes_hit = [n for s_, n in weapons if s_ == 'range' and not cur0.get('range')]
         else:
             notes_hit = []
+    if focus == 'Enhancing skill':
+        ctx['skill_stop'] = skill_stop(path)
     if focus.startswith('Enfeebling') and focus != 'Enfeebling (accuracy)':      # (a set for one spell whose strength has a formula: real.py)
         import real
         ctx['spell'] = real.spell_of(path)
