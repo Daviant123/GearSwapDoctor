@@ -77,17 +77,17 @@ MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in 
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
 NO_PCT = ('meva', 'acc', 'th', 'macc')
-VERSION = '2.73.0'
+VERSION = '2.73.1'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
 KIND_TEXT = {'broken': 'Broken', 'unknown': 'Misspelled', 'slot': 'Wrong slot', 'job': 'Wrong job',
              'missing': 'Not owned', 'stored': 'In storage', 'ammo': 'Takes your gun / instrument off', 'setname': 'Set never used', 'noset': 'Set missing',
              'filename': 'File never loads', 'bellammo': 'Ammo takes the handbell off', 'nomodeset': 'Mode has no set', 'twice': 'Worn twice',
-             'augment': 'Augments differ'}
+             'augment': 'Augments differ', 'feature': 'Feature set wrong'}
 KIND_COLOR = {'broken': '#f4b4b4', 'unknown': '#f4b4b4', 'slot': '#f7d79a', 'job': '#f7d79a', 'missing': '#d9d9f7',
               'stored': '#d9e9f7', 'ammo': '#f4b4b4', 'setname': '#f4b4b4', 'noset': '#f7d79a', 'filename': '#f7d79a',
-              'bellammo': '#f4b4b4', 'nomodeset': '#f7d79a', 'twice': '#f7d79a', 'augment': '#f7d79a'}
+              'bellammo': '#f4b4b4', 'nomodeset': '#f7d79a', 'twice': '#f7d79a', 'augment': '#f7d79a', 'feature': '#f4b4b4'}
 GRID = [['main', 'sub', 'range', 'ammo'], ['head', 'neck', 'ear1', 'ear2'], ['body', 'hands', 'ring1', 'ring2'],
         ['back', 'waist', 'legs', 'feet']]
 SLOT_TEXT = {'main': 'Main', 'sub': 'Sub', 'range': 'Range', 'ammo': 'Ammo', 'head': 'Head', 'neck': 'Neck', 'ear1': 'Ear 1',
@@ -151,7 +151,7 @@ WPN_AUTO = '(as in the file)'
 # How much each kind matters, and what it means / what to do, in plain words (his request 2026-10-30: "gearswap doctor
 # gui is not very user friendly and hard to understand. add in more things to help the user make decisions")
 KIND_LEVEL = {'broken': 'must', 'unknown': 'must', 'slot': 'should', 'job': 'should', 'stored': 'should', 'missing': 'info', 'ammo': 'must', 'setname': 'must', 'noset': 'should', 'filename': 'should',
-              'bellammo': 'must', 'nomodeset': 'should', 'twice': 'should', 'augment': 'should'}
+              'bellammo': 'must', 'nomodeset': 'should', 'twice': 'should', 'augment': 'should', 'feature': 'must'}
 LEVEL_TEXT = {'must': 'Must fix', 'should': 'Should fix', 'info': 'Just so you know'}
 LEVEL_COLOR = {'must': '#d9534f', 'should': '#e0a030', 'info': '#9a9a9a', 'good': '#4caf50'}
 LEVEL_RANK = {'must': 0, 'should': 1, 'info': 2}
@@ -196,6 +196,9 @@ KIND_HELP = {
     'augment': ("The set asks for this item with augments your copy doesn't have (you changed them, or the set came from someone else). GearSwap then "
                 "doesn't wear it at all, even though you own one.",
                 "Tick it and click Apply ticked: the set names your own copy."),
+    'feature': ("A feature the Doctor added (auto-defense, weapon lock) was saved with something wrong in it by an older version: a casting set to wear while "
+                "a monster hits you, or slot names GearSwap doesn't know.",
+                'Tick it and click Apply ticked: only that word in the features block changes (a backup is made first).'),
     'missing': ("This character doesn't have the item anywhere.",
                 "Usually nothing to do: sets copied from a guide often name gear you don't have. Only matters if you "
                 "plan to get it - until then GearSwap just skips that slot."),
@@ -1294,6 +1297,8 @@ class App(tk.Tk):
                         self.job_ticks.add(('r', f['path'], p['item']))
                     if p['kind'] == 'setname' and p.get('edit'):
                         self.job_ticks.add(('n', f['path'], p['item']))
+                    if p['kind'] == 'feature' and p.get('edit'):
+                        self.job_ticks.add(('f', f['path'], p['item']))
                 for u in f['upgrades']:
                     if 'error' not in u and (5 <= u['gain'] <= 100 or u.get('dt_fix')):
                         self.job_ticks.add(('u', f['path'], u['set']))
@@ -1358,6 +1363,11 @@ class App(tk.Tk):
                 elif p['kind'] == 'setname' and p.get('edit'):
                     key = ('n', f['path'], p['item'])
                     row = self.jt_fix.insert('', 'end', text=f"{self._box(key)} set {p['item']}: never used", values=(p['fix'], len(p['sets'])))
+                    self.job_rowkey[('fix', row)] = (key, (f['path'], tuple(p['edit'])))
+                    n_fix += 1
+                elif p['kind'] == 'feature' and p.get('edit'):
+                    key = ('f', f['path'], p['item'])
+                    row = self.jt_fix.insert('', 'end', text=f"{self._box(key)} {p['item']}", values=(p['fix'], ''))
                     self.job_rowkey[('fix', row)] = (key, (f['path'], tuple(p['edit'])))
                     n_fix += 1
                 elif p['kind'] == 'ammo' and p.get('fix'):
@@ -1593,6 +1603,8 @@ class App(tk.Tk):
                         by_file.setdefault(f['path'], []).append(('rename', p['item'], p['fix']))
                     if p['kind'] == 'setname' and p.get('edit') and ('n', f['path'], p['item']) in self.job_ticks:
                         by_file.setdefault(f['path'], []).append(tuple(p['edit']))
+                    if p['kind'] == 'feature' and p.get('edit') and ('f', f['path'], p['item']) in self.job_ticks:
+                        by_file.setdefault(f['path'], []).append(tuple(p['edit']))
                     if p['kind'] == 'twice' and p.get('edit') and ('t', f['path'], p['sets'][0], p['slot']) in self.job_ticks:
                         by_file.setdefault(f['path'], []).append(tuple(p['edit']))
                     if p['kind'] == 'ammo' and p.get('fix') and ('a', f['path'], p['item']) in self.job_ticks:
@@ -1663,7 +1675,7 @@ class App(tk.Tk):
             by.setdefault(p['kind'], []).append((f, p))
         ups = sorted(((f, u) for f in r['files'] for u in f['upgrades'] if 'error' not in u), key=lambda x: -x[1]['gain'])
         bell_must = [(f, p) for f, p in by.get('bellammo', []) if prob_level(p) == 'must']      # (covered ones: info, not counted)
-        must = len(by.get('broken', [])) + len(by.get('unknown', [])) + len(bell_must)
+        must = len(by.get('broken', [])) + len(by.get('unknown', [])) + len(bell_must) + len(by.get('feature', []))
         self.start_head.config(text=f'{who}: ' + ('everything works' if not must else f'{must} thing(s) to fix first'))
         self.start_sub.config(text=f"Checked {ago(r['time'])}. {len(r['files'])} GearSwap files. Most important first; each line "
                                    "has a button for the next step. Nothing is changed until you click Apply / Fix.")
@@ -1727,6 +1739,16 @@ class App(tk.Tk):
             ex = ', '.join(f"{p['item']} -> {p['fix']}" for f, p in names_[:3])
             self._card('must', f"{len(names_)} set name(s) GearSwap never uses", KIND_HELP['setname'][0] + f' For example: {ex}.',
                        [('Fix the set names', fix_names), ('Show me', lambda: self.show_problems('setname'))])
+        feats = [(f, p) for f, p in by.get('feature', []) if p.get('edit')]
+        if feats:
+            def fix_feats(found=feats):
+                by_f = {}
+                for f, p in found:
+                    by_f.setdefault(f['path'], []).append(tuple(p['edit']))
+                self._apply(by_f)
+            ex = '; '.join(f"{f['file']}: {p['item']} {p['detail']}" for f, p in feats[:2])
+            self._card('must', f"{len(feats)} feature(s) saved wrong", KIND_HELP['feature'][0] + f' {ex}.',
+                       [('Fix', fix_feats), ('Show me', lambda: self.show_problems('feature'))])
         fixable = [(f, p) for f, p in by.get('unknown', []) if p.get('fix')]
         if by.get('unknown'):
             ex = ', '.join(f"{p['item']} -> {p['fix']}" for f, p in fixable[:3])
@@ -8370,7 +8392,7 @@ class App(tk.Tk):
     def fill_problems(self):
         t = self.prob
         t.delete(*t.get_children())
-        for row in [k for k in self.rows if self.rows[k][1][0] == 'rename']:
+        for row in [k for k in self.rows if self.rows[k][1][0] in ('rename', 'feature')]:
             self.rows.pop(row, None)
             self.ticked.discard(row)
         r = self.report
@@ -8569,6 +8591,7 @@ class App(tk.Tk):
                 lines.append(f'   {e[1]} -> {e[2]}' if e[0] in ('rename', 'rename_key') else f'   new set {e[2]}' if e[0] == 'add'
                              else f'   new set {e[1]}' if e[0] == 'new' else f'   {e[1]}: HP order' if e[0] == 'priority'
                              else '   ' + fixer.setting_text(e[1], e[2]) if e[0] == 'setting'
+                             else '   ' + features.edit_text(e) if e[0] == 'feature'
                              else f'   {e[1]}: ' + ', '.join(f'{k} {fixer.item_text(v)}' for k, v in e[2].items()))
         if not self.confirm_changes(by_file):
             return False
@@ -8644,6 +8667,7 @@ class App(tk.Tk):
         r = self.report
         if r and by_file:
             done = {(os.path.normcase(path), e[1]) for path, edits in by_file.items() for e in edits if e[0] in ('slots', 'priority')}
+            fed = {(os.path.normcase(path), tuple(e[1:3])) for path, edits in by_file.items() for e in edits if e[0] == 'feature'}
             changed = {}                         # ({(file, set): the slots written}: the 'worn twice' lines those settle)
             for path, edits in by_file.items():
                 for e in edits:
@@ -8655,7 +8679,8 @@ class App(tk.Tk):
                     f['upgrades'] = [u for u in f['upgrades'] if (key, u.get('set')) not in done]
                 if f.get('hp_order'):
                     f['hp_order'] = {k: v for k, v in f['hp_order'].items() if (key, k) not in done}
-                f['problems'] = [p for p in f.get('problems', []) if not (p['kind'] == 'twice' and twice.touched(p, changed.get((key, p['sets'][0]))))]
+                f['problems'] = [p for p in f.get('problems', []) if not (p['kind'] == 'twice' and twice.touched(p, changed.get((key, p['sets'][0]))))
+                                 and not (p['kind'] == 'feature' and (key, tuple(p['edit'][1:3])) in fed)]
             self.rows, self.ticked, self.info = {}, set(), {}
             for fill in (self.fill_jobs, self.fill_overview, self.fill_problems, self.fill_upgrades):
                 try:
@@ -8714,6 +8739,9 @@ class App(tk.Tk):
                     now = self._switch_now.get((path, e[1]), '(the default)') if hasattr(self, '_switch_now') else ''
                     t.insert('', 'end', text=os.path.basename(path), values=('library switch (gsd_settings)', e[1], now,
                                                                              '(the default)' if e[2] is None else e[2]))
+                elif e[0] == 'feature':                 # (one option of the features block)
+                    t.insert('', 'end', text=os.path.basename(path), values=('feature: ' + features.BY_KEY[e[1]]['title'], '', features.option_title(e[1], e[2]),
+                                                                             features.value_text(e[3])))
                 elif e[0] == 'priority':
                     cur = self.set_gear(path, e[1]) if path in self.loaded or os.path.exists(path) else {}
                     for slot, n in sorted(e[2].items(), key=lambda x: -x[1]):

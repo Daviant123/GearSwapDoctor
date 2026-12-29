@@ -1897,6 +1897,12 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
                                               'detail': f'is not a real name, so GearSwap never uses this set. Rename: {new[5:]}'})
             except Exception:
                 pass
+        try:                                  # (a wrong set or lock an older version saved with a feature, 2026-12-29)
+            import features
+            for x in features.saved_faults(open(path, encoding='utf-8', errors='replace').read(), [s['path'] for s in loaded.sets]):
+                entry['problems'].append(dict(x, kind='feature', slot='', sets=[]))
+        except Exception:
+            pass
         if not loaded.error:
             # (his GEO files 2026-12-24: a handbell set whose ammo takes the bell off - fix ammo="empty"; and GSD-library modes with no set
             # behind them - IdleMode DT, HybridMode DT, a pet job's sets.idle.<mode>.Pet - so pressing the mode, or Auto, changes nothing)

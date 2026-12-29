@@ -778,6 +778,72 @@ def read(path):
         src = open(path, encoding='utf-8', errors='replace').read()
     except OSError:
         return {}
+    conf = _read_raw(src)
+    if isinstance(conf.get('weapons'), dict) and 'slots' in conf['weapons']:
+        conf['weapons']['slots'] = slot_names(conf['weapons']['slots'])
+    if isinstance(conf.get('react'), dict):                 # (a save before 2.73 could put sets.magicburst or sets.midcast[...] there by itself)
+        for k in REACT_SETS:
+            if conf['react'].get(k) and not worn_when_hit(conf['react'][k]):
+                conf['react'][k] = ''
+    return conf
+
+
+REACT_SETS = ('set', 'physical', 'magic', 'hybrid', 'status', 'element')
+
+
+def saved_faults(src, set_paths):
+    """What an older save left wrong in the file's features block, for the check-up (he asked 2026-12-29: "wont the gearswap doctor do that? when i
+    open it?"): [{'item', 'fix', 'detail', 'edit': ('feature', feature, option, what to write)}]."""
+    conf, out = _read_raw(src), []
+    react = conf.get('react')
+    if isinstance(react, dict) and react.get('on'):
+        main = react.get('set') or ''
+        labels = {o[0]: o[2] for o in BY_KEY['react']['opts']}
+        ok = [p for p in set_paths if worn_when_hit(p)]
+        if not main or not worn_when_hit(main):
+            main = best_set(ok, r'dt|pdt|defense|damage')
+        for k in REACT_SETS:
+            bad = react.get(k)
+            if bad and not worn_when_hit(bad):
+                put = main if k == 'set' else ''            # (a kind of move with no set of its own wears the "any move" set)
+                out.append({'item': 'React: ' + labels[k], 'fix': main or 'nothing',
+                            'detail': f'puts on {bad}, a set for casting or a weapon skill, while the monster\'s move lands', 'edit': ('feature', 'react', k, put)})
+    lock = conf.get('weapons')
+    if isinstance(lock, dict) and lock.get('on') and 'slots' in lock:
+        had = lock['slots'] if isinstance(lock['slots'], list) else [lock['slots']]
+        good = slot_names(had) or ['main', 'sub', 'range']
+        if any(str(s) not in _LOCK_SLOTS and str(s) != 'ranged' for s in had):
+            out.append({'item': 'Weapon lock', 'fix': ', '.join(good), 'detail': 'its slot names are written wrong, so GearSwap stops with an error and nothing is locked',
+                        'edit': ('feature', 'weapons', 'slots', good)})
+    return out
+
+
+def option_title(feature, option):
+    return next((o[2] for o in BY_KEY[feature]['opts'] if o[0] == option), option)
+
+
+def value_text(v):
+    return ', '.join(v) if isinstance(v, (list, tuple)) else v or 'your set for any move'
+
+
+def edit_text(e):
+    """A ('feature', feature, option, value) change as words, for the lists he sees."""
+    return f"{BY_KEY[e[1]]['title']}: {option_title(e[1], e[2])} -> {value_text(e[3])}"
+
+
+def set_option(src, feature, option, value):
+    """The file's text with one option of one feature changed inside the block; nothing else is touched. fixer.EditError when it isn't there."""
+    m = BLOCK_RE.search(src)
+    line = re.search(r'^[ \t]*' + re.escape(feature) + r' = \{.*$', m.group(0), re.M) if m else None
+    hit = re.search(r'(?<![A-Za-z0-9_])' + re.escape(option) + r' = ("(?:[^"\\]|\\.)*"|\{[^{}]*\})', line.group(0)) if line else None
+    if not hit:
+        raise fixer.EditError(f'{feature}: {option} is not in this file\'s features any more')
+    at = m.start() + line.start()
+    return src[:at + hit.start(1)] + _lua(value) + src[at + hit.end(1):]
+
+
+def _read_raw(src):
+    """The block's options as they are written."""
     m = BLOCK_RE.search(src)
     if not m:
         return {}
@@ -789,12 +855,6 @@ def read(path):
     except lupa.LuaError:
         return {}
     conf = _to_py(t) if t is not None else {}
-    if isinstance(conf.get('weapons'), dict) and 'slots' in conf['weapons']:
-        conf['weapons']['slots'] = slot_names(conf['weapons']['slots'])
-    if isinstance(conf.get('react'), dict):                 # (a save before 2.73 could put sets.magicburst or sets.midcast[...] there by itself)
-        for k in ('set', 'physical', 'magic', 'hybrid', 'status', 'element'):
-            if conf['react'].get(k) and not worn_when_hit(conf['react'][k]):
-                conf['react'][k] = ''
     binds = conf.get('binds', {}) or {}
     for key, cmd in KEY_CMD.items():
         if key in conf and isinstance(conf[key], dict):

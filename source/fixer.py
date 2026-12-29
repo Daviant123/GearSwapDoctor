@@ -609,6 +609,10 @@ def apply(path, edits, expect=None):
             elif e[0] == 'priority':
                 new = set_priority(new, e[1], e[2])
                 done.append(f'{e[1]}: HP order')
+            elif e[0] == 'feature':                    # ('feature', feature, option, value): one option of the features block
+                import features
+                new = features.set_option(new, e[1], e[2], e[3])
+                done.append(features.edit_text(e))
             elif e[0] == 'setting':                    # ('setting', key, Lua value or None = back to the library's default)
                 new = set_setting(new, e[1], e[2])
                 done.append(setting_text(e[1], e[2]))
