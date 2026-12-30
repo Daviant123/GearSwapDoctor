@@ -349,6 +349,24 @@ function G.refresh()
 end
 
 -- the little window with the modes
+-- GSD library files: the haste / accuracy news goes in the library's box instead of the chat (his ask 2026-12-30: "make it part of the
+-- mini screen, so it doesnt clutter up the log"). Other files (Mote ...) still get the chat line.
+function G.lib_box()
+    local L = gsd                                   -- (at run time the global gsd is the library: GSD-Include renames this file's table)
+    return type(L) == 'table' and L ~= G and type(L.hud) == 'table' and L.hud.box ~= nil and L.hud_update ~= nil
+end
+function G.hud_lines()
+    if not (player and player.status == 'Engaged') then return nil end
+    local rows = {}
+    if on('haste') and G.haste_line then rows[#rows + 1] = ('%-15s %s'):format('Haste', G.haste_line) end
+    if on('acc') and G.acc_short then rows[#rows + 1] = ('%-15s %s'):format('Accuracy', G.acc_short) end
+    return #rows > 0 and table.concat(rows, '\n') or nil
+end
+local function lib_refresh()
+    local L = gsd                                   -- (at run time the global gsd is the library: GSD-Include renames this file's table)
+    if G.lib_box() then pcall(L.hud_update) end
+end
+
 function G.box_update()
     if not on('box') then return end
     if not G.box and type(texts) == 'table' and texts.new then
@@ -894,12 +912,14 @@ function G.haste_tick(status)
     local ok, h = pcall(G.haste_now)
     if not ok or not h then return end
     G.haste_short = h.capped and 'Delay capped' or ('Haste %.0f/%.0f'):format(h.total, h.need)
+    local line = h.capped and ('capped (%.1f%%)'):format(h.total) or ('%.1f%% of %.1f%% (%.1f%% short)'):format(h.total, h.need, h.need - h.total)
+    if line ~= G.haste_line then G.haste_line = line lib_refresh() end
     local tell = cfg.haste.tell or 'When it changes level'
     local key = tell == 'Only capped / not capped' and tostring(h.capped) or (tostring(h.capped) .. '|' .. h.word .. '|' .. math.floor(h.gear) .. '|' .. math.floor(h.ja))
     if key == G.haste_told then return end
     if key ~= G.haste_maybe then G.haste_maybe = key return end
     G.haste_told = key
-    if tell ~= 'Never' then add_to_chat(h.capped and 56 or 60, 'GearSwap Doctor: ' .. G.haste_words(h)) end
+    if tell ~= 'Never' and not G.lib_box() then add_to_chat(h.capped and 56 or 60, 'GearSwap Doctor: ' .. G.haste_words(h)) end
     G.box_update()
 end
 
@@ -1093,13 +1113,15 @@ function G.acc_tick(status)
     G.acc_next = now + 2
     local ok, a = pcall(G.acc_now)
     if not ok or not a then return end
+    local was = G.acc_short
     G.acc_short = ('Acc %s%d  DA %d%%'):format(a.exact and '' or '~', a.acc, a.da)
+    if G.acc_short ~= was then lib_refresh() end
     local key = math.floor(a.acc / 10) .. '|' .. a.da
     if key ~= G.acc_told then
         if key ~= G.acc_maybe then G.acc_maybe = key
         else
             G.acc_told = key
-            if (cfg.acc.tell or 'When it changes') ~= 'Never' then add_to_chat(60, 'GearSwap Doctor: ' .. G.acc_words(a)) end
+            if (cfg.acc.tell or 'When it changes') ~= 'Never' and not G.lib_box() then add_to_chat(60, 'GearSwap Doctor: ' .. G.acc_words(a)) end
         end
     end
     G.box_update()

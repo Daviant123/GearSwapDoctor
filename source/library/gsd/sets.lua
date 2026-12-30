@@ -39,6 +39,7 @@ end
 
 local function worn()
     gsd.now_set = gsd.trail_name()
+    if gsd.fire then gsd.fire('worn') end
     if gsd.hud_update then gsd.call(gsd.hud_update) end
 end
 gsd.worn = worn                      -- (for a job file that equips a set itself: jobs/smn.lua)
@@ -425,6 +426,7 @@ end
 
 function status_change(new, old)
     gsd.update_haste()
+    gsd.fire('status', new, old)
     gsd.call(gsd.job.status_change, new, old)
     gsd.equip_status()
 end
@@ -443,6 +445,7 @@ function buff_change(buff, gain, details)
     gsd.shared_buff_change(buff, gain, details)
     gsd.call(gsd.extras_buff_change, buff, gain)
     gsd.call(gsd.qol_buff_change, buff, gain)
+    gsd.fire('buff', buff, gain)
     gsd.call(gsd.job.buff_change, buff, gain)
     if type(user_buff_change) == 'function' then gsd.call(user_buff_change, buff, gain) end
 end
@@ -489,6 +492,7 @@ function pretarget(spell)
 end
 
 function file_unload()
+    gsd.fire('unload')
     gsd.unbind_keys()
     gsd.call(gsd.hud_stop)
     gsd.call(gsd.job.unload)

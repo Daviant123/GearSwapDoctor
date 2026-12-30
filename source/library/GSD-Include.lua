@@ -23,7 +23,7 @@ Written for GearSwap Doctor; set names follow the usual GearSwap style (Mote's o
 Updated by GearSwap Doctor: don't edit it - your files are the job file and the _rules file.
 ]]
 
-GSD_VERSION = 15
+GSD_VERSION = 16
 
 if type(gsd) == 'table' and gsd.install and gsd.cfg then gsd_feat, gsd = gsd, nil end   -- (the Doctor's features file was read first: it keeps its own table)
 gsd = gsd or {}
@@ -41,5 +41,19 @@ include('gsd/extras.lua')
 include('gsd/auto.lua')
 include('gsd/selfcare.lua')
 include('gsd/qol.lua')
+include('gsd/verify.lua')
+include('gsd/preview.lua')
+include('gsd/standin.lua')
+include('gsd/stock.lua')
+include('gsd/watch.lua')
+include('gsd/engagecheck.lua')
+include('gsd/recasts.lua')
+include('gsd/loadout.lua')
+include('gsd/saved.lua')
+include('gsd/alerts.lua')
+include('gsd/hits.lua')
+include('gsd/report.lua')
+include('gsd/resists.lua')
+include('gsd/party.lua')
 
 gsd.start()

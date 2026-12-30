@@ -240,7 +240,7 @@ function gsd.auto_start()
     end
     if windower and windower.register_event and not gsd.auto_events then
         gsd.auto_events = {
-            windower.register_event('action', function(act) pcall(gsd.auto_action, act) end),
+            windower.register_event('action', function(act) pcall(gsd.auto_action, act) gsd.fire('action', act) end),
             windower.register_event('prerender', function() pcall(gsd.auto_tick) end),
         }
     end

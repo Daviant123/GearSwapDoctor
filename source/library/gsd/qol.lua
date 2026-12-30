@@ -235,6 +235,20 @@ local function in_bag(bag, name)
     return type(b) == 'table' and b[name] ~= nil
 end
 
+-- for the extra modules: where an item is. Returns 'wear' (inventory / wardrobes: GearSwap can put it on), a far bag's name ('safe',
+-- 'storage' ...) or nil (in none of your bags). Names as in the sets; the game's long names work too.
+local names_cache
+function gsd.item_names() names_cache = names_cache or item_names() return names_cache end
+function gsd.where_is(name)
+    if type(name) == 'table' then name = name.name end
+    if type(name) ~= 'string' or name == '' or name == 'empty' then return nil end
+    local en = gsd.item_names()[name:lower()] or name
+    for _, b in ipairs(EQUIP_BAGS) do if in_bag(b, en) or in_bag(b, name) then return 'wear' end end
+    for _, a in ipairs(AWAY) do if in_bag(a[1], en) or in_bag(a[1], name) then return a[2] end end
+    return nil
+end
+gsd.EQUIP_BAGS, gsd.FAR_BAGS = EQUIP_BAGS, AWAY
+
 function gsd.gear_check(quiet)
     if quiet and S().gear_check == false then return end
     local seen = false
@@ -306,9 +320,14 @@ function gsd.qol_setup()
     if job == 'COR' or job == 'RNG' then table.insert(gsd.keys, {'@f12', 'lock ranged'}) end
 end
 
+local last_tick = 0
 function gsd.qol_start()
     if windower and windower.register_event and not gsd.qol_event then
-        gsd.qol_event = windower.register_event('prerender', function() pcall(gsd.remedy_tick) end)
+        gsd.qol_event = windower.register_event('prerender', function()
+            pcall(gsd.remedy_tick)
+            local t = os.clock()
+            if t - last_tick >= 0.25 then last_tick = t gsd.fire('tick') end    -- (the extra modules' tick)
+        end)
     end
     if S().gear_check ~= false then send_command('wait 8; gs c gearcheck quiet') end
 end

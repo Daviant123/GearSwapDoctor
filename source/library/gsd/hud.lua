@@ -158,7 +158,14 @@ function gsd.hud_text()
         if (l.care or l.feat) and v ~= 'off' and gsd.kiting_by_hand() then v = v .. ' - WAITING: Kiting is on' end
         rows[#rows + 1] = string.format('%-15s %s', l.label, v)
     end
-    return table.concat(rows, '\n')
+    for _, fn in ipairs((gsd.ext or {}).hud or {}) do      -- (the extra modules' lines: missing buffs, recasts ...)
+        local ok, t = pcall(fn)
+        if ok and type(t) == 'string' and t ~= '' then rows[#rows + 1] = t end
+    end
+    local out = table.concat(rows, '\n')
+    local _, nl = out:gsub('\n', '')
+    gsd.hud.rows = nl + 1                          -- (every row drawn, the modules' too: clicks are mapped by it)
+    return out
 end
 
 function gsd.hud_update()
@@ -172,7 +179,7 @@ local function line_at(x, y)
     local _, top = t:pos()
     local _, h = t:extents()
     if gsd.hud.min then return {title = true} end
-    local n = #gsd.hud.lines + 2                 -- (the title line and the set worn first)
+    local n = gsd.hud.rows or (#gsd.hud.lines + 2)   -- (every row drawn: the title, the set worn, the modes, the modules' rows)
     if not h or h <= 0 or not top then return nil end
     local i = math.floor((y - top) / (h / n))    -- (0: the title, 1: the set worn)
     if i <= 0 then return {title = true} end

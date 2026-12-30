@@ -111,6 +111,21 @@ def guide(src=None):
             'magic under Light Arts, black magic under Dark Arts. A chat line when your food wears off; paralyzed with a Remedy in your '
             'inventory: it is used. A few seconds after loading, one chat line names the pieces your sets use that sit in a safe, storage '
             'or other bag GearSwap can\'t reach (`//gs c gearcheck`). `//gs c lock ranged` (Win+F12 on COR / RNG) keeps your gun or bow.', '',
+            '**Ideas from other games** (each can be turned off in `gsd_settings`): after every swap the gear you really wear is checked; '
+            'a piece that did not go on gets one red line and a "Gear not on" line in the box (`//gs c fix`, `verify = false`). A slot '
+            'can list stand-ins: `head = {"Nyame Helm", "Malignance Chapeau"}` wears the first you can reach (`stand_in = false`). '
+            '"Buffs down" in the box while food, Reraise, Haste or a job buff you keep up is missing; `//gs c ready` lists them (`watch = false`). '
+            'Recast row for your job\'s key abilities, with a sound if you put a `data/gsd/ready.wav` there (`recasts = false`, `chime = false`). '
+            '`//gs c diff <set>` and `//gs c saveset <set>` + `confirm`: save what you wear into a set, kept in `<Name>_<JOB>_saved.lua` '
+            '(your job file is never written; `saveset = false`). A warning when you engage with a slip-up (Kiting on, a slot locked, '
+            'dual wield weapons on a sub job without it ...; `engage_check = false`). `//gs c alert add <move> [set]`: a big warning and that '
+            'set while a monster readies the move (off until `alerts = true`). `//gs c preview <set>`: what a set would put on, nothing '
+            'equipped. `//gs c hits`: the last hits on you and the set you wore; on death by itself (`recap = false`). `//gs c report`: '
+            'weapon skill average by set, buff uptime, kill time (`report_auto = true`: after each fight). Low-stock line for ninja tools, '
+            'Echo Drops, Remedy, Holy Water, Reraise items (`stock = false`, or your own amounts). Party line: your other characters\' TP, '
+            'HP and missing buffs in the box (off until `party_line = true` or `//gs c partyline`). `//gs c loadout <name>`: modes, macros, lockstyle and BLU spells at once '
+            '(`loadouts = {...}`). Resist memory: the box says what the monster you target resisted (`resists = false`). '
+            'GearSwap Doctor\'s haste and accuracy news goes in the box, not the chat, when the box is on.', '',
             'Settings (`gsd_settings = {...}` in the job file): `modes = {OffenseMode = {...}}`, `macro = {book = 1, page = 1}`, '
             '`lockstyle = 3`, `hud = false`, `remember_modes = false`, `auto_move = false`, `press_guard = false`, `received = false`, `received_hp = 75`, `reive = false`, `auto_dismiss = false` (no Full Circle / Release before a new Geo- bubble or avatar), `step_down = false`, `burst_element = false`, `obi_heals = false`, `grimoire = false`, `food_warn = false`, `remedy = false`, `gear_check = false`, `content = \'None\'`, `keys = {{\'^`\', \'cycle X\'}}`, '
             '`auto = false` (or `auto = {DefenseMode = false}`).',

@@ -91,6 +91,7 @@ function self_command(command)
         for _, l in ipairs(HELP) do gsd.say(l) end
         for _, k in ipairs(gsd.job.keys or {}) do gsd.say('  ' .. k[1] .. ': ' .. k[2]) end
         for _, l in ipairs(gsd.job.help or {}) do gsd.say('  ' .. l) end        -- (the job's own commands: gsd.job.help = {'//gs c pact ...'})
+        for _, l in ipairs(gsd.help_lines or {}) do gsd.say('  ' .. l) end      -- (the extra modules' commands)
         return
     elseif c == 'modes' then
         local names = {}
@@ -172,6 +173,7 @@ function self_command(command)
     end
     if gsd.care_command and gsd.care_command(args) then return end
     if gsd.qol_command and gsd.qol_command(args) then return end
+    if gsd.fire('command', args) then return end
     if gsd.call(gsd.job.command, args) then return end
     if type(user_command) == 'function' and gsd.call(user_command, args) then return end
     if c ~= 'gsd' then gsd.say('unknown command: ' .. tostring(command) .. ' (//gs c help)') end

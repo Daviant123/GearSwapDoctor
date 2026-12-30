@@ -1,5 +1,32 @@
 -- GSD-Include core: modes, state, the spell kinds sets are named by, and start-up.
 
+------------------------------------------------------------------------------------------------ hooks for the extra modules
+-- A module (gsd/verify.lua, gsd/watch.lua ...) adds itself with gsd.on(kind, fn); the library calls gsd.fire(kind, ...) at that moment.
+-- Each call is protected: one module's error never stops the others or the swap. Kinds:
+--   sets (your sets were just made, before the library reads them)   start (end of loading)   unload (file unloaded)
+--   worn (the library just equipped a set; gsd.now_set names it)     status (new, old)        buff (name, gain)
+--   action (act: the game's action event, read only)                 tick (about 4 times a second)   zone (a few s after zoning)
+--   command (args) -> true when it was yours                         hud () -> extra text lines for the box (or nil)
+--   help: gsd.help_lines (a list) gets your //gs c help lines
+gsd.ext = {}
+gsd.help_lines = {}
+function gsd.on(kind, fn)
+    gsd.ext[kind] = gsd.ext[kind] or {}
+    table.insert(gsd.ext[kind], fn)
+end
+function gsd.fire(kind, ...)
+    local first
+    for _, fn in ipairs(gsd.ext[kind] or {}) do
+        local ok, v = pcall(fn, ...)
+        if not ok then
+            gsd.ext_errors = gsd.ext_errors or {}
+            local k = kind .. tostring(fn)
+            if not gsd.ext_errors[k] then gsd.ext_errors[k] = true add_to_chat(167, 'GSD (' .. kind .. '): ' .. tostring(v)) end
+        elseif v ~= nil and first == nil then first = v end
+    end
+    return first
+end
+
 ------------------------------------------------------------------------------------------------ modes
 -- A mode: a list of values (or on / off). state.OffenseMode.value, :cycle(), :cycleback(), :set(v), :reset(), :toggle(), :options(...).
 local Mode = {}
@@ -293,6 +320,7 @@ function gsd.start()
         local ok, err = pcall(init_gear_sets)
         if not ok then add_to_chat(167, 'GSD: your sets have an error: ' .. tostring(err)) end
     end
+    gsd.fire('sets')                                -- (the extra modules: stand-in pieces picked before anything reads the sets)
     gsd.after_sets()                                -- (weapons list from sets.weapons: rules.lua)
 
     -- your own extra rules
@@ -307,10 +335,12 @@ function gsd.start()
         pcall(include, 'gsd-features.lua')
         if gsd ~= lib then gsd_feat, gsd = gsd, lib end   -- (the features file names its own table gsd too: it's kept as gsd_feat)
     end
+    if type(gsd_feat) == 'table' and gsd_feat.hud_lines then gsd.on('hud', gsd_feat.hud_lines) end   -- (its haste / accuracy lines in the box)
     gsd.call(gsd.auto_start)                        -- (Auto for every mode: auto.lua)
     gsd.call(gsd.care_start)                        -- (Auto Sublimation / Refresh: selfcare.lua)
     gsd.call(gsd.qol_start)                         -- (Remedy, the gear check: qol.lua)
     gsd.call(gsd.extras_start)                      -- (your modes from last time, lockstyle, movement gear: extras.lua)
     gsd.update_haste()
     gsd.call(gsd.hud_start)                         -- (the on-screen box: hud.lua)
+    gsd.fire('start')
 end

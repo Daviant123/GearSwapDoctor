@@ -115,6 +115,7 @@ end
 
 function gsd.zoned()
     gsd.call(gsd.auto_zoned)                       -- (Auto starts again: new zone, new monsters)
+    gsd.fire('zone')
     gsd.update_haste()
     gsd.equip_status()
     gsd.call(gsd.hud_update)
