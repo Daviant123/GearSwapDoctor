@@ -101,10 +101,15 @@ def needs_text(ws):
     return f"{ws} only works on {weapon}, which isn't in your bags"
 
 
+def unfinished(entry):
+    """A Prime weapon below its last two stages (wsdist_runner.his_prime): no Aftermath outside Sortie, none at all on the first one."""
+    return str((entry or {}).get('Name2', '')).endswith(('(unfinished)', '(first 119)'))
+
+
 def named_level(am, entry):
     """The level a set's name asks for. am: a number (.AM3) or 'up' (.AM). A Relic has one effect, an Aeonic nothing wsdist counts."""
     fam = family((entry or {}).get('Name'))
-    if not fam:
+    if not fam or unfinished(entry):
         return 0
     if am == 'up' or fam in ('Relic', 'Aeonic'):
         return AUTO_LEVEL[fam]
@@ -115,7 +120,7 @@ def level_for(setting, entry):
     """The Aftermath level to judge a set with. setting: 'auto' (what this weapon is kept at) or a level 0-3. entry: the wsdist
     entry in the main hand. (A weapon that isn't one of these: 0.)"""
     fam = family((entry or {}).get('Name'))
-    if not fam:
+    if not fam or unfinished(entry):
         return 0
     if setting == 'auto':
         return AUTO_LEVEL[fam]

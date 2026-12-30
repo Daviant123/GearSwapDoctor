@@ -59,7 +59,8 @@ def choices(job, main, loaded, items, index, W):
             continue                                       # (Knights of Round without Excalibur: the game won't do it)
         lim = JOB_ONLY.get(ws)
         if lim and job not in lim[0] and main not in lim[1]:
-            note, tick = f"{job} can't learn it (only {', '.join(lim[0])}, or holding {' / '.join(lim[1])})", False
+            note, tick = (f"{job} can't learn it (only {', '.join(lim[0])}, or holding {' / '.join(lim[1])})" if lim[0]
+                          else f"only while holding {' / '.join(lim[1])}"), False
         if own and own != main and need == 'quest':
             note, tick = f"needs {own}, or {rema.QUEST[rema.family(own)]} done", False
         out.append({'ws': ws, 'have': have[ws]['path'] if ws in have else None, 'tick': tick, 'note': note})

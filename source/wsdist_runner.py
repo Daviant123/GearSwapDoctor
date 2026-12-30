@@ -1937,6 +1937,7 @@ def _game_items():
                     f['range_type'] = rt.group(1)
                 enl = re.search(r'enl="([^"]*)"', line)
                 rec = (m.group(2), f, text.get(int(m.group(1)), ''))
+                _GAME[int(m.group(1))] = rec                         # (by its number too: the four stages of a Prime weapon share a name)
                 _GAME.setdefault(m.group(2).lower(), rec)
                 if enl:
                     _GAME.setdefault(enl.group(1).lower(), rec)
@@ -1970,10 +1971,10 @@ def text_stats(text, skill=None):
     return {k: v for k, v in out.items() if v}
 
 
-def game_weapon(name):
+def game_weapon(name, iid=None):
     """A wsdist entry for a weapon wsdist doesn't list, from the game's own data: DMG, Delay, kind of weapon, the jobs that use it and the
     stats in its text. Missing: anything the text says only sometimes (latents, Aftermath, Pet:) - so it can be a little low, never high."""
-    rec = _game_items().get((name or '').lower())
+    rec = _game_items().get((name or '').lower() if iid is None else iid)
     if not rec:
         return None
     en, f, text = rec
@@ -1982,9 +1983,34 @@ def game_weapon(name):
         return None
     e = {'Name': long_name(en), 'Name2': long_name(en), 'Type': 'Weapon', 'Skill Type': skill, 'DMG': f['damage'], 'Delay': f.get('delay', 0),
          'Jobs': [j for i, j in enumerate(JOB_BITS) if f.get('jobs', 0) & (1 << (i + 1))], 'GSD from game data': True}
+    if skill == 'Hand-to-Hand':
+        # (2026-12-30: items.lua counts bare hands in - DMG +3, Delay +240 - and wsdist adds them itself: Pitre Fists, "DMG:+191 Delay:+121",
+        # was judged with a delay of 361 on top of the fists' own 480)
+        e['DMG'], e['Delay'] = e['DMG'] - 3, e['Delay'] - 240
     for k, v in text_stats(text).items():
         e[k] = e.get(k, 0) + v
     return e
+
+
+def his_prime(entry, owned_ids, items, index):
+    """(the entry of the stage he owns, that stage) of a Prime weapon: the game has one item per stage under one name. wsdist has the last
+    two (IV, V); the ones before are read from the game's own text - the unfinished one has no stats, no weapon skill and no Aftermath
+    (his PUP's Varga Purnikawa, DMG +181, was judged as the finished one, 2026-12-30). (entry, None): not a Prime weapon, or not his."""
+    if not entry or rema.family(entry['Name']) != 'Prime':
+        return entry, None
+    stage = rema.owned_stage(entry['Name'], owned_ids, items)
+    if not stage:
+        return entry, None
+    if stage >= 4:
+        want = 'V' if stage >= 5 else 'IV'
+        for e in index.get(entry['Name'].lower(), []):
+            if e['Name2'].split()[-1] == want:
+                return e, stage
+        return entry, stage
+    e = game_weapon(entry['Name'], rema.stage_ids(entry['Name'], items)[5 - stage])
+    if not e:
+        return entry, stage
+    return dict(e, Name=entry['Name'], Name2=f"{entry['Name']} {'(unfinished)' if stage == 2 else '(first 119)'}"), stage
 
 
 def gun_entry(g, items, index):
@@ -2211,7 +2237,9 @@ def _can_use(job, e):
 # 2026-11-21 / 2026-11-28). ws_all.JOB_ONLY is this table. Savage Blade: a Bard (THF, BST, RNG, NIN, DRG too) only with Naegling or Kaja Sword.
 WS_LEARNED = {'Swift Blade': (('PLD', 'RUN'), ('Hepatizon Sapara', 'Hepatizon Sapara +1')),
               'Black Halo': (('PLD', 'WHM', 'GEO', 'WAR', 'BLU', 'MNK', 'BLM', 'SMN'), ('Kaja Rod', 'Maxentius')),
-              'Savage Blade': (('WAR', 'RDM', 'PLD', 'DRK', 'SAM', 'BLU', 'COR', 'RUN'), ('Naegling', 'Kaja Sword'))}
+              'Savage Blade': (('WAR', 'RDM', 'PLD', 'DRK', 'SAM', 'BLU', 'COR', 'RUN'), ('Naegling', 'Kaja Sword')),
+              # (no job learns these, 2026-12-30: "Equipment Modifying Ability: Dragon Fangs - Weapon skill access"; wsdist's restricted_ws agrees)
+              'Dragon Blow': ((), ('Dragon Fangs',)), 'Fast Blade II': ((), ('Onion Sword III',))}
 
 
 def ws_weapons_only(job, ws):
@@ -2415,15 +2443,10 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
             notes.append(f"no weapon set: tested with your {best['Name']}")
     # a Prime weapon: the game has one item per stage under one name. wsdist has stages IV and V: the one nearest his
     main = current.get('main')
-    if main and rema.family(main['Name']) == 'Prime':
-        stage = rema.owned_stage(main['Name'], owned_ids, items)
-        if stage:
-            want = 'V' if stage >= 5 else 'IV'
-            for e in index.get(main['Name'].lower(), []):
-                if e['Name2'].split()[-1] == want:
-                    current['main'] = e
-            if stage < 4:
-                notes.append(f"{main['Name']}: your stage {stage} is judged as stage IV, the lowest wsdist has")
+    if main:
+        current['main'], stage = his_prime(main, owned_ids, items, index)
+        if stage and stage < 4:
+            notes.append(f"{main['Name']}: yours is {'the unfinished one' if stage == 2 else 'the first 119 one'}, judged by its own item text (no Aftermath)")
     if off and 'sub' not in current and 'sub' not in locked and current.get('main') \
             and current['main'].get('Skill Type') not in TWO_HANDED + ('Hand-to-Hand',):
         # the set names no off hand: the one the file dual wields with, so a /NIN Bard's Savage Blade isn't judged single wield (with

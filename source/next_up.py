@@ -112,7 +112,7 @@ def weapons(job, items, index, owned_ids, off=False, top=4, skills=None):
         it = items.by_id.get(iid)
         e = it and _entry(it['en'], items, index)
         if e and e.get('Type') == 'Weapon' and jl in e['Jobs'] and e.get('Skill Type') in skills:
-            mine[e['Name']] = e
+            mine[e['Name']] = W.his_prime(e, owned_ids, items, index)[0]
     for es in index.values():
         for e in es:
             if e.get('Type') != 'Weapon' or jl not in e.get('Jobs', []) or e.get('Skill Type') not in skills or e['Name'] in mine:
@@ -175,6 +175,11 @@ def judge(job, sub, main, off, ws, loaded, owned_ids, items, index, enemy='Apex 
     tg = _gear(loaded, tp_path(loaded)) if tp_path(loaded) else {}
     o, cur, notes, _ = W.plan_ws(job, sub, ws, with_weapons(wg, main, off), [], owned_ids if build else set(), items, index)
     ot, ct, _n, _s = W.plan_ws(job, sub, None, with_weapons(tg, main, off), [], owned_ids if build else set(), items, index)
+    stage = None
+    if cur.get('main'):                                       # (his own stage of a Prime weapon, with his file's sets too - 2026-12-30)
+        cur['main'], stage = W.his_prime(cur['main'], owned_ids, items, index)
+        if ct.get('main'):
+            ct['main'] = W.his_prime(ct['main'], owned_ids, items, index)[0]
     reach = tp
     if build:
         try:
@@ -201,6 +206,8 @@ def judge(job, sub, main, off, ws, loaded, owned_ids, items, index, enemy='Apex 
     if fam and level:
         own = rema.linked_ws(main)
         note = (f'Aftermath Lv.{level} kept up' + (f' with {own}' if own and own != ws else '') if fam not in ('Relic', 'Aeonic') else 'Aftermath counted')
+    if stage and stage < 4:
+        note = f"your {'unfinished ' if stage == 2 else 'first '}{main}: no Aftermath" + (', and the item says it "slowly devours your soul"' if stage == 2 else '')
     if off and W.builtin_tp_bonus(off, items) and (cur.get('sub') or {}).get('TP Bonus') == 0:
         note = (note + '; ' if note else '') + f"{off}'s TP Bonus doesn't count in the off hand"
     return {'ws_dmg': dmg, 'dps': dps, 'ws_set': best, 'tp_set': tbest, 'level': level, 'note': note, 'notes': notes, 'cycle': cyc,
@@ -220,7 +227,10 @@ def setups(job, sub, loaded, owned_ids, items, index, enemy='Apex Toad', tp=1000
     for m in mains:
         e = _entry(m, items, index)
         two = e and e.get('Skill Type') in TWO_HANDED
+        early = (W.his_prime(e, owned_ids, items, index)[1] or 9) < 4        # (its own weapon skill comes with the last two stages)
         for ws in weapon_skills(job, m, loaded, items, index):
+            if early and rema.linked_ws(m) == ws:
+                continue
             for o in ([None] if two or not offs else [x for x in offs if x != m]):
                 combos.append((m, o, ws))
     rows = []
