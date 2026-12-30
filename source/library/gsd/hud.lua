@@ -155,6 +155,7 @@ function gsd.hud_text()
         elseif l.man then v = man_text(l.man)
         elseif l.feat then v = (feat() and feat().auto[l.feat]) and 'ON' or 'off'
         else v = value_text(l.name) end
+        if (l.care or l.feat) and v ~= 'off' and gsd.kiting_by_hand() then v = v .. ' - WAITING: Kiting is on' end
         rows[#rows + 1] = string.format('%-15s %s', l.label, v)
     end
     return table.concat(rows, '\n')

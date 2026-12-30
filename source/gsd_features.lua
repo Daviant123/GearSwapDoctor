@@ -1,4 +1,4 @@
---[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 22.
+--[[ GearSwap Doctor features (gsd-features.lua) - written by GearSwap Doctor, version 24.
 
   GearSwap Doctor copies this file to Windower\addons\GearSwap\data. Your choices are not in here: they're in your
   job file, in the "GearSwap Doctor features" block at the end of it (gsd_features = {...}). Change them in
@@ -13,7 +13,7 @@
 ]]
 
 local cfg = gsd_features or {}
-local G = { version = 23, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
+local G = { version = 24, cfg = cfg, orig = {}, tagged = {}, ntagged = 0, moving = false, still = 0, last = nil,
             low_hp = false, low_mp = false, locked = {}, skip = {}, binds = {}, pending = false, t = 0,
             dt = false, rr = false, wlock = false, th_mode = 'Off', th_on = false, ammo_warned = nil }
 gsd = G
@@ -1843,6 +1843,15 @@ function G.auto_puppet(p, now)
     return false
 end
 
+-- the auto features that are on now, in words
+function G.auto_names()
+    local out = {}
+    for _, a in ipairs({ { 'tank', 'tank' }, { 'buff', 'buffs' }, { 'heal', 'healer' }, { 'maneuver', 'maneuvers' }, { 'pet', 'puppet' } }) do
+        if G.auto[a[1]] then out[#out + 1] = a[2] end
+    end
+    return table.concat(out, ' / ')
+end
+
 function G.auto_tick(p, now)
     if not (G.auto.tank or G.auto.buff or G.auto.heal or G.auto.maneuver or G.auto.pet) then return end
     local me = windower.ffxi.get_mob_by_target('me')
@@ -1861,7 +1870,18 @@ function G.auto_tick(p, now)
     local lib = rawget(_G, 'gsd')                                 -- (the GSD-Include library: running / Kiting on there too)
     if type(lib) == 'table' and lib ~= G and type(lib.hold_auto) == 'function' then
         local ok, why = pcall(lib.hold_auto)
-        if ok and why then return end
+        if ok and why then
+            -- Kiting switched on by hand holds everything: say it once when you (or your puppet) fight standing still
+            -- (his report 2026-12-30: no maneuvers for a whole fight, nothing told him why)
+            local pt = type(pet) == 'table' and pet.isvalid and pet or nil
+            if why == 'kiting' and not G.hold_said and (p.status == 1 or (pt and pt.status == 'Engaged'))
+                    and type(lib.kiting_by_hand) == 'function' and lib.kiting_by_hand() then
+                G.hold_said = true
+                say('Kiting is on, so the Auto ' .. G.auto_names() .. ' wait. Click Kiting in the box until it says Auto (or //gs c set Kiting auto).')
+            end
+            return
+        end
+        G.hold_said = nil
     end
     if G.auto_heal(p, now) then return end
     if G.auto_puppet(p, now) then return end

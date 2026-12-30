@@ -210,6 +210,12 @@ function gsd.hold_auto()
     if gsd.buff and (gsd.buff('Sneak') or gsd.buff('Invisible')) then return 'sneak / invisible' end
     return nil
 end
+-- Kiting switched on by hand (not by Auto while you run): it holds the auto actions until you switch it back, so the box says it
+-- (his report 2026-12-30: a Puppetmaster's maneuvers stopped for a whole fight, the box still said ON; Kiting had been clicked on)
+function gsd.kiting_by_hand()
+    local k = state and state.Kiting
+    return type(k) == 'table' and k.value == true and not k.auto
+end
 function gsd.in_town() return world and gsd.towns[world.area or ''] or false end
 
 ------------------------------------------------------------------------------------------------ start-up
