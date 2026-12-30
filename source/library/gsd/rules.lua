@@ -327,6 +327,7 @@ function gsd.shared_post_precast(spell, map)
     if spell.type == 'WeaponSkill' and gsd.ELEMENT_WS[spell.english] and (gsd.settings or {}).ws_obi ~= false then
         gsd.element_waist(spell)                    -- (Leaden Salute on Darksday, in Dark weather or under Voidstorm: sets.Obi)
     end
+    if spell.type == 'WeaponSkill' then gsd.reive_ws() end
 end
 
 function gsd.shared_post_midcast(spell, map)
@@ -369,6 +370,8 @@ end
 
 function gsd.shared_last(s)
     gsd.hold_rings()
+    s = gsd.reive_step(s)                            -- (in a Reive: its neck; then what somebody is casting on you: received.lua)
+    s = gsd.receive_step(s)
     if gsd.buff('Doom') and sets.buff.Doom then s = set_combine(s, sets.buff.Doom) end
     if gsd.job.last then s = gsd.call(gsd.job.last, s) or s end      -- (the job's final word: GEO empties the ammo for a handbell)
     return s
@@ -402,7 +405,9 @@ end
 function gsd.shared_buff_change(buff, gain, details)
     local b = (buff or ''):lower()
     buff_timers(b, gain, details)
-    if b == 'weakness' then
+    if b == 'reive mark' then
+        gsd.equip_status()                          -- (the Reive neck on / off: received.lua)
+    elseif b == 'weakness' then
         gsd.equip_status()                          -- (sets.idle.Weak while weakened, the normal idle after: sets.lua)
     elseif b == 'doom' then
         if gain then

@@ -892,8 +892,8 @@ def kind_of(path):
         return 'waltz', None
     if 'cursna' in low:
         return 'cursna', None
-    if 'received' in low:
-        return 'received', None
+    if 'received' in low:                      # (sets.Phalanx_Received, sets.Refresh_Received: not a cure's)
+        return None if re.search(r'phalanx|refresh', low) else ('received', None)
     if 'precast' in low and re.search(r'cur[ea]|healing', low):
         return 'precast', None
     if 'precast' in low:

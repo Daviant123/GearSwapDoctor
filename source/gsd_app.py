@@ -77,7 +77,7 @@ MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in 
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
 NO_PCT = ('meva', 'acc', 'th', 'macc')
-VERSION = '2.74.5'
+VERSION = '2.75.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -245,6 +245,15 @@ LIB_SWITCHES = [
     {'key': 'ws_obi', 'jobs': None, 'title': 'Elemental belt on magic weapon skills',
      'means': "Leaden Salute, Wildfire, Sanguine Blade, Aeolian Edge ...: sets.Obi goes on when the day or weather matches, sets.Orpheus "
               "(Orpheus's Sash, if your file has that set) when the monster is close, whichever adds more.", 'choices': _ON_OFF},
+    {'key': 'press_guard', 'jobs': None, 'title': "A press that can't go off changes no gear",
+     'means': 'On recast, not enough MP, under 1000 TP, silenced, amnesia, asleep or stunned: the press is stopped before any gear changes '
+              'and the chat says why.', 'choices': _ON_OFF},
+    {'key': 'received', 'jobs': None, 'title': 'Gear for spells cast on you',
+     'means': 'While somebody casts on you: sets.Cure_Received (under 75% HP), sets.Phalanx_Received, sets.Refresh_Received, sets.Sheltered '
+              '(Protect / Shell), if your file has them. Your own gear comes back when it lands. Weapons never change.', 'choices': _ON_OFF},
+    {'key': 'reive', 'jobs': None, 'title': 'Reive neck in a Reive',
+     'means': "In a Reive, the Reive neck you own goes on by itself (Ygnas's Resolve, Adoulin's Refuge, Arciela's Grace; or your own "
+              'sets.Reive).', 'choices': _ON_OFF},
     {'key': 'auto_cancel', 'jobs': None, 'title': 'Cancel a buff the new one cannot overwrite',
      'means': "Sneak, Stoneskin, Utsusemi shadows, Saber / Fan Dance are cancelled just before the new one lands (stopped if it's on "
               "recast). Needs Windower's Cancel addon loaded (//lua load cancel), else nothing is cancelled.", 'choices': _ON_OFF},

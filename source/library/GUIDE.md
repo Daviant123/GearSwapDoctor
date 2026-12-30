@@ -25,7 +25,11 @@ GearSwap Doctor's own GearSwap library. A job file is its sets and a few setting
 
 Also: the on-screen box (click a mode to change it, right click back, drag it; `//gs c hud` hides it), your modes kept for next time, content sets (`sets.idle.Sortie`, `sets.engaged.Odyssey` ...) worn by themselves in that zone (`//gs c set Content None` stops it), `sets.Kiting` while running idle, Doom / charm / Reraise warnings.
 
-Settings (`gsd_settings = {...}` in the job file): `modes = {OffenseMode = {...}}`, `macro = {book = 1, page = 1}`, `lockstyle = 3`, `hud = false`, `remember_modes = false`, `auto_move = false`, `auto_dismiss = false` (no Full Circle / Release before a new Geo- bubble or avatar), `content = 'None'`, `keys = {{'^`', 'cycle X'}}`, `auto = false` (or `auto = {DefenseMode = false}`).
+A press that can't go off (on recast, no MP, under 1000 TP, silenced, amnesia, asleep) changes no gear and the chat says why.
+
+While somebody casts on you: `sets.Cure_Received` (under 75% HP), `sets.Phalanx_Received` (Phalanx II), `sets.Refresh_Received`, `sets.Sheltered` (Protect / Shell); weapons never change. In a Reive: `sets.Reive`, or the Reive neck you own.
+
+Settings (`gsd_settings = {...}` in the job file): `modes = {OffenseMode = {...}}`, `macro = {book = 1, page = 1}`, `lockstyle = 3`, `hud = false`, `remember_modes = false`, `auto_move = false`, `press_guard = false`, `received = false`, `received_hp = 75`, `reive = false`, `auto_dismiss = false` (no Full Circle / Release before a new Geo- bubble or avatar), `content = 'None'`, `keys = {{'^`', 'cycle X'}}`, `auto = false` (or `auto = {DefenseMode = false}`).
 
 **Auto** (every mode starts on it): Fight steps up to Acc when you miss (under 85%) and back down when you hit everything; Weapon skill follows it; Damage taken and Idle go DT while a monster hits you, under 60% / 75% HP or in content; Idle goes Refresh under 70% MP; Casting goes Resistant after your target resists you (SIRD while hit); Defense goes on under 35% HP while hit and off over 70%; Magic burst is on 9 s after a skillchain on your target; Treasure Hunter is on until you have hit your target once; Kiting is on while you run. A key or click picks by hand; after the last value comes Auto again.
 

@@ -94,6 +94,7 @@ function gsd.move_check(x, y, now)
 end
 
 local function prerender()
+    gsd.receive_tick()
     if not (windower and windower.ffxi and windower.ffxi.get_mob_by_target) then return end
     local me = windower.ffxi.get_mob_by_target('me')
     if me then gsd.move_check(me.x, me.y, os.clock()) end
@@ -127,6 +128,7 @@ function gsd.extras_start()
     gsd.load_modes()
     gsd.call(gsd.job.after_modes)                   -- (the job's say after the saved modes: PUP's automaton head)
     gsd.lockstyle()
+    gsd.call(gsd.receive_start)                     -- (spells others cast on you: received.lua)
     if windower and windower.register_event and not gsd.move_event then
         gsd.move_event = windower.register_event('prerender', prerender)
     end

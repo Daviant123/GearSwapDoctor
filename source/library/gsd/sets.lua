@@ -15,6 +15,8 @@
 --     gear, not the precast fast cast piece (Mote's way; gsd_settings.fast_recast_base = false: not).
 --   Weakened (after a raise): sets.idle.Weak (gsd_settings.weak_idle = false: not).
 --   GearSwap's "Unknown Interrupt" aftercast is a false one: it changes nothing (gsd_settings.interrupt_filter = false: it re-dresses).
+--   A press that can't go off changes no gear (ready.lua: gsd_settings.press_guard = false: off).
+--   Spells others cast on you, and Reives: received.lua.
 --   Changing your sub job: the job's and your sub_job_change(new, old) run, the macro book for that sub (gsd_settings.macro.by_sub), the
 --     weapons lock is checked again and the keys bound again (gsd_settings.subjob_refresh = false: only the hooks).
 --   //gs c stop precast | midcast | pet_midcast: gear stays as it is after that step, to look at it (//gs c stop off: back to normal).
@@ -298,7 +300,16 @@ function precast(spell)
     gsd.call(gsd.care_seen, spell)
     local map = gsd.spell_map(spell)
     local ev = {cancel = false, handled = false}
+    -- can't go off (asleep, silenced, on recast, no MP ...: ready.lua): stopped before any gear changes. A Curing Waltz picks its tier first,
+    -- each tier has its own recast.
+    local waltz = spell.type == 'Waltz' and (spell.english or ''):find('^Curing Waltz') and (gsd.settings or {}).auto_waltz ~= false
+    local why = gsd.not_able(spell) or not waltz and gsd.not_ready(spell)
+    if why then gsd.stopped(spell, why) cancel_spell() return end
     gsd.shared_precast(spell, map, ev)
+    if waltz and not ev.cancel then
+        why = gsd.not_ready(spell)
+        if why then gsd.stopped(spell, why) cancel_spell() return end
+    end
     if not ev.cancel then run('precast', spell, map, ev) end
     if not ev.cancel then gsd.cancel_conflicts(spell, ev) end      -- (Sneak / Stoneskin / shadows: only once nothing else stops the action)
     if ev.cancel then cancel_spell() return end
@@ -354,6 +365,7 @@ local function have(name)
     end
     return not seen and nil or false               -- (nil: bags not read)
 end
+gsd.have = have
 function gsd.impact_cloak(spell)
     if spell.english ~= 'Impact' or (gsd.settings or {}).impact_cloak == false then return end
     local eq = player and player.equipment or {}

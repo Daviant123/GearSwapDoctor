@@ -74,7 +74,9 @@ local HELP = {
     '    just before the new one, stopped if it is on recast), auto_waltz (Curing Waltz tier by HP missing and TP), fast_recast_base',
     '    (sets.midcast.FastRecast under spells), weak_idle (sets.idle.Weak), subjob_refresh (macro by_sub, keys, weapons on sub change),',
     '    interrupt_filter (ignore GearSwap\'s Unknown Interrupt), timers (Weakness / Aftermath countdowns: Timers plugin),',
-    '    weapon_sets (sets.engaged.<the weapon in your hand>), ws_obi (sets.Obi / sets.Orpheus on magic weapon skills)',
+    '    weapon_sets (sets.engaged.<the weapon in your hand>), ws_obi (sets.Obi / sets.Orpheus on magic weapon skills),',
+    '    press_guard (a press on recast, without MP or TP, silenced, asleep ... changes no gear), received (sets.Cure_Received /',
+    '    Phalanx_Received / Refresh_Received / Sheltered while somebody casts it on you), reive (your Reive neck in a Reive)',
 }
 
 function self_command(command)
