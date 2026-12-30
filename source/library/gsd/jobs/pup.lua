@@ -1,6 +1,6 @@
 -- Puppetmaster (GSD-Include). Automaton mode: Ctrl+` (Melee, Tank, Ranged, Nuke, Heal). Sets this uses, besides the usual ones:
 --   sets.idle.Pet / sets.idle.Pet.Engaged [.Melee / .Tank / .Ranged / .Nuke / .Heal]   with the automaton out / fighting
---   sets.engaged.Pet                     you and the automaton both fighting
+--   sets.engaged.Pet                     you and the automaton both fighting (not with a healer automaton: then sets.engaged)
 --   sets.midcast.Pet.PetWSGear           the automaton's weapon skills (it uses them on its own: pet midcast)
 --   sets.midcast.Pet.Magic               the automaton's spells
 --   sets.precast.JA.Maneuver / .Repair / ['Deus Ex Automata'] / .Overdrive ...;  sets.buff.Overdrive
@@ -57,6 +57,17 @@ end
 
 function gsd.job.pet_change(p, gain)
     if gain then gsd.job.mode_from_head(p) end
+end
+
+-- A healer automaton (Soulsoother head) isn't there to hit (2026-12-30): sets.engaged.Pet would only take your melee gear off, so you
+-- fight in the plain set, and Damage taken on Auto starts from Normal. Any other head: as before. Damage taken = Pet by hand still works.
+function gsd.job.pet_not_fighting()
+    return state.PetMode ~= nil and state.PetMode.value == 'Heal'
+end
+
+function gsd.job.auto_hybrid(m)
+    if not gsd.job.pet_not_fighting() then return nil end
+    for _, v in ipairs(m.list or {}) do if v == 'Normal' then return v end end
 end
 
 function gsd.job.command(args)

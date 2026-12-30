@@ -143,7 +143,8 @@ PICK.WeaponskillMode = function(m)
 end
 PICK.HybridMode = function(m)
     if hit_lately() or hp() < 60 or in_content() then return find(m, 'DT', 'PDT', 'Hybrid') or m.list[1] end
-    return m.list[1]
+    local j = gsd.job and gsd.job.auto_hybrid
+    return j and j(m) or m.list[1]                    -- (the job's own idea: a Puppetmaster with a healer automaton fights in melee gear)
 end
 PICK.IdleMode = function(m)
     if gsd.in_town() then return m.list[1] end

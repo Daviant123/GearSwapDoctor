@@ -239,7 +239,8 @@ function gsd.melee_set()
     s = step(s, state.OffenseMode.value)
     s = step(s, state.HybridMode.value)
     if gsd.haste_tier then s = step(s, gsd.haste_tier) end
-    if pet and pet.isvalid then s = step(s, 'Pet') end
+    local alone = gsd.job.pet_not_fighting and gsd.call(gsd.job.pet_not_fighting)      -- (a healer automaton: you're the one hitting)
+    if pet and pet.isvalid and not alone then s = step(s, 'Pet') end
     s = gsd.content_step(s)
     s = defense(s)
     s = kiting(s)
