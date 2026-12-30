@@ -110,7 +110,7 @@ STAT_RX = [
     ('skill', r'Healing magic skill ?\+(\d+)'), ('MND', r'\bMND ?\+(\d+)'), ('VIT', r'\bVIT ?\+(\d+)'), ('CHR', r'\bCHR ?\+(\d+)'),
     ('HP', r'(?<![A-Za-z"])HP ?\+(\d+)(?![\d%])'), ('MP', r'(?<![A-Za-z"])MP ?\+(\d+)(?![\d%])'), ('fast', r'"Fast Cast" ?\+(\d+)'),
     ('quick', r'(?:Occ\. quickens spellcasting|"?Quick Magic"?) ?\+(\d+)'), ('conserve', r'"Conserve MP" ?\+(\d+)'),
-    ('haste', r'\bHaste ?\+(\d+)'), ('pdt', r'(?:Physical [Dd]amage taken|Phys\. dmg\. taken|\bPDT) ?-(\d+)'),
+    ('haste', r'(?<!": )\bHaste ?\+(\d+)'), ('pdt', r'(?:Physical [Dd]amage taken|Phys\. dmg\. taken|\bPDT) ?-(\d+)'),
     ('mdt', r'(?:Magic [Dd]amage taken|Magic dmg\. taken|Mag\. dmg\. taken|\bMDT) ?-(\d+)'),
     ('dt', r'(?<![A-Za-z.] )(?:Damage taken|Dmg\. taken|\bDT) ?-(\d+)'),
     # (the II kinds go past the 50 % cap)

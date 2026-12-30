@@ -407,7 +407,7 @@ def is_care(row):
 
 # ------------------------------------------------------------------ healing, enhancing, enfeebling, nuking, pets (his request 2026-11-25)
 KINDS = ('Healing', 'Enhancing', 'Enfeebling', 'Nuking', 'Pets')
-ENHANCING = ('Enhancing', 'Barspells', 'Refresh (cast)', 'Stoneskin', 'Aquaveil', 'Phalanx', 'Fast cast: enhancing')
+ENHANCING = ('Enhancing', 'Barspells', 'Refresh (cast)', 'Stoneskin', 'Aquaveil', 'Phalanx', 'Fast cast: enhancing', 'Fast cast: Stoneskin')
 ENFEEBLING = ('Enfeebling', 'Elemental enfeeble', 'Impact', 'Songs: enfeeble', 'Ninjutsu enfeeble', 'Stun', 'Absorb')
 NUKING = ('Ninjutsu damage', 'Ninjutsu burst', 'Quick Draw: damage')
 

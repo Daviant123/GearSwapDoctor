@@ -21,6 +21,8 @@ _SHORT = [(re.compile(rx), to) for rx, to in [
     # 'Magic Attack+40', Peda. Bracers +4 '"Cure" potencyII +3%', Brioso Just. +4 'Song casting time -15%')
     (r'"Refesh"', '"Refresh"'), (r'(?<!")\bMagic Atk\. Bonus" ?(?=\+)', '"Magic Atk. Bonus"'), (r'(?<!Ninjutsu )(?<!")\bMagic Attack ?(?=\+)', '"Magic Atk. Bonus"'),
     (r'"Cure" potencyII ?', '"Cure" potency II '), (r'\bSong casting time', 'Song spellcasting time'),
+    # (Piety Bliaut +4's second "Accuracy+45" is its magic accuracy: +3 has "Magic Accuracy+40" there, 2026-12-29)
+    (r'\bAccuracy\+(\d+) (Attack\+\d+)\s+Accuracy\+\1\b', r'Accuracy+\1 \2 Magic Accuracy+\1'),
     # two stats in one augment (every Ambuscade cape made for nukes or magic weapon skills; evasion capes)
     (r'Mag\. Acc\.? ?\+(\d+) ?/ ?Mag\. Dmg\. ?\+(\d+)', r'Magic Accuracy+\1 Magic Damage+\2'),
     (r'Eva\. ?\+(\d+) ?/ ?Mag\. Eva\. ?\+(\d+)', r'Evasion+\1 Magic Evasion+\2'),
@@ -58,7 +60,8 @@ _SHORT = [(re.compile(rx), to) for rx, to in [
 # yours all the time. Not DMG: / Delay: / DEF:, nor what always holds: Main hand:, Right ear:, Grimoire: / Arts: (a Scholar's arts are always up);
 # "Hasso": and Citizen of ...: are read by their own lines, a pet's part and Set: / Unity Ranking: / Latent effect: cut by the readers.
 LABEL = re.compile(r'(?<![A-Za-z])(?<!Unity )(?<!Latent )(?!DMG|Delay|DEF|Main hand|Right ear|Grimoire|Arts:|"?Hasso"|Citizen of|Unity [Rr]anking|Latent [Ee]ffect|Set:|Pet:|Avatar:|Wyvern:|'
-                   r'Automaton:|Luopan:|Summoned Pet:|[A-Za-z]+ element )"?[A-Z][A-Za-z\'" ]{2,40}(?<!DEF)(?<!DMG)(?<!Delay):')
+                   r'Automaton:|Luopan:|Summoned Pet:|[A-Za-z]+ element )"?[A-Z][A-Za-z\'" ]{2,40}(?<!DEF)(?<!DMG)(?<!Delay):|'
+                   r'\b[Vv]s\. [a-z ]{3,30}:|\bIn areas [^:]{3,45}:|\bConsumes \d+% of [^:]{3,45}:')
 # ... and these have their stats on the lines after it too (Domain Invasion: STR+30 / DEX+20 VIT+30 ...; Lugra Earring's Dusk to dawn: ... / INT+7)
 TO_END = re.compile(r'\b(?:Domain Invasion|Dynamis[^:\n]{0,20}|Legion|Dusk[^:\n]{0,12}|Dawn[^:\n]{0,12}|Nighttime|Daytime|On [A-Za-z]+|Salvage|Assault|Barehanded|Poison|Climactic Flourish|Striking Flourish|Enchantment|'
                     r'Sword enhancement spells|Reives|Besieged|Campaign|In Assault)\s*:')

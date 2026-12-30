@@ -31,7 +31,7 @@ PET_RX = [(k, re.compile(rx, re.I)) for k, rx in [
     ('all', r'\bAll Attr\. ?\+(\d+)'), ('wdmg', r'Melee DMG: ?\+(\d+)'),
 ]]
 # where a pet's part of the text ends
-_ENDS = re.compile(r'(?:Summoned Pet:|Sortie:|Odyssey:|\bSet:|Unity Ranking:|Latent effect|Avatar:|Wyvern:|Luopan:|Enchantment:|Reives:|Campaign:|Assault:|Salvage:|Dynamis[^:]{0,20}:|Besieged:|Nighttime:|Daytime:|Dusk[^:]{0,12}:|Dawn[^:]{0,12}:|\bOn [A-Za-z]+:)')
+_ENDS = re.compile(r'(?:Summoned Pet:|Sortie:|Odyssey:|\bSet:|Unity Ranking:|Latent effect|Avatar:|Wyvern:|Luopan:|Enchantment:|Reives:|Campaign:|Assault:|Salvage:|Dynamis[^:]{0,20}:|Besieged:|Nighttime:|Daytime:|Dusk[^:]{0,12}:|Dawn[^:]{0,12}:|\bOn [A-Za-z]+:|Aftermath)')
 # what only works in one kind of place, or now and then ("Reives: Avatar: ...", "Domain Invasion: ... Pet: Accuracy+120"): not in an everyday set
 _SPECIAL = re.compile(r'(?:Latent effect|Reives|Besieged|Domain Invasion|Campaign|Assault|Salvage|Dynamis(?: \(D\))?): .*?(?=\bSet\b[^:\n]{0,14}:|$)', re.S)
 # the master's own, for what he and the pet do together
@@ -59,7 +59,8 @@ def parse(text):
             n = sum(int(x) for x in rx.findall(part))
             if n:
                 out['pet_' + k] = out.get('pet_' + k, 0) + n
-    master = re.split(r'(?:Pet|Automaton):|\bSet:|Latent effect', text)[0]
+    # (2026-12-29: only what always holds and is his: an avatar's or wyvern's, "Innin":, All Jumps:, Vs. ...: were his all the time)
+    master = healing.own(text)
     for k, rx in MASTER_RX:
         n = sum(int(y) for x in rx.findall(master) for y in (x if isinstance(x, tuple) else (x,)) if y)
         if n:

@@ -97,7 +97,7 @@ def parse(text):
     text = pup.everyday(text)
     for m in AV_RX.finditer(text):
         rest = text[m.end():]
-        c = re.search(r'\bSet:|Latent effect|Unity Ranking:|Wyvern:|Automaton:|Enchantment:', rest)
+        c = re.search(r'\bSet:|Latent effect|Unity Ranking:|Wyvern:|Automaton:|Enchantment:|Aftermath', rest)
         part = rest[:c.start()] if c else rest
         nxt = AV_RX.search(part)                     # ("Pet: Mag. Acc.+19 Pet: "Mag.Atk.Bns."+30": each part once, not counted again)
         if nxt:

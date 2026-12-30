@@ -51,7 +51,7 @@ RX = [(k, re.compile(rx)) for k, rx in [
     ('ele_debuff', r'Elemental magic status (?:ailment effects?|down effect) ?\+(\d+)'), ('gain', r'"?Gain"? magic effects? ?\+(\d+)'),
     ('bar', r'Elemental resistance (?:spells|magic) ?\+(\d+)'), ('dark_dur', r'Dark magic (?:effect )?duration ?\+(\d+)'),
     ('blue_recast', r'Blue magic recast delay ?-(\d+)'),
-    ('absorb_dur', r'"Absorb" effect duration ?\+(\d+)'), ('crit', r'Critical hit rate ?\+(\d+)'), ('charm', r'"Charm" ?\+(\d+)'), ('blue_cast_fast', r'Blue magic spellcasting time ?-(\d+)'),
+    ('absorb_dur', r'"Absorb" effect duration ?\+(\d+)'), ('crit', r'Critical hit rate ?\+(\d+)'), ('charm', r'"Charm" ?\+(\d+)'),
     # (gs_create reads both into 'instr'; a song uses only the skill of the instrument held, and Horde Lullaby's reach only String skill)
     # (a Scholar's: "Light Arts"+24 / "Dark Arts"+24 is that much magic skill under the Arts, "Grimoire: Spellcasting time -13%" cuts the cast
     #  after Fast Cast, past its 80 % - BG Wiki Light Arts / Dark Arts, read 2026-12-29; healing.totals and numbers() use them)
@@ -211,15 +211,18 @@ FOCUS = {
                   'how': 'Fast Cast up to the 80 % cap (with what your job gives), then Quick Magic. Past the cap does nothing.'},
     'Fast cast: songs': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 2, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('song_fast',),
                          'how': 'Fast Cast + song casting time, one cap of 80 %.'},
-    'Fast cast: enhancing': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_enh', 'cast_ss'),
-                             'how': 'Fast Cast + enhancing / Stoneskin casting time, one cap of 80 %.'},
+    'Fast cast: enhancing': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_enh',),
+                             'how': 'Fast Cast + enhancing magic casting time, one cap of 80 %.'},
+    # (Stoneskin's own casting time - Doyen Pants, Umuthi Hat ... - does nothing for Haste, Refresh or any other enhancing spell, 2026-12-29)
+    'Fast cast: Stoneskin': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_enh', 'cast_ss'),
+                             'how': 'Fast Cast + enhancing magic and Stoneskin casting time, one cap of 80 %.'},
     'Fast cast: elemental': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_ele',),
                              'how': 'Fast Cast + elemental casting time, one cap of 80 %. Impact keeps its cloak.'},
     'Fast cast: ninjutsu': {'pts': {'fast': 10, 'quick': 2, 'phys': 0.4, 'magic': 0.4}, 'show': ['fast', 'quick'],
                             'how': 'Fast Cast to 80 %; a mastered Ninja\'s job points take 20 % off ninjutsu casting, so 60 is enough.'},
     'Fast cast: Utsusemi': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 2, 'phys': 0.5, 'magic': 0.5}, 'show': ['fast', 'phys'], 'cast': ('cast_utsu',),
                             'how': 'Fast Cast + Utsusemi casting time, one cap of 80 %; you are being hit, so damage taken next.'},
-    'Fast cast: blue magic': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_blue', 'blue_cast_fast'),
+    'Fast cast: blue magic': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_blue',),
                               'how': 'Fast Cast + blue magic casting time, one cap of 80 %.'},
     'Fast cast: geomancy': {'pts': {'fast': 10, 'grim_fast': 10, 'quick': 3, 'phys': 0.2, 'magic': 0.2}, 'show': ['fast'], 'cast': ('cast_geo',),
                             'how': 'Fast Cast + geomancy casting time, one cap of 80 %.'},
@@ -811,7 +814,9 @@ def focus_for(path, job=None):
                 return 'Fast cast: Utsusemi'
             if 'ninjutsu' in joined:
                 return 'Fast cast: ninjutsu'
-            if any(x in joined for x in ('enhancing', 'stoneskin')):
+            if 'stoneskin' in joined:
+                return 'Fast cast: Stoneskin'
+            if 'enhancing' in joined:
                 return 'Fast cast: enhancing'
             if any(x in joined for x in ('elemental', 'impact')):
                 return 'Fast cast: elemental'
