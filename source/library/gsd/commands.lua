@@ -77,6 +77,10 @@ local HELP = {
     '    weapon_sets (sets.engaged.<the weapon in your hand>), ws_obi (sets.Obi / sets.Orpheus on magic weapon skills),',
     '    press_guard (a press on recast, without MP or TP, silenced, asleep ... changes no gear), received (sets.Cure_Received /',
     '    Phalanx_Received / Refresh_Received / Sheltered while somebody casts it on you), reive (your Reive neck in a Reive)',
+    '    step_down (a nuke on recast / short of MP: the next tier down), burst_element, obi_heals (sets.Obi on cures, Drain, Aspir),',
+    '    grimoire (SCH: sets.precast.FC.Grimoire), food_warn, remedy (Remedy when paralyzed), gear_check (pieces in a safe / storage)',
+    '  //gs c nuke | ga | ja | helix | storm | ninjutsu [target]: the best ready tier of your element (//gs c cycle Element)',
+    '  //gs c gearcheck: set pieces sitting in a safe / storage | lock ranged: keep your gun / bow / instrument (again: free)',
 }
 
 function self_command(command)
@@ -139,12 +143,16 @@ function self_command(command)
         gsd.call(gsd.hud_update)
         gsd.say('engaged set on: ' .. gsd.trail_name())
         return
+    elseif c == 'lock' and (args[2] or ''):lower():find('^range') then
+        gsd.lock_ranged()
+        return
     elseif c == 'lock' then
         disable('main', 'sub')
         gsd.say('weapons locked')
         return
     elseif c == 'unlock' then
         enable('main', 'sub', 'range')
+        gsd.ranged_locked = nil
         gsd.say('weapons free')
         return
     elseif c == 'cycle' or c == 'cycleback' or c == 'toggle' or c == 'reset' or c == 'set' then
@@ -163,6 +171,7 @@ function self_command(command)
         return
     end
     if gsd.care_command and gsd.care_command(args) then return end
+    if gsd.qol_command and gsd.qol_command(args) then return end
     if gsd.call(gsd.job.command, args) then return end
     if type(user_command) == 'function' and gsd.call(user_command, args) then return end
     if c ~= 'gsd' then gsd.say('unknown command: ' .. tostring(command) .. ' (//gs c help)') end

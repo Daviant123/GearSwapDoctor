@@ -104,8 +104,15 @@ def guide(src=None):
             "A press that can't go off (on recast, no MP, under 1000 TP, silenced, amnesia, asleep) changes no gear and the chat says why.", '',
             'While somebody casts on you: `sets.Cure_Received` (under 75% HP), `sets.Phalanx_Received` (Phalanx II), `sets.Refresh_Received`, '
             '`sets.Sheltered` (Protect / Shell); weapons never change. In a Reive: `sets.Reive`, or the Reive neck you own.', '',
+            'A nuke, -ga, helix or Ninjutsu nuke on recast or short of MP casts the next tier down that is ready (Stone V -> Stone IV). '
+            '`//gs c nuke | ga | ja | helix | storm | ninjutsu [target]`: the best ready tier of your element (Win+F11 on BLM / SCH / RDM / '
+            'GEO / NIN / DRK, `//gs c cycle Element`); after a skillchain on your target the element turns to one that bursts it. '
+            '`sets.Obi` also on cures, Drain and Aspir on their day / in their weather. Scholar: `sets.precast.FC.Grimoire` for white '
+            'magic under Light Arts, black magic under Dark Arts. A chat line when your food wears off; paralyzed with a Remedy in your '
+            'inventory: it is used. A few seconds after loading, one chat line names the pieces your sets use that sit in a safe, storage '
+            'or other bag GearSwap can\'t reach (`//gs c gearcheck`). `//gs c lock ranged` (Win+F12 on COR / RNG) keeps your gun or bow.', '',
             'Settings (`gsd_settings = {...}` in the job file): `modes = {OffenseMode = {...}}`, `macro = {book = 1, page = 1}`, '
-            '`lockstyle = 3`, `hud = false`, `remember_modes = false`, `auto_move = false`, `press_guard = false`, `received = false`, `received_hp = 75`, `reive = false`, `auto_dismiss = false` (no Full Circle / Release before a new Geo- bubble or avatar), `content = \'None\'`, `keys = {{\'^`\', \'cycle X\'}}`, '
+            '`lockstyle = 3`, `hud = false`, `remember_modes = false`, `auto_move = false`, `press_guard = false`, `received = false`, `received_hp = 75`, `reive = false`, `auto_dismiss = false` (no Full Circle / Release before a new Geo- bubble or avatar), `step_down = false`, `burst_element = false`, `obi_heals = false`, `grimoire = false`, `food_warn = false`, `remedy = false`, `gear_check = false`, `content = \'None\'`, `keys = {{\'^`\', \'cycle X\'}}`, '
             '`auto = false` (or `auto = {DefenseMode = false}`).',
             '', '**Auto** (every mode starts on it): Fight steps up to Acc when you miss (under 85%) and back down when you hit everything; '
             'Weapon skill follows it; Damage taken and Idle go DT while a monster hits you, under 60% / 75% HP or in content; Idle goes '

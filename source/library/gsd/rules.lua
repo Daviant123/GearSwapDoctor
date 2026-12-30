@@ -124,7 +124,7 @@ end
 
 -- The belt for an element's damage: sets.Obi on the element's day or in its weather, sets.Orpheus (optional) when the monster is close,
 -- whichever adds more. Neither helps: your set's own belt stays. gsd_settings.orpheus_min: the least it must add (%), 4 = about 10 yalms.
-function gsd.element_waist(spell, map)
+function gsd.element_waist(spell, map, heal)
     if not spell.element or not world then return end
     local helix = map == 'Helix' or (spell.english or ''):find('helix') ~= nil   -- (BG: Helix always gets day / weather, no obi needed)
     local b = 0
@@ -132,6 +132,10 @@ function gsd.element_waist(spell, map)
     if spell.element == world.day_element then b = b + 10 end
     if gsd.HYBRID_WS[spell.english] then
         if sets.Obi and b >= 20 then equip(sets.Obi) end
+        return
+    end
+    if heal then                                    -- (cures, Drain, Aspir: the obi only, on its day or in its weather; qol.lua)
+        if sets.Obi and b > 0 then equip(sets.Obi) end
         return
     end
     local t = spell.target
@@ -335,6 +339,8 @@ function gsd.shared_post_midcast(spell, map)
         if sets.element and spell.element and sets.element[spell.element] then equip(sets.element[spell.element]) end   -- (gear for one element)
         if state.MagicBurst.value and sets.MagicBurst then equip(sets.MagicBurst) end
         gsd.element_waist(spell, map)
+    elseif gsd.heal_obi then
+        gsd.heal_obi(spell, map)                    -- (cures, Drain, Aspir on their day / in their weather: qol.lua)
     end
     if state.TH.value and sets.TreasureHunter and spell.target and spell.target.type == 'MONSTER' and spell.skill == 'Enfeebling Magic' then
         equip(sets.TreasureHunter)

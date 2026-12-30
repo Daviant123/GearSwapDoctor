@@ -68,7 +68,10 @@ function gsd.auto_action(act)
     local t = now()
     for _, tg in ipairs(act.targets or {}) do
         for _, a in ipairs(tg.actions or {}) do
-            if SKILLCHAIN[a.add_effect_message or 0] then A.sc_at, A.sc_target = t, tg.id end
+            if SKILLCHAIN[a.add_effect_message or 0] then
+                A.sc_at, A.sc_target = t, tg.id
+                if gsd.burst_element then pcall(gsd.burst_element, a.add_effect_message, tg.id) end   -- (qol.lua: the element that bursts it)
+            end
             if act.actor_id == me then
                 if act.category == 1 then
                     if MELEE_HIT[a.message] then push(A.swings, true) elseif MELEE_MISS[a.message] then push(A.swings, false) end

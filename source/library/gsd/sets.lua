@@ -103,7 +103,16 @@ function gsd.precast_set(spell, map)
     end
     local base
     s, base = named(s, spell, map)
-    if spell.action_type == 'Magic' then s = mode_step(s, base, state.CastingMode.value)
+    if spell.action_type == 'Magic' then
+        s = mode_step(s, base, state.CastingMode.value)
+        local fc = p.FC
+        local g = type(fc) == 'table' and fc.Grimoire
+        if type(g) == 'table' and (s == fc or s == fc[state.CastingMode.value]) and (gsd.settings or {}).grimoire ~= false
+            and (spell.type == 'WhiteMagic' and (gsd.buff('Light Arts') or gsd.buff('Addendum: White'))
+                 or spell.type == 'BlackMagic' and (gsd.buff('Dark Arts') or gsd.buff('Addendum: Black'))) then
+            s = g                                   -- (Scholar: white magic under Light Arts, black under Dark Arts: sets.precast.FC.Grimoire)
+            gsd.trail = {'sets', 'precast', 'FC', 'Grimoire'}
+        end
     elseif spell.type == 'WeaponSkill' then s = step(s, state.WeaponskillMode.value)
     elseif spell.action_type == 'Ranged Attack' then s = step(s, state.RangedMode.value) end
     return s
@@ -303,6 +312,7 @@ function precast(spell)
     -- can't go off (asleep, silenced, on recast, no MP ...: ready.lua): stopped before any gear changes. A Curing Waltz picks its tier first,
     -- each tier has its own recast.
     local waltz = spell.type == 'Waltz' and (spell.english or ''):find('^Curing Waltz') and (gsd.settings or {}).auto_waltz ~= false
+    if gsd.step_down and gsd.step_down(spell) then return end   -- (a nuke on recast / short of MP: the next tier down that's ready, qol.lua)
     local why = gsd.not_able(spell) or not waltz and gsd.not_ready(spell)
     if why then gsd.stopped(spell, why) cancel_spell() return end
     gsd.shared_precast(spell, map, ev)
@@ -432,6 +442,7 @@ function buff_change(buff, gain, details)
     if state.Buff[buff] ~= nil then state.Buff[buff] = gain end
     gsd.shared_buff_change(buff, gain, details)
     gsd.call(gsd.extras_buff_change, buff, gain)
+    gsd.call(gsd.qol_buff_change, buff, gain)
     gsd.call(gsd.job.buff_change, buff, gain)
     if type(user_buff_change) == 'function' then gsd.call(user_buff_change, buff, gain) end
 end

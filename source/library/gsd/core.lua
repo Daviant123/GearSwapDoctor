@@ -280,6 +280,7 @@ function gsd.start()
     gsd.content_start()                             -- (state.Content: content.lua)
     state.Buff = {}
     for _, b in ipairs(gsd.job.buffs or {}) do state.Buff[b] = gsd.buff(b) and true or false end
+    gsd.call(gsd.qol_setup)                         -- (state.Element, its key, the ranged lock key: qol.lua)
     gsd.call(gsd.job.setup)                         -- (the job's own modes: state.SongMode ...)
     gsd.call(user_setup)
 
@@ -308,6 +309,7 @@ function gsd.start()
     end
     gsd.call(gsd.auto_start)                        -- (Auto for every mode: auto.lua)
     gsd.call(gsd.care_start)                        -- (Auto Sublimation / Refresh: selfcare.lua)
+    gsd.call(gsd.qol_start)                         -- (Remedy, the gear check: qol.lua)
     gsd.call(gsd.extras_start)                      -- (your modes from last time, lockstyle, movement gear: extras.lua)
     gsd.update_haste()
     gsd.call(gsd.hud_start)                         -- (the on-screen box: hud.lua)
