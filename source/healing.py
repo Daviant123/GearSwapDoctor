@@ -302,6 +302,8 @@ def candidates(owned_items, data, augs=None, real=None):
             if seen:                    # (read from the bags: 'copies' = how many different copies of it he has)
                 c['real'], c['copies'] = True, len(seen)
             out.append(c)
+    if checks.USE_STORED:           # (what he can wear now first: it wins every tie)
+        out.sort(key=lambda c: checks.stored_only(c['name'], c['augments']))
     return out
 
 
@@ -662,6 +664,22 @@ def _allowed(gear, slot, c, counts, job, sub):
 
 
 def build(kind, cands, current, base, job, sub, spell=None, need=None, keep_weapons=False, solace=False, counts=None, only_slots=None):
+    """_build. With "Use my stored gear too" on, first from what he can wear now, then from there with what is put away: a stored piece comes in only
+    when it makes the set better at what it is for, and more gear never ends in a worse set."""
+    more = dict(spell=spell, need=need, keep_weapons=keep_weapons, solace=solace, only_slots=only_slots)
+    away = checks.USE_STORED and {id(c) for c in cands if checks.stored_only(c['name'], c['augments'])}
+    if not away:
+        return _build(kind, cands, current, base, job, sub, counts=counts, **more)
+    mine = {n: min(k, sum(checks.LAST_WORN.get(i, 0) for i in checks.ids_of(n)) or k) for n, k in (counts or {}).items()}
+    first, v1, now = _build(kind, [c for c in cands if id(c) not in away], current, base, job, sub, counts=mine, **more)
+    best, v2, _ = _build(kind, cands, first, base, job, sub, counts=counts, strict=True, **more)
+    s1, s2 = shortfall(totals(first), need), shortfall(totals(best), need)
+    if s2 < s1 - 1e-9 or (s2 <= s1 + 1e-9 and v2 > v1 + 1e-9):
+        return best, v2, now
+    return first, v1, now
+
+
+def _build(kind, cands, current, base, job, sub, spell=None, need=None, keep_weapons=False, solace=False, counts=None, only_slots=None, strict=False):
     """The best set. cands: [candidate]; current: {slot: candidate}. Returns (best {slot: candidate}, best number, the
     number of the set now). Starts from the set as it is and from nothing; one swap at a time, then two together when
     one alone doesn't help; then a wider look from more starting points (whole set-bonus families, each slot's own best)."""
@@ -782,7 +800,7 @@ def build(kind, cands, current, base, job, sub, spell=None, need=None, keep_weap
         if cur_s > best_s + 1e-9:
             g, cur_s = climb(g)
             best_set, best_s = g, cur_s
-    best_set = _only_what_helps(kind, best_set, current, base, spell, need, solace, counts, job, sub, slots)
+    best_set = _only_what_helps(kind, best_set, current, base, spell, need, solace, counts, job, sub, slots, strict)
     best_set = {s: c for s, c in best_set.items() if c}
     now, _ = evaluate(kind, current, base, spell)
     val, _ = evaluate(kind, best_set, base, spell)
@@ -792,10 +810,10 @@ def build(kind, cands, current, base, job, sub, spell=None, need=None, keep_weap
 CARES_ABOUT_TIES = ('cure', 'curaga', 'selfcure')      # (at the cap: less enmity, Conserve MP are reasons to change a cure set)
 
 
-def _only_what_helps(kind, best, current, base, spell, need, solace, counts, job, sub, slots):
+def _only_what_helps(kind, best, current, base, spell, need, solace, counts, job, sub, slots, strict=False):
     """Put back every piece of the set as it is that changes nothing that matters: no swaps for nothing. A cure set may change
     for enmity, Conserve MP and the like too (they're worth having when the HP is at its cap); the other kinds only for their
-    main number (or what the set must also have)."""
+    main number (or what the set must also have) - and so does a cure set for a piece he would have to take out first (strict)."""
     g = dict(best)
     for s in slots:
         a, b = current.get(s), g.get(s)
@@ -803,7 +821,7 @@ def _only_what_helps(kind, best, current, base, spell, need, solace, counts, job
             continue
         t = dict(g)
         t[s] = a
-        if kind in CARES_ABOUT_TIES:
+        if kind in CARES_ABOUT_TIES and not (strict and b and checks.stored_only(b['name'], b['augments'])):
             keep = score(kind, t, base, spell, need, solace) >= score(kind, g, base, spell, need, solace) - 1e-9
         else:
             v1, t1 = evaluate(kind, t, base, spell)

@@ -15,6 +15,7 @@ import checks  # noqa: E402
 import io
 import os
 import re
+import wsdist_runner
 
 ELEMENTS = ('Stone', 'Water', 'Aero', 'Fire', 'Blizzard', 'Thunder')
 TIERS = ('', ' II', ' III', ' IV', ' V', ' VI')
@@ -527,6 +528,7 @@ def _spell_type(spell):
     return 'Blue Magic' if spell in _blue_names() else 'Ninjutsu' if spell in NINJUTSU else 'Elemental Magic'
 
 
+@wsdist_runner.worn_first
 def best_set(job, sub, spell, owned, current, enemy_name='Apex Toad', ml=None, req=None, info=None, buffs=None, opts=None, path=None,
              exclude=()):
     """(best {wsdist slot: entry}, its damage, the damage now): wsdist's build_set for a spell, from the gear he owns. req: the

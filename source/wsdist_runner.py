@@ -7,6 +7,8 @@ augment path: "Nyame Helm R25 B"); owned items are matched by name, and for an i
 one marked in wsdist as the usual one is assumed (the report says so).
 """
 import contextlib
+import functools
+import inspect
 import checks  # noqa: E402
 import io
 import item_fixes
@@ -1462,6 +1464,66 @@ def _no_double(cp, job, sub, ml, stats, abilities, check, best, empty, score, hi
     return best, out
 
 
+def worn_first(search):
+    """For best_tp_set, best_ws_set and magic.best_set: with "Use my stored gear too" on (checks.USE_STORED), the best set from what he can wear now
+    comes first, then a second search from that set with what is put away. The second is kept only when it is really better (0.1 %, or closer to the
+    damage taken / accuracy asked): wsdist's search stops at the first set no swap improves, so more gear alone could end in a worse one."""
+    sig = inspect.signature(search)
+
+    def away(e):
+        return bool(e) and e.get('Name', 'Empty') != 'Empty' and checks.stored_only(e['Name'], AUGMENTED.get(e.get('Name2')))
+
+    def short(info, req):
+        gap = 0
+        part = _dt_part(req) if req else None
+        if part and info.get('best'):
+            gap += sum(max(0, b - r) for b, r in zip(info['best'], part))
+        for d in [info.get('meva'), info.get('macc')] + list((info.get('keep') or {}).values()):
+            if isinstance(d, dict) and d.get('asked') and d.get('best') is not None:
+                gap += max(0, d['asked'] - d['best'])
+        return gap
+
+    @functools.wraps(search)
+    def go(*a, **k):
+        b = sig.bind(*a, **k)
+        b.apply_defaults()
+        x = b.arguments
+        if not checks.USE_STORED or not any(away(e) for ents in x['owned'].values() for e in ents):
+            return search(*a, **k)
+        info, everything, counts = x['info'], x['owned'], checks.LAST_COUNTS
+        i1, i2 = dict(info or {}), dict(info or {})
+        try:
+            checks.LAST_COUNTS = checks.LAST_WORN              # (two of a ring only when he can wear two now)
+            x.update(info=i1, owned={s: [e for e in ents if not away(e)] for s, ents in everything.items()})
+            first, v1, now = search(*b.args, **b.kwargs)
+        finally:
+            checks.LAST_COUNTS = counts
+        x.update(info=i2, owned=everything, current=dict(first))
+        best, v2, from_ = search(*b.args, **b.kwargs)
+        lower = 'metric' in x and i2.get('metric', x['metric']) == 'time'
+        s1, s2 = short(i1, x.get('req')), short(i2, x.get('req'))
+        better = s2 < s1 - 0.01 or (s2 <= s1 + 0.01 and (v2 < from_ * 0.999 if lower else v2 > from_ * 1.001))
+        if better:                                             # (what the set has now is still the first search's)
+            for key, v in i2.items():
+                was = i1.get(key)
+                if key in ('time', 'cycle') and isinstance(v, tuple) and isinstance(was, tuple):
+                    i2[key] = (was[0], v[1])
+                elif key == 'now':
+                    i2[key] = was
+                elif key == 'keep' and isinstance(v, dict):
+                    for n, d in v.items():
+                        d['now'] = ((was or {}).get(n) or d).get('now')
+                elif isinstance(v, dict) and 'now' in v and isinstance(was, dict) and 'now' in was:
+                    v['now'] = was['now']
+            if 'refilled' in i1:
+                i2['refilled'] = i1['refilled']
+        if info is not None:
+            info.update(i2 if better else i1)
+        return (best, v2, now) if better else (first, v1, now)
+    return go
+
+
+@worn_first
 def best_tp_set(job, sub, owned, current, ws_tp=1000, enemy_name='Apex Toad', metric='time', ml=None, req=None, info=None, buffs=None, ws_damage=None,
                 path=None, keep_dt=None):
     """The best TP (engaged) set from the owned gear (wsdist's "attack round" - Melee TP set). metric 'time': the
@@ -1690,6 +1752,7 @@ def ws_curve(job, sub, ws, current, tp=1000, enemy_name='Apex Toad', ml=None, bu
         os.chdir(cwd)
 
 
+@worn_first
 def best_ws_set(job, sub, ws, owned, current, tp=1500, enemy_name='Apex Toad', ml=None, req=None, info=None, buffs=None, path=None,
                 exclude=()):
     """owned: {wsdist slot: [entries]}; current: {wsdist slot: entry}. Returns (best {slot: entry}, best damage,
@@ -2284,7 +2347,7 @@ def _plan_shooter(job, sub, skill, set_gear, current, locked, weapon_sets, owned
             ents = it and entries_for(it['en'], items, index)
             e = ents and pick_variant(ents, _copies(iid)[0])
             if e and e.get('Skill Type') == skill and job.lower() in e.get('Jobs', ()) and e.get('Type') in AMMO_OF:
-                if best is None or (e.get('DMG', 0), e['Name']) > (best.get('DMG', 0), best['Name']):
+                if best is None or _handy(e) > _handy(best):
                     best = e
         if best:
             current['ranged'] = best
@@ -2312,7 +2375,7 @@ def _plan_shooter(job, sub, skill, set_gear, current, locked, weapon_sets, owned
             ents = it and entries_for(it['en'], items, index)
             e = ents and pick_variant(ents, _copies(iid)[0])
             if e and e.get('Type') == 'Weapon' and _can_use(job, e) and e.get('Skill Type') in ('Dagger', 'Sword', 'Axe', 'Club', 'Katana'):
-                if best is None or (e.get('DMG', 0), e['Name']) > (best.get('DMG', 0), best['Name']):
+                if best is None or _handy(e) > _handy(best):
                     best = e
         if best:
             current['main'] = best
@@ -2328,11 +2391,16 @@ def _plan_shooter(job, sub, skill, set_gear, current, locked, weapon_sets, owned
             ents = it and entries_for(it['en'], items, index)
             e = ents and pick_variant(ents, _copies(iid)[0])
             if e and e.get('Type') == kind and e['Name'] not in PRICEY_AMMO and job.lower() in e.get('Jobs', ()):
-                if best is None or (e.get('DMG', 0), e['Name']) > (best.get('DMG', 0), best['Name']):
+                if best is None or _handy(e) > _handy(best):
                     best = e
         if best:
             current['ammo'] = best
             notes.append(f"ammo: {best['Name']} (" + (f"{named['name']} doesn't fit a {current['ranged']['Type'].lower()}" if named else 'the set names none') + ')')
+
+
+def _handy(e):
+    """For "his strongest weapon of that kind": one in his bags before one that is put away (checks.USE_STORED), then DMG, then name."""
+    return (not (checks.USE_STORED and checks.stored_only(e['Name'], AUGMENTED.get(e.get('Name2')))), e.get('DMG', 0), e['Name'])
 
 
 def _gun_for_ammo(job, current, locked, weapon_sets, owned_ids, items, index, notes):
@@ -2357,7 +2425,7 @@ def _gun_for_ammo(job, current, locked, weapon_sets, owned_ids, items, index, no
         ents = it and entries_for(it['en'], items, index)
         e = ents and pick_variant(ents, _copies(iid)[0])
         if e and AMMO_OF.get(e.get('Type')) == kind and job.lower() in e.get('Jobs', ()):
-            if best is None or (e.get('DMG', 0), e['Name']) > (best.get('DMG', 0), best['Name']):
+            if best is None or _handy(e) > _handy(best):
                 best = e
     if best:
         current['ranged'] = best
@@ -2436,7 +2504,7 @@ def plan_ws(job, sub, ws, set_gear, weapon_sets, owned_ids, items, index, bag_wh
             if only and e['Name'] not in only:
                 continue
             if e.get('Skill Type') == skill and job.lower() in e['Jobs'] and e.get('Type') == 'Weapon':
-                if best is None or (e.get('DMG', 0), e['Name']) > (best.get('DMG', 0), best['Name']):
+                if best is None or _handy(e) > _handy(best):
                     best = e
         if best:
             current['main'] = best

@@ -81,6 +81,10 @@ def tag(e, owned, items, job=None):
             return 'New', f'path {path_of(e)} (yours is path {p} R{rk}): another copy'
         if e.get('Rank', 0) > rk:
             return 'Rank-up', f"you have it at R{rk}: R{e['Rank']} {path_of(e)}".rstrip()
+        mine = items.by_name.get(name.lower()) or []
+        if checks.USE_STORED and checks.take_out([{'x': name}], items) and mine:      # ("Use my stored gear too" is on)
+            import shop
+            return 'Put away', shop.put_away(mine[0])
         return 'Owned', 'in your bags'
     its = items.by_name.get(name.lower()) or []
     if its and (checks.LAST_STORED or {}).get(its[0]['id']):

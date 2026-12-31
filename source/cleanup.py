@@ -5,6 +5,7 @@ GearSwap Doctor: gear cleanup (PLAN.md A5, his plan 2026-11-13). Two lists from 
 Suggestions only. Nothing is moved here, and Steward's own rule stands: wardrobe gear only ever moves between wardrobes.
 """
 import os
+import re
 
 import checks
 import gs_loader
@@ -74,6 +75,36 @@ def stored(bags, used, items):
             if iid in used and iid not in wearable and iid in items.by_id:
                 out.append({'name': items.by_id[iid]['en'], 'bag': bag, 'jobs': sorted(used[iid])})
     return sorted(out, key=lambda e: (e['bag'], e['name']))
+
+
+def take_out(files, items, loader=None):
+    """[(where, [(item name, [jobs])])]: everything the sets of these files name that is put away, by place (Mog House bags first, then the Porter's
+    slips by number). For the character checks.load_bags read last."""
+    out = {}
+    for path in files:
+        job = checks.job_of(path) or os.path.basename(path)
+        try:
+            ld = (loader or gs_loader.load)(path)
+        except Exception:
+            continue
+        for name, places in checks.take_out([s['gear'] for s in ld.sets], items).items():
+            out.setdefault(', '.join(places), {}).setdefault(name, set()).add(job)
+
+    def order(place):
+        n = re.match(r'slip (\d+)', place)
+        return (1, int(n.group(1)), place) if n else (0, 0, place)
+    return [(p, sorted((n, sorted(j)) for n, j in out[p].items())) for p in sorted(out, key=order)]
+
+
+def take_out_text(who, rows):
+    if not rows:
+        return f"Nothing: every piece {who}'s sets name is in the inventory or a wardrobe, or isn't owned."
+    lines = [f"{who}: {sum(len(r) for _p, r in rows)} pieces your sets name are put away. GearSwap can't put them on from there.", '']
+    for place, pieces in rows:
+        lines.append(place + (' (Porter Moogle)' if place.startswith('slip') else ''))
+        lines += [f"    {n:<28} {', '.join(j)}" for n, j in pieces]
+        lines.append('')
+    return '\n'.join(lines).rstrip()
 
 
 def spare_note(e):

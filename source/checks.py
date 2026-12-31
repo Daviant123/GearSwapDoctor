@@ -30,7 +30,12 @@ SLOT_BITS = {'main': [0], 'sub': [1], 'range': [2], 'ammo': [3], 'head': [4], 'b
              'feet': [8], 'neck': [9], 'waist': [10], 'ear1': [11, 12], 'ear2': [11, 12], 'ring1': [13, 14],
              'ring2': [13, 14], 'back': [15]}
 EQUIP_BAGS = {'inventory', 'wardrobe', 'wardrobe2', 'wardrobe3', 'wardrobe4', 'wardrobe5', 'wardrobe6', 'wardrobe7',
-              'wardrobe8'}
+              'wardrobe8',
+              'stored'}       # (not a real bag: load_bags adds it with USE_STORED on, everything he has put away - 2.80.0)
+STORED = 'stored'
+# "Use my stored gear too" (his ask 2026-12-31): sets are also built from what is in the Mog House, Satchel / Sack / Case and on Porter slips.
+# Off by default: GearSwap can't put those pieces on until he takes them out (take_out lists them).
+USE_STORED = False
 SKIP_NAMES = {'empty', '', 'none', 'remove'}
 
 
@@ -153,13 +158,135 @@ def source_words(source):
 
 
 def load_bags(character, steward_chars=None):
+    """_load_bags, and what is put away: '_slips' [(item id, 'slip 15')]; with USE_STORED on also the bag 'stored', whose copies and augments then
+    count like the ones he can wear (LAST_COUNTS, LAST_AUGS). plain(bags) leaves it out again."""
+    global LAST_AUGS, LAST_WORN_AUGS, LAST_WORN, LAST_STORED_AUGS, LAST_STORED
+    LAST_STORED_AUGS = {}
+    out = _load_bags(character, steward_chars)
+    LAST_WORN_AUGS, LAST_WORN = LAST_AUGS, dict(LAST_COUNTS)
+    if not out:
+        return out
+    if not LAST_STORED:                       # (findAll's copy: its slips are bags called "slip 15")
+        for bag, content in out.items():
+            if _away_bag(bag):
+                for iid in content:
+                    LAST_STORED.setdefault(iid, []).append(_away_word(bag))
+    out['_slips'] = [(iid, w) for iid, where in LAST_STORED.items() for w in where if w.startswith('slip ')]
+    if not USE_STORED:
+        return out
+    away = {}
+    for bag, content in out.items():
+        if _away_bag(bag):
+            for iid, n in content.items():
+                away[iid] = away.get(iid, 0) + int(n)
+    for iid, w in out['_slips']:
+        away.setdefault(iid, 1)
+    out[STORED] = away
+    for iid, n in away.items():
+        LAST_COUNTS[iid] = LAST_COUNTS.get(iid, 0) + n
+    LAST_AUGS = {iid: list(c) for iid, c in LAST_WORN_AUGS.items()}
+    for iid, copies in LAST_STORED_AUGS.items():
+        have = LAST_AUGS.setdefault(iid, [])
+        have.extend(a for _w, a in copies if a not in have)
+    LAST_UNREAD.update(LAST_STORED_UNREAD)
+    return out
+
+
+def _away_bag(bag):
+    return bag in BAG_NAMES or re.fullmatch(r'slip\d+', str(bag)) is not None
+
+
+def _away_word(bag):
+    return BAG_NAMES.get(bag) or re.sub(r'slip0*(\d+)', r'slip \1', str(bag))
+
+
+def plain(bags):
+    """The bags as they are, without 'stored': for what is about where a piece is, not what he owns."""
+    return {b: c for b, c in bags.items() if b != STORED} if bags else bags
+
+
+def _stored_augs(t):
+    """LAST_STORED_AUGS / LAST_STORED_UNREAD: the augments of the copies he has put away."""
+    global LAST_STORED_AUGS
+    LAST_STORED_AUGS = {}
+    LAST_STORED_UNREAD.clear()
+    for bag, items in (t.augs.items() if t is not None and t.augs is not None else ()):
+        if not _away_bag(str(bag)) or not items:
+            continue
+        for iid, copies in items.items():
+            for c in copies.values():
+                a = [str(x) for x in c.values()]
+                if a and all(x.startswith('Raw:') for x in a):
+                    LAST_STORED_UNREAD.add(int(iid))
+                elif a:
+                    LAST_STORED_AUGS.setdefault(int(iid), []).append((_away_word(str(bag)), a))
+
+
+def _has_augs(copy, goal):
+    want = [_same_augment(a) for a in goal if a and str(a) != 'none']
+    mine = [_same_augment(a) for a in copy]
+    return all(w in mine for w in want)
+
+
+_NAME_IDS = {}
+
+
+def ids_of(name):
+    """Every item id with this name (an Ultimate Weapon has one per stage)."""
+    if not _NAME_IDS:
+        for n, its in Items().by_name.items():
+            _NAME_IDS[n] = sorted({it['id'] for it in its})
+    return _NAME_IDS.get((name or '').lower(), [])
+
+
+def stored_only(name, augments=None):
+    """He owns this piece (this augmented copy of it) but has it put away."""
+    ids = ids_of(name)
+    if not any(i in LAST_STORED for i in ids):
+        return False
+    if not any(LAST_WORN.get(i) for i in ids):
+        return True
+    copies = [c for i in ids for c in LAST_WORN_AUGS.get(i, [])]
+    return bool(augments and copies and not any(_has_augs(c, augments) for c in copies)
+                and any(_has_augs(a, augments) for i in ids for _w, a in LAST_STORED_AUGS.get(i, [])))
+
+
+def take_out(sets, items):
+    """{item name: ['Mog Safe', 'slip 15']} - what these sets ([{slot: name or {'name', 'augments'}}]) name that he owns but can't wear yet. For
+    the character load_bags read last. A second ring he has put away counts, and so does the copy with the set's augments."""
+    out = {}
+    for gear in sets:
+        need = {}
+        for g in gear.values():
+            name = g.get('name') if isinstance(g, dict) else g
+            if not name or name.lower() in SKIP_NAMES:
+                continue
+            need[name.lower()] = need.get(name.lower(), 0) + 1
+            ids = {it['id'] for it in items.find(name)}          # (listed twice when its short and long names are the same)
+            places = [w for i in ids for w in LAST_STORED.get(i, [])]
+            if not places:
+                continue
+            worn = sum(LAST_WORN.get(i, 0) for i in ids)
+            goal = (g.get('augments') if isinstance(g, dict) else None) or []
+            if worn >= need[name.lower()]:
+                copies = [c for i in ids for c in LAST_WORN_AUGS.get(i, [])]
+                match = [w for i in ids for w, a in LAST_STORED_AUGS.get(i, []) if _has_augs(a, goal)]
+                if not goal or not copies or any(_has_augs(c, goal) for c in copies) or not match:
+                    continue
+                places = match
+            out[items.find(name)[0]['en']] = sorted(set(places))
+    return out
+
+
+def _load_bags(character, steward_chars=None):
     """{bag: {item id: count}} from Steward's saved copy (or findAll's), or None when there isn't one.
     LAST_PROFILE / LAST_AUGS / LAST_STORED / LAST_RANKED / LAST_UNREAD / LAST_COUNTS start empty for each character (2026-12-19, lane S's
     #25: a character with no Steward file - findAll's copy, none, no bags in it, or a file that can't be read - kept the previous
     character's profile, Blue Mage spells, merits, master levels, augments and ranks). LAST_RAW_AWARE too."""
-    global LAST_AUGS, LAST_RANKED, LAST_PROFILE, LAST_STORED, LAST_COUNTS, LAST_RAW_AWARE
+    global LAST_AUGS, LAST_RANKED, LAST_PROFILE, LAST_STORED, LAST_COUNTS, LAST_RAW_AWARE, LAST_STORED_AUGS
     LAST_PROFILE, LAST_AUGS, LAST_STORED, LAST_RANKED, LAST_COUNTS, LAST_RAW_AWARE = {}, {}, {}, False, {}, False
     LAST_UNREAD.clear()
+    LAST_STORED_UNREAD.clear()
     folder = steward_chars or os.path.join(WINDOWER, 'addons', 'Steward', 'data', 'chars')
     path = os.path.join(folder, character + '.lua')
     if not os.path.exists(path) and not steward_chars:
@@ -209,6 +336,10 @@ def load_bags(character, steward_chars=None):
         LAST_STORED = _stored_of(t)
     except Exception:
         LAST_STORED = {}
+    try:
+        _stored_augs(t)
+    except Exception:
+        LAST_STORED_AUGS = {}
     try:                                       # (the augments in the same file: wsdist_runner picks a weapon's rank by them, "Path: A" -> Tizona R15)
         LAST_AUGS = _augs_of(t)
     except Exception:
@@ -244,6 +375,8 @@ LAST_RANKED = False
 LAST_RAW_AWARE = False
 LAST_PROFILE = {}
 LAST_STORED = {}
+# the same for the copies he can wear now / has put away, whatever USE_STORED says: {id: count}, {id: [augments]}, {id: [(where, augments)]}
+LAST_WORN, LAST_WORN_AUGS, LAST_STORED_AUGS, LAST_STORED_UNREAD = {}, {}, {}, set()
 LAST_UNREAD = set()        # (item ids whose rank Steward couldn't read)
 BAG_NAMES = {'safe': 'Mog Safe', 'safe2': 'Mog Safe 2', 'storage': 'Storage', 'locker': 'Mog Locker', 'satchel': 'Mog Satchel',
              'sack': 'Mog Sack', 'case': 'Mog Case'}
@@ -329,9 +462,9 @@ def _augs_of(t, all_bags=False):
     return out
 
 
-def load_augments(character, steward_chars=None, all_bags=False):
+def load_augments(character, steward_chars=None, all_bags=None):
     """{item id: [[augment, ...], ...]}: the augments on his own gear in the inventory and wardrobes, as Steward saved them (Steward 1.2.0+, 2026-11-13).
-    {} when the saved copy has none (an older Steward, or findAll's copy): then only the augments his GearSwap files name are known."""
+    USE_STORED on: of the pieces he has put away too. {} when the saved copy has none (an older Steward, or findAll's copy): then only the augments his GearSwap files name are known."""
     folder = steward_chars or os.path.join(WINDOWER, 'addons', 'Steward', 'data', 'chars')
     path = os.path.join(folder, character + '.lua')
     out = {}
@@ -341,7 +474,7 @@ def load_augments(character, steward_chars=None, all_bags=False):
         t = lupa.LuaRuntime(unpack_returned_tuples=True).execute(open(path, encoding='utf-8').read())
     except Exception:
         return out
-    return _augs_of(t, all_bags)
+    return _augs_of(t, USE_STORED if all_bags is None else all_bags)
 
 
 def job_of(filename):
@@ -528,14 +661,14 @@ def _same_augment(s):
     return re.sub(r'[^a-z0-9,-]', '', str(s).lower())
 
 
-def augment_mismatch(ids, goal):
+def augment_mismatch(ids, goal, augs=None):
     """His copies' augments [[...], ...] when no copy has every augment the set asks for (GearSwap then equips nothing in that slot), else None.
     None too when it can't be known: no augments saved for the item, or a copy Steward couldn't read."""
     want = [_same_augment(a) for a in goal if a and str(a) != 'none']
     if not want or any(str(a).startswith('System:') for a in goal) or any(i in LAST_UNREAD for i in ids):
         return None
     have = []
-    for c in (c for i in ids for c in LAST_AUGS.get(i, [])):
+    for c in (c for i in ids for c in (LAST_AUGS if augs is None else augs).get(i, [])):
         if c not in have:
             have.append(c)
     if not have or any(all(w in [_same_augment(a) for a in c] for w in want) for c in have):
@@ -568,10 +701,13 @@ def check(loaded, items, bags, job=None):
     where = {}
     if bags:
         for bag, content in bags.items():
-            if bag.startswith('_'):
+            if bag.startswith('_') or bag == STORED:
                 continue
             for iid, n in content.items():
                 where.setdefault(iid, set()).add(bag)
+    slips = {}
+    for iid, w in (bags or {}).get('_slips') or ():
+        slips.setdefault(iid, []).append(w)
 
     for s in loaded.sets:
         for key, g in s['gear'].items():
@@ -598,14 +734,22 @@ def check(loaded, items, bags, job=None):
                 locs = set()
                 for it in found:
                     locs |= where.get(it['id'], set())
-                if not locs:
+                on_slip = sorted({w for it in found for w in slips.get(it['id'], [])})
+                if not locs and on_slip:
+                    add('stored', name, slot, s['path'], 'is on Porter ' + ', '.join(on_slip) + ' - take it out at a Porter Moogle')
+                elif not locs:
                     add('missing', name, slot, s['path'], "isn't in any of the character's bags")
                 elif not (locs & EQUIP_BAGS):
                     add('stored', name, slot, s['path'], 'is in ' + ', '.join(sorted(locs)) +
                         " - GearSwap can only equip from the inventory or a Mog Wardrobe")
                 elif g.get('augments'):
-                    have = augment_mismatch([it['id'] for it in found if it['id'] in where], g['augments'])
-                    if have:
+                    ids = [it['id'] for it in found if it['id'] in where]
+                    have = augment_mismatch(ids, g['augments'], LAST_WORN_AUGS if USE_STORED else None)
+                    away = sorted({w for i in ids for w, a in LAST_STORED_AUGS.get(i, []) if _has_augs(a, g['augments'])}) if have else []
+                    if away:                       # (the copy the set asks for is his, but put away)
+                        add('stored', name, slot, s['path'], 'with the augments this set asks for is in ' + ', '.join(away)
+                            + ' - GearSwap can only equip from the inventory or a Mog Wardrobe')
+                    elif have:
                         # (the fix: the plain name for the one copy he owns, else the copy with most of what the set asked for)
                         want = {_same_augment(a) for a in g['augments']}
                         mine = max(have, key=lambda c: len(want & {_same_augment(a) for a in c}))

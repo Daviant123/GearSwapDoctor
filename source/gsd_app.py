@@ -81,7 +81,7 @@ MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in 
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
 NO_PCT = ('meva', 'acc', 'th', 'macc')
-VERSION = '2.79.0'
+VERSION = '2.80.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -664,7 +664,7 @@ WS_OVERSHOOT = 250
 
 def load_settings():
     d = {'tp': 1000 + WS_OVERSHOOT, 'enemy': 'Apex Toad', 'subs': {}, 'daily': True, 'character': None, 'tp_sets': True, 'ws_tp': 1000,
-         'tp_metric': TP_METRIC_DEFAULT, 'buffs': 'party', 'buffs_custom': W.buff_spec('party'), 'aftermath': 'auto'}
+         'tp_metric': TP_METRIC_DEFAULT, 'buffs': 'party', 'buffs_custom': W.buff_spec('party'), 'aftermath': 'auto', 'stored_gear': False}
     saved = {}
     try:
         saved = json.load(open(SETTINGS, encoding='utf-8'))
@@ -875,6 +875,7 @@ class App(tk.Tk):
         self.minsize(980, 640)
         self._set_icon()
         self.cfg = load_settings()
+        checks.USE_STORED = bool(self.cfg.get('stored_gear'))
         try:                                      # (#9 / #19 / #23: monsters' Magic Evasion, accuracy floor, Orpheus distances)
             apply_monster_settings(self.cfg)
         except Exception:
@@ -910,11 +911,25 @@ class App(tk.Tk):
                                   'files changed outside the program are read again. Changes nothing.')
         self.progress = ttk.Progressbar(top, mode='indeterminate', length=160)
         self.progress.pack(side='left', padx=6)
-        self.status = ttk.Label(top, text='')
-        self.status.pack(side='left', padx=6)
 
         help_btn = ttk.Button(top, text='?  How to use', command=self.show_guide)
         help_btn.pack(side='right')
+        # (his ask 2026-12-31: does the Doctor look in slips and Mog House storage for a better fit?)
+        # (a row of its own: beside the status text both were pushed off the window, as How to use was)
+        row2 = ttk.Frame(self, padding=(8, 4, 8, 0))
+        row2.pack(fill='x')
+        out_btn = ttk.Button(row2, text='What to take out...', command=self.show_take_out)
+        ToolTip(out_btn, "Every piece this character's sets name that is put away (Mog House, Satchel, Sack, Case, Porter slips), by place, with the "
+                         'jobs that use it. GearSwap can only put on gear from the inventory and the Mog Wardrobes.')
+        self.stored_var = tk.BooleanVar(value=checks.USE_STORED)
+        sbox = ttk.Checkbutton(row2, text='Use my stored gear too', variable=self.stored_var, command=self.stored_changed)
+        sbox.pack(side='left')
+        out_btn.pack(side='left', padx=(8, 12))
+        self.status = ttk.Label(row2, text='')
+        self.status.pack(side='left')
+        ToolTip(sbox, 'Off: sets are built from your inventory and wardrobes. On: also from your Mog House, Satchel, Sack and Case and your Porter slips, '
+                      'everywhere the Doctor builds or improves a set. A set can only use those pieces once you have taken them out: '
+                      '"What to take out" lists them.')
         ToolTip(self.check_btn, 'Reads all of this character\'s GearSwap files again, checks every set and looks for '
                                 'better weapon skill sets with wsdist. Changes nothing.')
 
@@ -1986,7 +2001,7 @@ class App(tk.Tk):
             stamp = os.path.getmtime(p)
         except OSError:
             return []
-        key = (self.who.get(), job, stamp)
+        key = (self.who.get(), job, stamp, checks.USE_STORED)
         if key not in self._owned_cache:
             if self.items is None:
                 self.items = checks.Items()
@@ -1994,7 +2009,7 @@ class App(tk.Tk):
                 snap = json.load(open(p, encoding='utf-8'))
             except (OSError, ValueError):
                 return []
-            self._owned_cache[key] = features.owned_items(self.items, snap.get('bags', {}), job)
+            self._owned_cache[key] = features.owned_items(self.items, doctor.snap_bags(snap), job)
         return self._owned_cache[key]
 
     def feat_fill_files(self):
@@ -2715,7 +2730,7 @@ class App(tk.Tk):
                     "what it is for first, and damage taken counts as part of that (the BG Wiki sets cure at 31-36 %).")
         self.opt_go = ttk.Button(bar, text='Look at every set', style='Big.TButton', command=self.opt_run)
         self.opt_go.pack(side='left', padx=(10, 0))
-        ToolTip(self.opt_go, 'Builds the best set from your own gear (inventory and wardrobes) for what each set is for. Takes a minute for a '
+        ToolTip(self.opt_go, 'Builds the best set from your own gear (inventory and wardrobes; stored gear too with the box at the top) for what each set is for. Takes a minute for a '
                              'big Paladin file; the list fills in as it goes. Nothing changes in the file until you press Write.')
         self.opt_stop_btn = ttk.Button(bar, text='Stop', command=self._opt_stop, state='disabled')
         self.opt_stop_btn.pack(side='left', padx=4)
@@ -3425,7 +3440,7 @@ class App(tk.Tk):
             self.items = checks.Items()
         if self._heal_data is None:
             self._heal_data = healing.ItemData()
-        key = (self._opt_path, self.who.get(), self._opt_signature()[3]) if hasattr(self, 'opt_main') else None
+        key = (self._opt_path, self.who.get(), self._opt_signature()[3], checks.USE_STORED) if hasattr(self, 'opt_main') else None
         if getattr(self, '_opt_owned_key', None) != key or not hasattr(self, '_opt_owned_v'):
             bags = checks.load_bags(self.who.get()) or {}
             self._opt_owned_v = doctor._owned_cands(self._opt_ld, self._opt_job(), bags, self.items, checks.load_augments(self.who.get()))
@@ -3674,7 +3689,7 @@ class App(tk.Tk):
                 return None
         # (file, sub job, the file's time, his bags' time, the damage taken choice)
         return (path, self.opt_sub.get(), stamp(path), stamp(os.path.join(doctor.DATA, f'bags_{self.who.get()}.json')), bool(self.opt_cap.get()),
-                self.opt_main.get(), self.opt_shield.get())
+                self.opt_main.get(), self.opt_shield.get(), checks.USE_STORED)
 
     def _opt_fill(self):
         t = self.opt_tree
@@ -4263,7 +4278,7 @@ class App(tk.Tk):
         btns.pack(fill='x', pady=6)
         b = ttk.Button(btns, text='4. Build the best set from my gear', style='Big.TButton', command=self.heal_build)
         b.pack(side='left')
-        ToolTip(b, 'Tries your gear (inventory and wardrobes) until nothing helps. Same gear, same answer. Nothing changes in the '
+        ToolTip(b, 'Tries your gear (inventory and wardrobes; stored gear too with the box at the top) until nothing helps. Same gear, same answer. Nothing changes in the '
                    'file until you put it in.')
         self.heal_put_btn = ttk.Button(btns, text='Put it in this set', command=self.heal_put, state='disabled')
         self.heal_put_btn.pack(side='left', padx=8)
@@ -4346,7 +4361,7 @@ class App(tk.Tk):
         try:
             snap = json.load(open(os.path.join(doctor.DATA, f'bags_{self.who.get()}.json'), encoding='utf-8'))
             healing.NATION = snap.get('nation')          # ("Citizen of Windurst:" bonuses count only for that nation)
-            for bag, content in snap.get('bags', {}).items():
+            for bag, content in doctor.snap_bags(snap).items():
                 if bag in checks.EQUIP_BAGS:
                     for n, c in content.items():
                         counts[n] = counts.get(n, 0) + c
@@ -4740,7 +4755,7 @@ class App(tk.Tk):
         btns.pack(fill='x', pady=6)
         b = ttk.Button(btns, text='4. Build the best set from my gear', style='Big.TButton', command=self.nuke_build)
         b.pack(side='left')
-        ToolTip(b, 'wsdist tries your gear (inventory and wardrobes) for this spell. Nothing changes in the file until you put it in.')
+        ToolTip(b, 'wsdist tries your gear (inventory and wardrobes; stored gear too with the box at the top) for this spell. Nothing changes in the file until you put it in.')
         self.nuke_put_btn = ttk.Button(btns, text='Put it in this set', command=self.nuke_put, state='disabled')
         self.nuke_put_btn.pack(side='left', padx=8)
         self.nuke_new_btn = ttk.Button(btns, text='Save it as a new set...', command=self.nuke_save_new, state='disabled')
@@ -5469,7 +5484,8 @@ class App(tk.Tk):
         t.delete(*t.get_children())
         self.cr_rows = {}
         for p in sorted(notes, key=lambda x: x):
-            row = t.insert('', 'end', text=p[len('sets.'):], values=(notes[p],))
+            away = self.away_words([built.get(p) or {}])
+            row = t.insert('', 'end', text=p[len('sets.'):], values=(f"{notes[p]}{'  |  ' if notes[p] and away else ''}{away}",))
             self.cr_rows[row] = p
         name, job = self.who.get(), self.cr_job.get()
         if self.cr_exists:
@@ -5480,7 +5496,7 @@ class App(tk.Tk):
         self.cr_text.delete('1.0', 'end')
         self.cr_text.insert('1.0', self.cr_file_text)
         empty = [p for p in notes if p not in built]
-        self.cr_status.config(text=f"{len(built)} sets ready" + (f", {len(empty)} empty (no gear for them)" if empty else '') + '. Look them over, then create the file.')
+        self.cr_status.config(text=f"{len(built)} sets ready" + (f", {len(empty)} empty (no gear for them)" if empty else '') + '. Look them over, then create the file. ' + self._away_count(built.values()))
         self.cr_create_btn.config(state='normal' if built else 'disabled')
         kids = t.get_children()
         if kids:
@@ -5509,7 +5525,7 @@ class App(tk.Tk):
         self.cr_text.insert('1.0', '\n'.join(self.cr_add_plan['lines']))
         empty = [p for p in notes if p not in built]
         self.cr_status.config(text=f"{len(new)} new sets for {os.path.basename(path)}" + (f", {len(empty)} left out (none of your gear helps them)" if empty else '')
-                              + ('. Look them over, then add them.' if new else '.'))
+                              + ('. Look them over, then add them. ' if new else '. ') + self._away_count(built.values()))
         self.cr_create_btn.config(state='normal' if new else 'disabled')
         kids = self.cr_result.get_children()
         if kids:
@@ -5533,7 +5549,7 @@ class App(tk.Tk):
             return
         self.loaded.clear()
         self.cr_load()
-        self.cr_status.config(text=f"Added {len(res['added'])} sets to {name}. In game: //gs reload. To undo it: the Backups tab.")
+        self.cr_status.config(text=f"Added {len(res['added'])} sets to {name}. In game: //gs reload. To undo it: the Backups tab. " + self._away_count(self.cr_built.values()))
         self._files_changed()
 
     def _cr_show(self):
@@ -5564,7 +5580,8 @@ class App(tk.Tk):
             messagebox.showerror('GearSwap Doctor', f'Not created: {e}')
             return
         self.loaded.clear()
-        self.cr_status.config(text=f'Created {os.path.basename(path)}. In game, change to {job} (or //gs load {os.path.basename(path)[:-4]}). Build a set and Jobs now work on it.')
+        made = f'Created {os.path.basename(path)}. In game, change to {job} (or //gs load {os.path.basename(path)[:-4]}). Build a set and Jobs now work on it. ' + self._away_count(self.cr_built.values())
+        self.cr_status.config(text=made)
         self.cr_create_btn.config(state='disabled')
         self.cr_load()
         self._files_changed()
@@ -5658,7 +5675,7 @@ class App(tk.Tk):
 
     def _have_col(self, owned, *names):
         """'yes', 'no', or where his copy is put away ('Mog Safe', 'slip 15'): owned only counts what he can wear now."""
-        if owned:
+        if owned and not (checks.USE_STORED and self.items and checks.take_out([{'x': n} for n in names[:1] if n], self.items)):
             return 'yes'
         where = []
         for n in names:
@@ -5749,7 +5766,7 @@ class App(tk.Tk):
             r['built'] = built
             for p in sorted(built):
                 pieces = ', '.join(v['name'] if isinstance(v, dict) else v for v in built[p].values())
-                st['sets'][t.insert(row, 'end', text=f"{ON} {p[len('sets.'):]}", values=(f'{notes.get(p) or ""}  |  {pieces}',))] = [row, p, True]
+                st['sets'][t.insert(row, 'end', text=f"{ON} {p[len('sets.'):]}", values=(f'{notes.get(p) or ""}  |  {self.away_words([built[p]])}  {pieces}',))] = [row, p, True]
             t.item(row, values=(f"{len(built)} sets ready" + (f", {len(notes) - len(built)} left out (none of your gear helps them)" if len(notes) > len(built) else ''),))
             add_btn.config(state='normal' if st['sets'] else 'disabled')
 
@@ -5791,7 +5808,7 @@ class App(tk.Tk):
             paths_ = doctor.files_for(who, self._cr_folder())
 
             def work():
-                done = 0
+                done, new_sets = 0, []
                 try:
                     items = self.items or checks.Items()
                     data = self._heal_data = self._heal_data or healing.ItemData()
@@ -5807,8 +5824,9 @@ class App(tk.Tk):
                         if got is None:
                             break
                         done += len(r['recs'])
+                        new_sets += got[0].values()
                         say(lambda row=row, got=got: show_built(row, *got))
-                    text = ('Stopped. The files that were done are below; Build carries on with the rest. ' if st['stop'] else 'Done. ') + 'Look them over, then add them: nothing is saved yet.'
+                    text = ('Stopped. The files that were done are below; Build carries on with the rest. ' if st['stop'] else 'Done. ') + 'Look them over, then add them: nothing is saved yet. ' + self._away_count([g for x in st['files'].values() for g in (x.get('built') or {}).values()] + new_sets)
                 except Exception as e:
                     text = f'It stopped: {e}. Nothing was saved.'
                 say(lambda: finished(text))
@@ -5852,7 +5870,7 @@ class App(tk.Tk):
             self.loaded.clear()
             self.cr_load()
             self._files_changed()
-            finished((f"Added to {', '.join(ok)}. In game: //gs reload. To undo a file: the Backups tab." if ok else '') + (f"  Not changed: {'; '.join(bad)}" if bad else ''))
+            finished((f"Added to {', '.join(ok)}. In game: //gs reload. To undo a file: the Backups tab. " + self._away_count([g for _r, p in todo for g in p.values()]) if ok else '') + (f"  Not changed: {'; '.join(bad)}" if bad else ''))
 
         def close():
             st['stop'] = True
@@ -6107,6 +6125,9 @@ class App(tk.Tk):
         if 0 <= u['gain'] < 5 and not u.get('dt_fix'):
             lines.append('')
             lines.append('A small gain: worth it only if you use this weapon skill a lot.')
+        away = self.away_words([u['changes']], 20)
+        if away:
+            lines += ['', 'First ' + away[0].lower() + away[1:] + ' Take them out, or the set stays as it is in those slots.']
         if u['gain'] > 100:
             lines.append('')
             lines.append(BIG_GAIN_NOTE)
@@ -6121,6 +6142,8 @@ class App(tk.Tk):
             return {}
         nice = {'inventory': 'inventory', 'wardrobe': 'Mog Wardrobe'}
         out = {}
+        for n, where in checks.take_out([{n: n} for n in snap.get('slips') or ()], self.items).items() if self.items else ():
+            out[n.lower()] = ', '.join(where)
         for bag, content in snap.get('bags', {}).items():
             label = nice.get(bag) or (('Mog Wardrobe ' + bag[8:]) if bag.startswith('wardrobe') else bag)
             for n in content:
@@ -6387,7 +6410,7 @@ class App(tk.Tk):
         ttk.Button(btns, text='How this set does now', style='Big.TButton', command=lambda: self.simulate(False)).pack(side='left')
         b = ttk.Button(btns, text='3. Build the best set from my gear', style='Big.TButton', command=lambda: self.simulate(True))
         b.pack(side='left', padx=8)
-        ToolTip(b, 'wsdist tries your gear (inventory and wardrobes) and keeps the set that does the most damage (weapon '
+        ToolTip(b, 'wsdist tries your gear (inventory and wardrobes; stored gear too with the box at the top) and keeps the set that does the most damage (weapon '
                    'skill) or gets TP the fastest (TP set) while having at least the damage taken you typed.')
         b2 = ttk.Button(btns, text='Damage or safety?', command=self.sim_choices)
         b2.pack(side='left')
@@ -6716,7 +6739,7 @@ class App(tk.Tk):
             snap = json.load(open(p, encoding='utf-8'))
         except (OSError, ValueError):
             return [], []
-        owned = features.owned_items(self.items, snap.get('bags', {}), job)
+        owned = features.owned_items(self.items, doctor.snap_bags(snap), job)
         mains = sorted({it['en'] for it in owned if it['slots'] & 1})
         subs = sorted({it['en'] for it in owned if it['slots'] & 2})
         if self.ws_ready:
@@ -7504,6 +7527,7 @@ class App(tk.Tk):
                 best_gear.setdefault(s_, n)
         self._sim_tips = {s_: '(kept: not in wsdist)' for s_ in kept}
         self._sim_tips_best = {}
+        away = self.away_words([best_gear], 20) if best_gear else ''
         unit = {'time': ' s to a WS', 'dps': ' damage a second'}.get(metric, ' per round') if tpset else ''
 
         def fmt(v):
@@ -7526,6 +7550,8 @@ class App(tk.Tk):
             gain = (dmg - now) / now * 100 if now else 0
         lines = [f'Your set = {fmt(now)}    Best = {fmt(dmg)}    {gain:+.1f}%' + (' faster' if tpset and metric == 'time' else ''),
                  f"Damage taken:  your set {dts(info.get('now'))}   ->   best {dts(info.get('best'))}"]
+        if away:
+            lines.append(away)
         req = info.get('asked')
         if req:
             b = info.get('best') or (0, 0)
@@ -7583,7 +7609,7 @@ class App(tk.Tk):
             return []
         items = self.items or checks.Items()
         bits = checks.SLOT_BITS.get(slot, [])
-        owned = [it for it in features.owned_items(items, snap.get('bags', {}), job)
+        owned = [it for it in features.owned_items(items, doctor.snap_bags(snap), job)
                  if any(it['slots'] & (1 << b) for b in bits)]
         same = {'ear1': ('ear1', 'ear2'), 'ear2': ('ear1', 'ear2'),
                 'ring1': ('ring1', 'ring2'), 'ring2': ('ring1', 'ring2')}.get(slot, (slot,))
@@ -7976,7 +8002,7 @@ class App(tk.Tk):
             try:
                 if self.items is None:
                     self.items = checks.Items()
-                bags = checks.load_bags(self.who.get()) or {}
+                bags = checks.plain(checks.load_bags(self.who.get()) or {})
                 used_ids = cleanup.used_by(doctor.files_for(self.who.get()), self.items, self.loaded_file)
                 sp, st = cleanup.spare(bags, used_ids, self.items), cleanup.stored(bags, used_ids, self.items)
             except Exception as e:
@@ -8624,6 +8650,63 @@ class App(tk.Tk):
             text += f' - not in the last check-up: {", ".join(later)} (click Check now to check them)'
         self.status.config(text=text)
 
+    def stored_changed(self):
+        """The box "Use my stored gear too": from here on every build also picks from what is put away (or no longer does)."""
+        on = bool(self.stored_var.get())
+        checks.USE_STORED = self.cfg['stored_gear'] = on
+        save_settings({'stored_gear': on})
+        self._owned_cache.clear()
+        self._opt_owned_key = None
+        if self.cr_job.get():
+            self.cr_load()
+        try:
+            self.sim_set_changed()
+        except Exception:
+            pass
+        self.status.config(text=('Sets are now built from your stored gear too.' if on else 'Sets are built from your inventory and wardrobes only.')
+                           + ' Check now refreshes the upgrades list.')
+
+    def _away_count(self, sets):
+        n = len(checks.take_out(sets, self.items)) if checks.USE_STORED and self.items else 0
+        return f"{n} piece{'s are' if n != 1 else ' is'} put away: see What to take out (at the top) once the sets are in your file." if n else ''
+
+    def away_words(self, sets, most=4):
+        """'3 of these pieces are put away: X (Mog Safe), Y (slip 15)...' or '' - sets: [{slot: name or {'name', 'augments'}}]."""
+        if not checks.USE_STORED or not self.items:
+            return ''
+        out = checks.take_out(sets, self.items)
+        if not out:
+            return ''
+        some = [f"{n} ({', '.join(w)})" for n, w in sorted(out.items())]
+        return (f"{len(out)} piece{'s are' if len(out) != 1 else ' is'} put away: " + ', '.join(some[:most])
+                + (f' and {len(some) - most} more' if len(some) > most else '') + '.')
+
+    def show_take_out(self):
+        """Everything the sets of this character's files name that is put away, by place."""
+        who = self.who.get()
+        self.items = self.items or checks.Items()
+        checks.load_bags(who)
+        text = cleanup.take_out_text(who, cleanup.take_out(doctor.files_for(who), self.items, self.loaded_file))
+        w = tk.Toplevel(self)
+        w.title(f'What to take out - {who}')
+        w.transient(self)
+        bar = ttk.Frame(w, padding=8)
+        bar.pack(side='bottom', fill='x')
+        ttk.Label(bar, text='In game, Steward 1.5 or newer can bring the Mog House pieces in: //stw gearswap shows them first. Slips: a Porter Moogle.',
+                  foreground='#666', wraplength=560, justify='left').pack(side='left')
+        ttk.Button(bar, text='Close', command=w.destroy).pack(side='right')
+        ttk.Button(bar, text='Copy', command=lambda: (self.clipboard_clear(), self.clipboard_append(text))).pack(side='right', padx=6)
+        box = ttk.Frame(w, padding=(8, 8, 8, 0))
+        box.pack(fill='both', expand=True)
+        t = tk.Text(box, width=92, height=32, font=MONO, wrap='none')
+        ys = ttk.Scrollbar(box, orient='vertical', command=t.yview)
+        t.configure(yscrollcommand=ys.set)
+        ys.pack(side='right', fill='y')
+        t.pack(side='left', fill='both', expand=True)
+        t.insert('1.0', text)
+        t.config(state='disabled')
+        self.take_out_win, self.take_out_box = w, t
+
     def change_character(self):
         self.cfg['character'] = self.who.get()
         self.use_mastery()
@@ -8818,7 +8901,7 @@ class App(tk.Tk):
                                      progress=lambda m: self.after(0, lambda: self.status.config(text=m + ' ...')))
                 try:                     # (Phase 4.2: new gear and rank-ups since the last check-up, from Steward's saved bags)
                     import watch
-                    bags = checks.load_bags(who) or {}
+                    bags = checks.plain(checks.load_bags(who) or {})
                     files = []
                     for f in rep.get('files') or []:
                         try:

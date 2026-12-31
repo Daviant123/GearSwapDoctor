@@ -61,7 +61,12 @@ def snapshot(character, items=None, bags=None):
         return None
     out = {'character': character, 'time': int(time.time()), 'from_steward': bags.get('_time'), 'source': bags.get('_source'), 'old_file': bags.get('_old_file'), 'old_from': bags.get('_old_from'),
            'nation': bags.get('_nation'), 'bags': {}}
-    for bag, content in bags.items():
+    slips = {}
+    for iid, _w in bags.get('_slips') or ():
+        if iid in items.by_id:
+            slips[items.by_id[iid]['en']] = 1
+    out['slips'] = dict(sorted(slips.items()))
+    for bag, content in checks.plain(bags).items():
         if bag.startswith('_'):
             continue
         named = {}
@@ -75,6 +80,19 @@ def snapshot(character, items=None, bags=None):
     path = os.path.join(DATA, f'bags_{character}.json')
     json.dump(out, open(path, 'w', encoding='utf-8'), indent=1)
     return path
+
+
+def snap_bags(snap):
+    """The bags of a snapshot by item name; with "Use my stored gear too" on, also 'stored': what is put away (as checks.load_bags)."""
+    bags = dict((snap or {}).get('bags') or {})
+    if checks.USE_STORED and bags:
+        away = dict((snap or {}).get('slips') or {})
+        for bag, content in bags.items():
+            if checks._away_bag(bag):
+                for n, c in content.items():
+                    away[n] = away.get(n, 0) + c
+        bags[checks.STORED] = away
+    return bags
 
 
 def _gs_name(entry, items):
@@ -1947,7 +1965,7 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
             pass
         try:                                  # (his DRK file 2026-12-26: Lehko's Ring in both ring slots of 37 sets, one owned)
             import twice
-            entry['problems'] += twice.problems(loaded, job, bags, items)
+            entry['problems'] += twice.problems(loaded, job, checks.plain(bags), items)
         except Exception:
             pass
         if job_rules.nuke_set_missing(loaded, job):

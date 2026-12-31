@@ -1,4 +1,4 @@
-# GearSwap Doctor 2.79.0
+# GearSwap Doctor 2.80.0
 
 A free tool for Final Fantasy XI players who use **Windower 4 + GearSwap**. It checks your GearSwap files, fixes what
 can be fixed, and finds better weapon skill sets **from the gear you own**, using **wsdist** (Kastra's FFXI damage
@@ -29,6 +29,9 @@ simulator).
 | **My gear** | what the character owns, by bag, with a search |
 | **Backups** | every change is backed up first; put any backup back |
 | **Settings** | TP / enemy / **buffs** for the check-ups (None, Solo, Typical party or your own ticks: Haste, songs, rolls, bubbles, food, Aftermath), TP sets on/off and how they're judged, sub job per job, the daily check, folders |
+
+**Use my stored gear too** (the box at the top, off by default): sets are also built from what is in your Mog House, Satchel, Sack, Case and on your
+Porter slips, where it makes a set better. **What to take out...** then lists what to fetch, and from which bag or slip.
 
 Nothing in your GearSwap files changes until you click **Apply**. Every change is backed up first, and a change that
 would stop the file loading is refused. In game, `//gs reload` to use the new sets.
