@@ -13,34 +13,39 @@ import sets_add
 import subjobs
 
 
-def files(who, folder=None):
+# why a file can't be filled as it is; both kinds can be moved to the GSD library first ('convert' in find()'s rows)
+OLD_GEAR = 'an old gear list, not a job file: click to move it to the GSD library'
+OWN_RULES = 'has its own rules: click to move it to the GSD library'
+
+
+def files(who, folder=None, jobs=None):
     """[(path, job, style, why not)]: one file per job, the one named <Name>_<JOB>.lua first (it's the one GearSwap loads)."""
     out = []
-    for job in gs_create.ALL_JOBS:
+    for job in jobs or gs_create.ALL_JOBS:
         have = gs_create.existing(who, job, folder)
         if not have:
             continue
         path = next((p for p in have if os.path.basename(p).lower() == f'{who}_{job}.lua'.lower()), None)
         if not path:                              # (Name_Rdm_Gear.lua: a list of sets, not a file GearSwap loads for the job by that name)
-            out.append((have[0], job, None, f'not named {who}_{job}.lua'))
+            out.append((have[0], job, None, OLD_GEAR))
             continue
         try:
             style = sets_add.style_of(path)
         except OSError as e:
             out.append((path, job, None, str(e)))
             continue
-        out.append((path, job, style, None if style else 'has its own rules: move it to the GSD library first'))
+        out.append((path, job, style, None if style else OWN_RULES))
     return out
 
 
-def find(who, folder, ids, items, W, main_sub, tick=None):
-    """[{'path','job','style','why','recs','weapons','on'}]: recs = the sets the file lacks that a sub job brings. main_sub(job) -> the usual sub job."""
+def find(who, folder, ids, items, W, main_sub, tick=None, jobs=None):
+    """[{'path','job','style','why','convert','recs','weapons','on'}]: recs = the sets the file lacks that a sub job brings. main_sub(job) -> the usual sub job."""
     index, out = W.gear_index(), []
     entries = gs_create.weapon_entries(ids, items, index, W)
-    for path, job, style, why in files(who, folder):
+    for path, job, style, why in files(who, folder, jobs):
         if tick:
             tick(path)
-        row = {'path': path, 'job': job, 'style': style, 'why': why, 'recs': [], 'weapons': [], 'on': False, 'sub': main_sub(job)}
+        row = {'path': path, 'job': job, 'style': style, 'why': why, 'convert': why in (OLD_GEAR, OWN_RULES), 'recs': [], 'weapons': [], 'on': False, 'sub': main_sub(job)}
         out.append(row)
         if why:
             continue

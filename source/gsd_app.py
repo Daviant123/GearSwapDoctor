@@ -81,7 +81,7 @@ MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in 
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
 NO_PCT = ('meva', 'acc', 'th', 'macc')
-VERSION = '2.80.0'
+VERSION = '2.80.1'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -5644,34 +5644,43 @@ class App(tk.Tk):
         if name.endswith(LIB_MARK):
             messagebox.showinfo('GearSwap Doctor', f'{os.path.basename(path)} is on the GSD library already: nothing to convert.')
             return
+        res = self._convert_file(path)
+        if not res:
+            return
+        name, out = os.path.basename(path), os.path.basename(res['out'])
+        self.cr_conv_note.config(text=f"{name} -> {out} ({res['sets']} sets) on the GSD library. In game: //gs reload")
+        messagebox.showinfo('GearSwap Doctor', f"Done: {out} ({res['sets']} sets) is on the GSD library; the old file is in "
+                                               f"{os.path.basename(res['backup'])}.\n\nIn game: //gs reload")
+
+    def _convert_file(self, path, parent=None):
+        """One file -> the GSD library, in its place, after he has read what will happen. The plan that was carried out, or None."""
+        parent = parent or self
         name = os.path.basename(path)
         try:
             res = gsd_convert.replace_plan(path, character=self.who.get())
         except Exception as e:
-            messagebox.showerror('GearSwap Doctor', f"Couldn't read {name}: {e}")
-            return
+            messagebox.showerror('GearSwap Doctor', f"Couldn't read {name}: {e}", parent=parent)
+            return None
         report = '\n'.join('- ' + r for r in res['report'])
         if not res.get('text'):
-            messagebox.showinfo('GearSwap Doctor', report)
-            return
+            messagebox.showinfo('GearSwap Doctor', report, parent=parent)
+            return None
         out = os.path.basename(res['out'])
         moved = ', '.join(os.path.basename(p) for p in res['move'])
         ask = (f"Move {name} to the GSD library?\n\n{report}\n\n"
                f"The new file: {out} (GearSwap loads it by itself).\n"
                f"Backed up first (moved, not deleted): {moved}\n  -> {os.path.basename(res['backup'])}\n\n"
                f"In game: //gs reload. To go back: copy the old file back from that folder.")
-        if not getattr(self, 'auto_confirm', False) and not messagebox.askyesno('GearSwap Doctor', ask):
-            return
+        if not getattr(self, 'auto_confirm', False) and not messagebox.askyesno('GearSwap Doctor', ask, parent=parent):
+            return None
         try:
             gsd_convert.replace_write(res)
         except Exception as e:
-            messagebox.showerror('GearSwap Doctor', f'Not done: {e}')
-            return
+            messagebox.showerror('GearSwap Doctor', f'Not done: {e}', parent=parent)
+            return None
         self.loaded.clear()
         self._files_changed()
-        self.cr_conv_note.config(text=f"{name} -> {out} ({res['sets']} sets) on the GSD library. In game: //gs reload")
-        messagebox.showinfo('GearSwap Doctor', f"Done: {out} ({res['sets']} sets) is on the GSD library; the old file is in "
-                                               f"{os.path.basename(res['backup'])}.\n\nIn game: //gs reload")
+        return res
 
     def _have_col(self, owned, *names):
         """'yes', 'no', or where his copy is put away ('Mog Safe', 'slip 15'): owned only counts what he can wear now."""
@@ -5722,7 +5731,7 @@ class App(tk.Tk):
         w.transient(self)
         f = ttk.Frame(w, padding=10)
         f.pack(fill='both', expand=True)
-        ttk.Label(f, wraplength=940, justify='left', text=f"Each of {who}'s files, and how many sub job sets it doesn't have. Untick a file to leave it out. Building takes about a minute "
+        ttk.Label(f, wraplength=940, justify='left', text=f"Each of {who}'s files, and how many sub job sets it doesn't have. Untick a file to leave it out. A file with an arrow has to move to the GSD library first: click it. Building takes about a minute "
                                                           "a file. Then open a file here to see its sets, untick any you don't want, and add them. Your own sets are not changed.").pack(anchor='w')
         bar = ttk.Frame(f)
         bar.pack(fill='x', pady=8)
@@ -5750,16 +5759,44 @@ class App(tk.Tk):
                     fn()
             self.after(0, go)
 
+        def look_of(r):                                    # (a box only where a click ticks it; an arrow where it moves the file to the library)
+            n = len(r['recs'])
+            mark = (ON if r['on'] else OFF) if n else '\u2192' if r.get('convert') else '   '
+            return {'text': f"{mark} {os.path.basename(r['path'])}", 'values': (r['why'] or (f'{n} sub job sets missing' if n else 'has them all'),)}
+
+        def convert(row):
+            r = st['files'][row]
+            res = self._convert_file(r['path'], parent=w)
+            if not res:
+                return
+            st['busy'] = True
+            name = os.path.basename(res['out'])
+            status.config(text=f'Reading {name}...')
+
+            def again():
+                try:
+                    new = sets_all.find(who, folder, ids, self.items or checks.Items(), W, subs.get, jobs=[r['job']])
+                    err = '' if new else f'{name} could not be read again.'
+                except Exception as e:
+                    new, err = None, f"Couldn't read {name}: {e}"
+
+                def show():
+                    if new:
+                        st['files'][row] = new[0]
+                        t.item(row, **look_of(new[0]))
+                    finished(err or f"{name} is on the GSD library ({res['sets']} sets kept; the old file is in {os.path.basename(res['backup'])}). In game: //gs reload.")
+                say(show)
+            threading.Thread(target=again, daemon=True).start()
+
         def show_files(rows):
             for r in rows:
-                n = len(r['recs'])
-                note = r['why'] or (f'{n} sub job sets missing' if n else 'has them all')
-                row = t.insert('', 'end', text=f"{ON if r['on'] else OFF} {os.path.basename(r['path'])}", values=(note,))
-                st['files'][row] = r
+                st['files'][t.insert('', 'end', **look_of(r))] = r
             st['busy'] = False
             some = any(r['on'] for r in rows)
             build_btn.config(state='normal' if some else 'disabled')
-            status.config(text=f"{sum(1 for r in rows if r['on'])} files can get sub job sets." if some else 'Nothing to add: every file has its sub job sets, or has its own rules.')
+            old = sum(1 for r in rows if r.get('convert'))
+            status.config(text=(f"{sum(1 for r in rows if r['on'])} files can get sub job sets." if some else 'No file to add sets to right now.')
+                          + (f" {old} with an arrow: click to move {'it' if old == 1 else 'them'} to the GSD library first." if old else ''))
 
         def show_built(row, built, notes):
             r = st['files'][row]
@@ -5791,6 +5828,11 @@ class App(tk.Tk):
                 r['on'] = not r['on']
                 t.item(row, text=f"{ON if r['on'] else OFF} {os.path.basename(r['path'])}")
                 build_btn.config(state='normal' if any(q['on'] and 'built' not in q for q in st['files'].values()) else 'disabled')
+            elif st['files'][row].get('convert'):
+                convert(row)
+            else:
+                r = st['files'][row]
+                status.config(text=f"{os.path.basename(r['path'])}: {r['why'] or 'it has all its sub job sets, nothing to add'}.")
             return 'break'
         t.bind('<Button-1>', click)
 
@@ -5883,7 +5925,7 @@ class App(tk.Tk):
         add_btn.pack(side='left')
         ttk.Button(bar, text='Close', command=close).pack(side='right')
         w.protocol('WM_DELETE_WINDOW', close)
-        st.update(window=w, tree=t, build=build, add=add, status=status, click=click)
+        st.update(window=w, tree=t, build=build, add=add, status=status, click=click, build_btn=build_btn)
         subs = {j: self._usual_sub(j) for j in gs_create.ALL_JOBS}
         ids, folder = self._cr_ids()[0], self._cr_folder()
 
