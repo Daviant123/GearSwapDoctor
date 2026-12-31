@@ -20,6 +20,7 @@ The points are my judgement from the guides' orders (BG Wiki's spell / ability p
   Stoneskin        skill + 3 x MND - 190, at most 350 (a main-job RDM / WHM / SCH is there with no gear); Stoneskin+ gear goes past it, to 475
   Recast           gear haste (26 %) cuts it in full, Fast Cast by half its value (40 % at most): the game multiplies the two
 """
+import functools
 import math
 import os
 import re
@@ -123,6 +124,7 @@ FAST_NAMED = {'witful belt': 3, 'swith cape': 3, 'swith cape +1': 4}
 SS_NAMED = {'stone gorget': 30, 'stone mufflers': 30, 'siegel sash': 20, 'haven hose': 20, 'earthcry earring': 10, 'shedir seraweels': 35}
 
 
+@functools.lru_cache(maxsize=None)          # (asked millions of times while a set is searched, always about the same few hundred names)
 def norm(s):
     return re.sub(r'[^a-z0-9]', '', (s or '').lower())
 

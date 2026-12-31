@@ -348,6 +348,10 @@ function gsd.shared_post_midcast(spell, map)
 end
 
 function gsd.shared_idle(s)
+    -- (Scholar as your sub job: sets.buff.Sublimation, Embla Sash, while it charges; a main Scholar's own rules do it in jobs/sch.lua)
+    if player and player.main_job ~= 'SCH' and sets.buff and sets.buff.Sublimation and gsd.buff('Sublimation: Activated') then
+        s = set_combine(s, sets.buff.Sublimation)
+    end
     if player and (player.mpp or 100) < 51 and sets.latent_refresh and state.IdleMode.value ~= 'DT'
             and state.IdleMode.value ~= 'PDT' then
         s = set_combine(s, sets.latent_refresh)
@@ -411,7 +415,7 @@ end
 function gsd.shared_buff_change(buff, gain, details)
     local b = (buff or ''):lower()
     buff_timers(b, gain, details)
-    if b == 'reive mark' then
+    if b == 'reive mark' or b:find('^sublimation') and player and player.main_job ~= 'SCH' and not (midaction and midaction()) then
         gsd.equip_status()                          -- (the Reive neck on / off: received.lua)
     elseif b == 'weakness' then
         gsd.equip_status()                          -- (sets.idle.Weak while weakened, the normal idle after: sets.lua)

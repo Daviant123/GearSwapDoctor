@@ -128,7 +128,7 @@ function gsd.midcast_set(spell, map)
         s, ok = step(s, 'Item')
         if not ok then return nil end
     end
-    if map == 'Aspir' and type(s) == 'table' and not s.Aspir and not s[spell.english] and s.Drain then map = 'Drain' end   -- (Aspir: the Drain set, as most files link them)
+    if (map == 'Aspir' or spell.english == 'Aspir') and type(s) == 'table' and not s.Aspir and not s[spell.english] and s.Drain then map = 'Drain' end   -- (Aspir: the Drain set, as most files link them)
     local base
     s, base = named(s, spell, map)
     if s == sets.midcast then return nil end       -- (nothing for it: what precast put on stays)

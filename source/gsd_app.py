@@ -67,6 +67,9 @@ import run_checks  # noqa: E402,F401  (a Rune Fencer's sets; doctor.py uses it -
 import set_name  # noqa: E402
 import set_paste  # noqa: E402
 import weapons_add  # noqa: E402
+import subjobs  # noqa: E402
+import sets_add  # noqa: E402
+import sets_all  # noqa: E402
 import updater  # noqa: E402
 import app_update  # noqa: E402
 import gsd_convert  # noqa: E402
@@ -78,7 +81,7 @@ MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in 
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
 NO_PCT = ('meva', 'acc', 'th', 'macc')
-VERSION = '2.78.0'
+VERSION = '2.79.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
@@ -5144,7 +5147,7 @@ class App(tk.Tk):
         self.nb.add(tab, text='★ Create GearSwap')
         self.tab_create = tab
         ttk.Label(tab, text="Makes a brand new GearSwap file for a job that doesn't have one, with recommended sets built from the gear in this character's bags. "
-                            "It never changes a file you already have. Pick the job, untick what you don't want, build, look, then create.",
+                            "For a job that has a file, it only adds the sets the file doesn't have: yours stay as they are. Pick the job, untick what you don't want, build, look, then create.",
                   wraplength=1100, justify='left').pack(anchor='w', pady=(0, 6))
         top = ttk.LabelFrame(tab, text='1. The job', padding=6)
         top.pack(fill='x')
@@ -5153,9 +5156,12 @@ class App(tk.Tk):
         self.cr_job.pack(side='left', padx=(4, 12))
         self.cr_job.bind('<<ComboboxSelected>>', lambda e: self.cr_load())
         ttk.Label(top, text='Sub job').pack(side='left')
-        self.cr_sub = SearchCombo(top, values=['WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN'], state='readonly', width=6)
-        self.cr_sub.set('WAR')
+        self.cr_sub = SearchCombo(top, values=[subjobs.ALL, 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU', 'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN'], state='readonly', width=6)
+        self.cr_sub.set(subjobs.ALL)         # (his ask 2026-12-31: "address all possible subjobs and preemptively make gear sets for them")
         self.cr_sub.pack(side='left', padx=(4, 12))
+        ToolTip(self.cr_sub, "ALL: a set for the spells and abilities of every sub job (cures, Phalanx, Utsusemi, Waltz, Provoke, Drain, "
+                             "dual wield with /NIN or /DNC ...), so you can change sub job without touching the file. The job's own sets are "
+                             "judged with the sub job you use most (Settings).\nOr pick one sub job for a shorter file.")
         self.cr_sub.bind('<<ComboboxSelected>>', lambda e: self.cr_load())
         ttk.Label(top, text='Kind of file').pack(side='left')
         self.cr_style = SearchCombo(top, values=['Standalone', 'Mote', 'GSD library'], state='readonly', width=11)
@@ -5236,7 +5242,12 @@ class App(tk.Tk):
         self.cr_build_btn.pack(side='left')
         self.cr_create_btn = ttk.Button(bar, text='6. Create the file', style='Big.TButton', command=self.cr_create, state='disabled')
         self.cr_create_btn.pack(side='left', padx=8)
-        self.cr_status = ttk.Label(bar, text='', wraplength=600, justify='left')
+        # (he asked 2026-12-31 to add the sub job sets to the files he already has: every file at once)
+        self.cr_all_btn = ttk.Button(bar, text='Update all my files...', command=self.cr_all)
+        self.cr_all_btn.pack(side='left', padx=(0, 8))
+        ToolTip(self.cr_all_btn, "The sub job sets for every job this character has a file for, in one go. It lists what each file is missing, builds "
+                                 "the ones you leave ticked, and shows them to you. Nothing is saved until you press Add.")
+        self.cr_status = ttk.Label(bar, text='', wraplength=480, justify='left')
         self.cr_status.pack(side='left', padx=6)
         pw = ttk.Notebook(right)
         pw.pack(fill='both', expand=True, pady=(6, 0))
@@ -5259,7 +5270,8 @@ class App(tk.Tk):
         ys.pack(side='right', fill='y')
         self.cr_text.pack(side='left', fill='both', expand=True)
         self.cr_built = {}
-        self.cr_off = set()
+        self.cr_picked = {}                  # {set: ticked} for the boxes he clicked
+        self.cr_add_style, self.cr_have_paths, self.cr_exists, self.cr_weapon_list = None, [], [], []
         self.cr_recs = {}
         self.cr_weapon_rows = {}
 
@@ -5288,15 +5300,32 @@ class App(tk.Tk):
             sub = 'SAM' if job == 'WAR' else 'WAR'
             self.cr_sub.set(sub)
         who = self.who.get()
-        self.cr_built = {}
+        self.cr_built, self.cr_recs, self.cr_add_plan = {}, {}, None
+        self.cr_sets.delete(*self.cr_sets.get_children())
         self.cr_create_btn.config(state='disabled')
         self.cr_text.delete('1.0', 'end')
         self.cr_result.delete(*self.cr_result.get_children())
         self.cr_grid.show({})
         have = gs_create.existing(who, job, self._cr_folder())
         self.cr_exists = have
-        self.cr_note.config(text=(f"{who} already has {', '.join(os.path.basename(p) for p in have)} for {job}: this won't replace it. To add a new weapon to it: Add a new weapon (pick main and sub), under the weapon list." if have else ''))
-        self.cr_build_btn.config(state='disabled' if have else 'normal')
+        # (a file he has: the sets it doesn't have can be added to it, when it looks its sets up by the names the Doctor uses)
+        path = self._cr_file_for_job()
+        self.cr_add_style, self.cr_have_paths = None, []
+        if path:
+            try:
+                ld = self.loaded_file(path)
+                self.cr_add_style = None if ld.error else sets_add.style_of(path)
+                self.cr_have_paths = [s['path'] for s in ld.sets]
+            except Exception:
+                pass
+        note = ''
+        if path:
+            note = f"{who} already has {os.path.basename(path)} for {job}: its sets stay as they are. "
+            note += ("Below is what it doesn't have, with the sub job sets ticked: Build, look, then add them to the file."
+                     if self.cr_add_style else "It has its own rules, so new sets would not be used: move it to the GSD library first (below), then come back here.")
+        self.cr_note.config(text=note)
+        self.cr_build_btn.config(state='normal' if not path or self.cr_add_style else 'disabled')
+        self.cr_create_btn.config(text='6. Add them to my file' if path else '6. Create the file')
         self.cr_addw_btn.config(state='normal' if have else 'disabled')
         self.cr_addone_btn.config(state='normal' if have else 'disabled')
         ids, _bags = self._cr_ids()
@@ -5315,16 +5344,24 @@ class App(tk.Tk):
         gun, bullet = job_rules.ranged_for(job, entries, items, ids)
         self.cr_note.config(text=self.cr_note.cget('text') + (f"  {job} keeps {gun}" + (f" with {bullet}" if bullet else '') + " in the file: its ammo slot only takes what goes with it." if gun else ''))
         for i, e in enumerate(weapons[:12]):
-            row = t.insert('', 'end', text=f"{ON if i < 3 else OFF} {e['Name']}", values=(gs_create.sub_for(e, weapons, job, sub, grips) or '',))
-            self.cr_weapon_rows[row] = {'main': e['Name'], 'sub': gs_create.sub_for(e, weapons, job, sub, grips), 'on': i < 3, 'entry': e, 'range': gun, 'ammo': bullet}
-        self.cr_off = set()
+            off = gs_create.sub_for(e, weapons, job, sub, grips)
+            shown = off or ''
+            if sub == subjobs.ALL and not off and gs_create.sub_for(e, weapons, job, 'NIN', []):
+                shown = gs_create.sub_for(e, weapons, job, 'NIN', []) + ' (/NIN, /DNC)'
+            row = t.insert('', 'end', text=f"{ON if i < 3 else OFF} {e['Name']}", values=(shown,))
+            self.cr_weapon_rows[row] = {'main': e['Name'], 'sub': off, 'on': i < 3, 'entry': e, 'range': gun, 'ammo': bullet}
+        self.cr_picked = {}
         self._cr_fill_sets()
         self.cr_status.config(text='' if weapons or job in gs_create.MAGES else f"No weapon {job} can use in {who}'s bags that wsdist knows.")
 
     def _cr_fill_sets(self):
         job, sub = self.cr_job.get(), self.cr_sub.get()
         ticked = [r['entry'] for r in self.cr_weapon_rows.values() if r['on']]
-        recs = gs_create.plan(job, sub, ticked or [], W, style=self.cr_style.get())
+        style = self.cr_add_style or self.cr_style.get()
+        recs = subjobs.plan(job, sub, ticked or [], W, style=style, main_sub=self._cr_main_sub(), owned=self.cr_weapon_list)
+        if self.cr_exists:
+            recs = subjobs.missing(recs, self.cr_have_paths)
+            recs.sort(key=lambda r: not r['on'])             # (what will be added first)
         t = self.cr_sets
         t.delete(*t.get_children())
         self.cr_recs = {}
@@ -5333,9 +5370,13 @@ class App(tk.Tk):
             g = groups.get(r['group'])
             if not g:
                 g = groups[r['group']] = t.insert('', 'end', text=r['group'], open=True, tags=('group',))
-            on = r.get('on', True) and r['path'] not in self.cr_off
+            on = self.cr_picked.get(r['path'], r.get('on', True))
             row = t.insert(g, 'end', text=f"{ON if on else OFF} {r['path'][len('sets.'):]}", values=(r['title'],))
             self.cr_recs[row] = dict(r, on=on)
+        for name, g in groups.items():
+            t.item(g, values=('(click here: the whole group on or off)',))
+        if not recs and self.cr_exists:
+            self.cr_status.config(text='Nothing to add: the file has a set for everything this job and its sub jobs do.')
 
     def _cr_click(self, e):
         t = e.widget
@@ -5349,14 +5390,22 @@ class App(tk.Tk):
         if t is self.cr_sets and row in self.cr_recs:
             rec = self.cr_recs[row]
             rec['on'] = not rec['on']
-            (self.cr_off.discard if rec['on'] else self.cr_off.add)(rec['path'])
+            self.cr_picked[rec['path']] = rec['on']
             t.item(row, text=f"{ON if rec['on'] else OFF} {rec['path'][len('sets.'):]}")
+            return 'break'
+        if t is self.cr_sets and row and 'indicator' not in str(t.identify_element(e.x, e.y)):      # (a group's title: all of it on, or all off; its arrow still folds it)
+            kids = [k for k in t.get_children(row) if k in self.cr_recs]
+            on = not all(self.cr_recs[k]['on'] for k in kids)
+            for k in kids:
+                rec = self.cr_recs[k]
+                rec['on'] = self.cr_picked[rec['path']] = on
+                t.item(k, text=f"{ON if on else OFF} {rec['path'][len('sets.'):]}")
             return 'break'
         return None
 
     def cr_build(self):
         job, sub, who = self.cr_job.get(), self.cr_sub.get(), self.who.get()
-        if not job or self.cr_exists:
+        if not job or self.cr_exists and not self.cr_add_style:
             return
         if not checks.load_bags(who):
             messagebox.showinfo('GearSwap Doctor', f"No saved bags for {who}: the Doctor needs Steward's or findAll's copy of what they own.")
@@ -5364,6 +5413,13 @@ class App(tk.Tk):
         recs = [r for r in self.cr_recs.values() if r['on']]
         weapons = [r for r in self.cr_weapon_rows.values() if r['on']]
         first = weapons[0] if weapons else {}
+        weapons = subjobs.weapon_sets(weapons, job, sub, self.cr_weapon_list)
+        adding = bool(self.cr_exists)
+        if sub == subjobs.ALL:
+            sub = self._cr_main_sub()
+        if not recs:
+            self.cr_status.config(text='No set is ticked: the file has everything already, or tick one in the list.')
+            return
         self.cr_build_btn.config(state='disabled')
         self.progress.config(mode='determinate', value=0, maximum=max(1, len(recs)))
         buffs = W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto', who=self.who.get())
@@ -5375,18 +5431,8 @@ class App(tk.Tk):
                 data = self._heal_data or healing.ItemData()
                 self._heal_data = data
                 self.cr_load_files = [self.loaded_file(p) for p in doctor.files_for(who, self._cr_folder())]
-                ids, bags = self._cr_ids()
-                snap = {b: {items.by_id[i]['en']: n for i, n in c.items() if i in items.by_id} for b, c in bags.items() if not b.startswith('_')}
-                owned = features.owned_items(items, snap, job)
-                healing.NATION = (bags or {}).get('_nation')
-                cands = healing.candidates(owned, data, healing.known_augments(self.cr_load_files), checks.load_augments(who))
-                counts = {}
-                for b, c in snap.items():
-                    if b in checks.EQUIP_BAGS:
-                        for n, k in c.items():
-                            counts[n] = counts.get(n, 0) + k
-                ctx = {'job': job, 'sub': sub, 'main': first.get('main'), 'off': first.get('sub'), 'main_skill': (first.get('entry') or {}).get('Skill Type'), 'cands': cands, 'counts': counts, 'items': items, 'data': data,
-                       'owned_ids': ids, 'index': W.gear_index(), 'buffs': buffs, 'enemy': enemy, 'W': W}
+                ctx = sets_all.context(who, job, sub, first.get('main'), first.get('sub'), (first.get('entry') or {}).get('Skill Type'), items, data, self.cr_load_files, buffs, enemy, W)
+                cands = ctx['cands']
                 built, notes = {}, {}
                 for i, r in enumerate(recs):
                     self.after(0, lambda i=i, r=r: (self.progress.config(value=i), self.cr_status.config(text=f"Building {i + 1} of {len(recs)}: {r['path']}")))
@@ -5398,7 +5444,7 @@ class App(tk.Tk):
                     if gear:
                         built[r['path']] = gear
                 # gear that names one of the job's abilities (Souleater, Blood Weapon...)
-                for name, g in gs_create.ability_sets(cands, data, gs_create.ability_names(os.path.join(checks.WINDOWER, 'res')), items, job).items():
+                for name, g in ({} if adding else gs_create.ability_sets(cands, data, gs_create.ability_names(os.path.join(checks.WINDOWER, 'res')), items, job)).items():
                     p = f'sets.precast.JA["{name}"]'
                     if p in built:                                  # (a PLD's: already the enmity set with that piece)
                         continue
@@ -5426,7 +5472,10 @@ class App(tk.Tk):
             row = t.insert('', 'end', text=p[len('sets.'):], values=(notes[p],))
             self.cr_rows[row] = p
         name, job = self.who.get(), self.cr_job.get()
-        self.cr_file_text = gs_create.render(name, job, self.cr_style.get(), built, [{'main': w['main'], 'sub': w.get('sub'), 'range': w.get('range'), 'ammo': w.get('ammo')} for w in weapons], VERSION, datetime.date.today().isoformat(),
+        if self.cr_exists:
+            self._cr_built_add(built, notes)
+            return
+        self.cr_file_text = gs_create.render(name, job, self.cr_style.get(), built, [{'key': w.get('key'), 'main': w['main'], 'sub': w.get('sub'), 'range': w.get('range'), 'ammo': w.get('ammo')} for w in weapons], VERSION, datetime.date.today().isoformat(),
                                              sub=self.cr_sub.get())
         self.cr_text.delete('1.0', 'end')
         self.cr_text.insert('1.0', self.cr_file_text)
@@ -5437,6 +5486,56 @@ class App(tk.Tk):
         if kids:
             t.selection_set(kids[0])
 
+    def _cr_main_sub(self):
+        """The sub job the job's own sets are judged with: the one picked, or with ALL the one he uses most (Settings)."""
+        return self._usual_sub(self.cr_job.get(), self.cr_sub.get())
+
+    def _usual_sub(self, job, sub=subjobs.ALL):
+        if sub == subjobs.ALL:
+            sub = (self.cfg.get('subs') or {}).get(job, DEFAULT_SUB.get(job, 'WAR'))
+        return sub if sub != job else 'SAM' if job == 'WAR' else 'WAR'
+
+    def _cr_built_add(self, built, notes):
+        """The sets are built for a job that has a file: what would be added to it, shown on the page 'The file'."""
+        path = self._cr_file_for_job()
+        self.cr_add_plan = None
+        try:
+            self.cr_add_plan = sets_add.plan(path, built, self.cr_job.get())
+        except Exception as e:
+            self.cr_status.config(text=f"These can't be added to {os.path.basename(path or '?')}: {e}")
+            return
+        new = self.cr_add_plan['added']
+        self.cr_text.delete('1.0', 'end')
+        self.cr_text.insert('1.0', '\n'.join(self.cr_add_plan['lines']))
+        empty = [p for p in notes if p not in built]
+        self.cr_status.config(text=f"{len(new)} new sets for {os.path.basename(path)}" + (f", {len(empty)} left out (none of your gear helps them)" if empty else '')
+                              + ('. Look them over, then add them.' if new else '.'))
+        self.cr_create_btn.config(state='normal' if new else 'disabled')
+        kids = self.cr_result.get_children()
+        if kids:
+            self.cr_result.selection_set(kids[0])
+
+    def _cr_add_sets(self):
+        res = getattr(self, 'cr_add_plan', None)
+        if not res or not res['text']:
+            return
+        name = os.path.basename(res['path'])
+        if not getattr(self, 'auto_confirm', False) and not messagebox.askyesno(
+                'GearSwap Doctor', f"Add {len(res['added'])} new sets to {name}?\n\nThe sets it has now are not changed. A backup is made first."):
+            return
+        try:
+            res = sets_add.plan(res['path'], self.cr_built, self.cr_job.get())      # (the file as it is now)
+            if self.cr_add_style == 'GSD library':
+                gsd_library.install(self._cr_folder())
+            sets_add.write(res)
+        except Exception as e:
+            messagebox.showerror('GearSwap Doctor', f'Not added: {e}')
+            return
+        self.loaded.clear()
+        self.cr_load()
+        self.cr_status.config(text=f"Added {len(res['added'])} sets to {name}. In game: //gs reload. To undo it: the Backups tab.")
+        self._files_changed()
+
     def _cr_show(self):
         sel = self.cr_result.selection()
         p = self.cr_rows.get(sel[0]) if sel else None
@@ -5445,6 +5544,9 @@ class App(tk.Tk):
 
     def cr_create(self):
         name, job = self.who.get(), self.cr_job.get()
+        if self.cr_exists:
+            self._cr_add_sets()
+            return
         path = gs_create.path_for(name, job, self._cr_folder())
         if gs_create.existing(name, job, self._cr_folder()) or os.path.exists(path):
             messagebox.showinfo('GearSwap Doctor', f'{name} has a file for {job} now: nothing was written.')
@@ -5587,6 +5689,193 @@ class App(tk.Tk):
             return None
         main_name = f'{self.who.get()}_{self.cr_job.get()}.lua'.lower()
         return next((p for p in have if os.path.basename(p).lower() == main_name), have[0])
+
+    def cr_all(self):
+        """Update all my files: the sub job sets every file of this character is missing, built, shown, and added after his click."""
+        who = self.who.get()
+        if not self.ws_ready:
+            self.cr_status.config(text='wsdist is still loading - try again in a moment.')
+            return
+        if not checks.load_bags(who):
+            messagebox.showinfo('GearSwap Doctor', f"No saved bags for {who}: the Doctor needs Steward's or findAll's copy of what they own.")
+            return
+        w = tk.Toplevel(self)
+        w.title(f"Sub job sets for all of {who}'s files")
+        w.geometry('980x640')
+        w.transient(self)
+        f = ttk.Frame(w, padding=10)
+        f.pack(fill='both', expand=True)
+        ttk.Label(f, wraplength=940, justify='left', text=f"Each of {who}'s files, and how many sub job sets it doesn't have. Untick a file to leave it out. Building takes about a minute "
+                                                          "a file. Then open a file here to see its sets, untick any you don't want, and add them. Your own sets are not changed.").pack(anchor='w')
+        bar = ttk.Frame(f)
+        bar.pack(fill='x', pady=8)
+        prog = ttk.Progressbar(f, mode='determinate')
+        prog.pack(fill='x')
+        status = ttk.Label(f, text='Reading the files...', wraplength=940, justify='left')
+        status.pack(anchor='w', pady=(4, 4))
+        box = ttk.Frame(f)
+        box.pack(fill='both', expand=True)
+        t = ttk.Treeview(box, columns=('note',), show='tree headings', selectmode='browse')
+        t.heading('#0', text='File / set')
+        t.heading('note', text='What')
+        t.column('#0', width=300, stretch=False)
+        t.column('note', width=640)
+        ys = ttk.Scrollbar(box, orient='vertical', command=t.yview)
+        t.configure(yscrollcommand=ys.set)
+        ys.pack(side='right', fill='y')
+        t.pack(side='left', fill='both', expand=True)
+        st = {'files': {}, 'sets': {}, 'stop': False, 'busy': True}      # files: {row: what find() gave}; sets: {row: [file's row, set, on]}
+        self.cr_all_state = st
+
+        def say(fn):                                       # (from the working thread; the window may have been closed)
+            def go():
+                if w.winfo_exists():
+                    fn()
+            self.after(0, go)
+
+        def show_files(rows):
+            for r in rows:
+                n = len(r['recs'])
+                note = r['why'] or (f'{n} sub job sets missing' if n else 'has them all')
+                row = t.insert('', 'end', text=f"{ON if r['on'] else OFF} {os.path.basename(r['path'])}", values=(note,))
+                st['files'][row] = r
+            st['busy'] = False
+            some = any(r['on'] for r in rows)
+            build_btn.config(state='normal' if some else 'disabled')
+            status.config(text=f"{sum(1 for r in rows if r['on'])} files can get sub job sets." if some else 'Nothing to add: every file has its sub job sets, or has its own rules.')
+
+        def show_built(row, built, notes):
+            r = st['files'][row]
+            r['built'] = built
+            for p in sorted(built):
+                pieces = ', '.join(v['name'] if isinstance(v, dict) else v for v in built[p].values())
+                st['sets'][t.insert(row, 'end', text=f"{ON} {p[len('sets.'):]}", values=(f'{notes.get(p) or ""}  |  {pieces}',))] = [row, p, True]
+            t.item(row, values=(f"{len(built)} sets ready" + (f", {len(notes) - len(built)} left out (none of your gear helps them)" if len(notes) > len(built) else ''),))
+            add_btn.config(state='normal' if st['sets'] else 'disabled')
+
+        def finished(text):
+            st['busy'] = False
+            prog.config(value=0)
+            stop_btn.config(state='disabled')
+            add_btn.config(state='normal' if st['sets'] else 'disabled')
+            build_btn.config(state='normal' if any(r['on'] and 'built' not in r for r in st['files'].values()) else 'disabled')
+            status.config(text=text)
+
+        def click(e):
+            row = t.identify_row(e.y)
+            if not row or st['busy'] or 'indicator' in str(t.identify_element(e.x, e.y)):
+                return None
+            if row in st['sets']:
+                x = st['sets'][row]
+                x[2] = not x[2]
+                t.item(row, text=f"{ON if x[2] else OFF} {x[1][len('sets.'):]}")
+            elif st['files'][row]['recs']:
+                r = st['files'][row]
+                r['on'] = not r['on']
+                t.item(row, text=f"{ON if r['on'] else OFF} {os.path.basename(r['path'])}")
+                build_btn.config(state='normal' if any(q['on'] and 'built' not in q for q in st['files'].values()) else 'disabled')
+            return 'break'
+        t.bind('<Button-1>', click)
+
+        def build():
+            todo = [(row, r) for row, r in st['files'].items() if r['on'] and 'built' not in r]
+            if not todo or st['busy']:
+                return
+            st['busy'], st['stop'] = True, False
+            build_btn.config(state='disabled')
+            add_btn.config(state='disabled')
+            stop_btn.config(state='normal')
+            prog.config(maximum=sum(len(r['recs']) for _x, r in todo), value=0)
+            buffs = W.buff_spec(self.cfg.get('buffs', 'party'), self.cfg.get('buffs_custom'), 'auto', who=who)
+            enemy = self.cfg.get('enemy', 'Apex Toad')
+            paths_ = doctor.files_for(who, self._cr_folder())
+
+            def work():
+                done = 0
+                try:
+                    items = self.items or checks.Items()
+                    data = self._heal_data = self._heal_data or healing.ItemData()
+                    loaded = [self.loaded_file(p) for p in paths_]
+                    for k, (row, r) in enumerate(todo):
+                        name = os.path.basename(r['path'])
+
+                        def step(i, rec, done=done, k=k, name=name):
+                            say(lambda: (prog.config(value=done + i), status.config(text=f"File {k + 1} of {len(todo)}, {name}: {rec['path']}")))
+                        main, skill = sets_all.main_weapon(r)
+                        ctx = sets_all.context(who, r['job'], r['sub'], main, None, skill, items, data, loaded, buffs, enemy, W)
+                        got = sets_all.build(r, ctx, step, lambda: st['stop'])
+                        if got is None:
+                            break
+                        done += len(r['recs'])
+                        say(lambda row=row, got=got: show_built(row, *got))
+                    text = ('Stopped. The files that were done are below; Build carries on with the rest. ' if st['stop'] else 'Done. ') + 'Look them over, then add them: nothing is saved yet.'
+                except Exception as e:
+                    text = f'It stopped: {e}. Nothing was saved.'
+                say(lambda: finished(text))
+            threading.Thread(target=work, daemon=True).start()
+
+        def add():
+            todo = []
+            for row, r in st['files'].items():
+                pick = {p: r['built'][p] for q, p, on in st['sets'].values() if q == row and on} if r['on'] and 'built' in r else {}
+                if pick:
+                    todo.append((r, pick))
+            if not todo or st['busy']:
+                return
+            if not getattr(self, 'auto_confirm', False) and not messagebox.askyesno(
+                    'GearSwap Doctor', f"Add {sum(len(p) for _r, p in todo)} sets to {len(todo)} files?\n\n{', '.join(os.path.basename(r['path']) for r, _p in todo)}\n\n"
+                                       "The sets they have now are not changed. Each file is backed up first.", parent=w):
+                return
+            ok, bad = [], []
+            try:
+                if any(r['style'] == 'GSD library' for r, _p in todo):
+                    gsd_library.install(self._cr_folder())
+            except Exception as e:
+                messagebox.showerror('GearSwap Doctor', f'Nothing added: the GSD library could not be updated: {e}', parent=w)
+                return
+            for r, pick in todo:
+                name = os.path.basename(r['path'])
+                try:
+                    res = sets_add.plan(r['path'], pick, r['job'])       # (the file as it is now)
+                    if res['text']:
+                        sets_add.write(res)
+                    ok.append(f"{name} ({len(res['added'])})")
+                except Exception as e:
+                    bad.append(f'{name}: {e}')
+                    continue
+                row = next(k for k, v in st['files'].items() if v is r)
+                for k in t.get_children(row):
+                    st['sets'].pop(k, None)
+                    t.delete(k)
+                r['on'], r['recs'] = False, []
+                t.item(row, text=f'{OFF} {name}', values=(f"added {len(res['added'])} sets",))
+            self.loaded.clear()
+            self.cr_load()
+            self._files_changed()
+            finished((f"Added to {', '.join(ok)}. In game: //gs reload. To undo a file: the Backups tab." if ok else '') + (f"  Not changed: {'; '.join(bad)}" if bad else ''))
+
+        def close():
+            st['stop'] = True
+            w.destroy()
+        build_btn = ttk.Button(bar, text='1. Build them', style='Big.TButton', command=build, state='disabled')
+        build_btn.pack(side='left')
+        stop_btn = ttk.Button(bar, text='Stop', command=lambda: st.update(stop=True), state='disabled')
+        stop_btn.pack(side='left', padx=8)
+        add_btn = ttk.Button(bar, text='2. Add them to my files', style='Big.TButton', command=add, state='disabled')
+        add_btn.pack(side='left')
+        ttk.Button(bar, text='Close', command=close).pack(side='right')
+        w.protocol('WM_DELETE_WINDOW', close)
+        st.update(window=w, tree=t, build=build, add=add, status=status, click=click)
+        subs = {j: self._usual_sub(j) for j in gs_create.ALL_JOBS}
+        ids, folder = self._cr_ids()[0], self._cr_folder()
+
+        def look():
+            try:
+                rows = sets_all.find(who, folder, ids, self.items or checks.Items(), W, subs.get, lambda p: say(lambda: status.config(text=f'Reading {os.path.basename(p)}...')))
+                say(lambda: show_files(rows))
+            except Exception as e:
+                say(lambda e=e: finished(f"Couldn't read the files: {e}"))
+        threading.Thread(target=look, daemon=True).start()
 
     def cr_add_one(self):
         """Create: one weapon set (main + sub he picks from everything he owns) added to the file he already has."""

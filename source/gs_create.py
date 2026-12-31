@@ -229,6 +229,19 @@ def plan_magic(job, sub):
     return out
 
 
+def what_for(path, job):
+    """What a set the complete file names is for, in words (it said "used by the file's rules" for all of them)."""
+    import job_sets
+    try:
+        f = job_sets.focus_for(path, job)
+    except Exception:
+        f = None
+    last = fixer._path_parts(path)[-1]
+    if f and f != 'Ability':
+        return f if last.lower() in f.lower() else f'{last}: {f[0].lower() + f[1:]}'
+    return f"while {last} is up" if path.startswith('sets.buff') else last
+
+
 def _item_bits(c, slot):
     return healing.fits(c, slot)
 
@@ -426,7 +439,7 @@ def plan(job, sub, weapons, W, ws_list=None, style=None):
                         continue
                 else:
                     how = 'job'
-                add(path=p, title=what or "used by the file's rules", how=how, ws=None, group=grp, on=True)
+                add(path=p, title=what or what_for(p, job), how=how, ws=None, group=grp, on=True)
     if job == 'PUP':
         for p, t in (('sets.engaged.Pet', 'You and the automaton'), ('sets.idle.Pet', 'Automaton waiting'), ('sets.idle.Pet.Engaged', 'Automaton fighting'), ('sets.idle.Pet.Engaged.Tank', 'Automaton tanking'),
                      ('sets.idle.Pet.Engaged.Nuke', 'Automaton casting'), ('sets.midcast.Pet.PetWSGear', 'Automaton weapon skills')):
@@ -475,7 +488,7 @@ def pld_copies(built, sub, weapons):
         return built
     out = dict(built)
     copies = ['sets.midcast.Flash', 'sets.precast.JA.Palisade', 'sets.precast.JA.Majesty']
-    if sub == 'WAR':
+    if sub in ('WAR', 'ALL'):
         copies.append('sets.precast.JA.Provoke')
     if any((w.get('main') or '').lower() == 'burtgang' for w in weapons):
         copies.append('sets.precast.WS["Atonement"]')
@@ -565,15 +578,26 @@ def _dt_more(info):
 def build_one(rec, ctx):
     """One set's gear ({slot: name or {name, augments}}) and a line about it. ctx: job, sub, main (name), off, cands, counts, items, data, owned_ids, index, buffs, enemy, W."""
     how = rec['how']
+    if rec.get('same'):                     # (Provoke, Sentinel, Animated Flourish: one set for all three, worked out once)
+        done = ctx.setdefault('_same', {})
+        if rec['same'] not in done:
+            done[rec['same']] = build_one({k: v for k, v in rec.items() if k != 'same'}, ctx)
+        return dict(done[rec['same']][0]), done[rec['same']][1]
+    if rec.get('subs') is not None:         # (a set a sub job brings is judged with that sub, a dual wield one with its own two weapons: subjobs.py)
+        ctx = dict(ctx, **{k: rec[k] for k in ('sub', 'main', 'off', 'main_skill') if k in rec})
+        if rec.get('gun') and not any(c.get('skill') in (25, 26) and healing.fits(c, 'range') for c in ctx['cands']):
+            return {}, 'no gun or bow this job can shoot in your bags'
     job, sub = ctx['job'], ctx['sub']
     items, data, cands, counts = ctx['items'], ctx['data'], ctx['cands'], ctx['counts']
     keep_weapons = keeps_weapons(job)
+    if rec.get('subs') and rec['path'].startswith(('sets.precast.', 'sets.buff.')):
+        keep_weapons = True                 # (a new weapon sets TP to 0: a mage's Waltz, Step or Flourish would have none left to use)
     wield = {}
     if ctx.get('main') and keep_weapons:
         found = items.find(ctx['main'])
         if found:
             wield['main'] = healing.candidate(found[0], data)
-    fixed = bool(wield) or job == 'BRD'     # (a Bard with no weapon ticked still keeps hers: no staff in fast cast / song sets)
+    fixed = bool(wield) or job == 'BRD' or bool(rec.get('subs')) and keep_weapons     # (a Bard with no weapon ticked still keeps hers: no staff in fast cast / song sets)
     if how == 'content_idle':
         r = idle.judge(rec['path'], {}, job, sub, cands, counts, items, data, need=dict(rec['need']), focus='Damage taken',
                        keep_weapons=keep_weapons)
@@ -603,17 +627,23 @@ def build_one(rec, ctx):
         # none of his gear does anything for it, and then the file doesn't write it: Mote uses the set above it)
         import job_sets
         try:
-            r = job_sets.judge(rec['path'], {}, job, sub, cands, counts, items, data, build=True, keep=keep_weapons)
+            r = job_sets.judge(rec['path'], {}, job, sub, cands, counts, items, data, build=True, keep=keep_weapons, focus=rec.get('focus'))
         except Exception as e:
             return {}, f'not made: {e}'
         best = {s: c for s, c in (r.get('best') or {}).items() if s not in ('main', 'sub') or not keep_weapons}
-        if not best:
+        if not best or rec.get('subs') and r.get('main_best', 1) <= 0:       # (a sub job's: damage taken gear alone is not a set for it)
             return {}, 'none of your gear does anything for it'
         out = _names(best)
         import luopan
         if luopan.is_bell(best.get('range')):       # (a luopan set's handbell: ammo would knock it off, so the written set empties the ammo slot)
             out['ammo'] = 'empty'
-        return out, job_sets.words(r['n_best'], r['focus'])
+        note = job_sets.words(r['n_best'], r['focus'])
+        if rec.get('subs'):                         # (it said "nothing for Provoke": there is no gear for it, only enmity)
+            note = re.sub(r', nothing for [^,;]+$', '', note)
+            hk = job_sets.FOCUS[r['focus']].get('healing')
+            if hk:
+                note = f"{healing.fmt_value(hk, r['val'])}, {note}"
+        return out, note
     if how == 'pup':
         r = pup.judge(rec['path'], {}, job, sub, cands, counts, items, data)
         return _names(r['best']), pup.words(r['n_best'], r['focus'])
@@ -918,7 +948,15 @@ local function spell_map(spell)
     local n = spell.english or ''
     if n:find('^Curaga') then return 'Curaga' end
     if n:find('^Cure') then return 'Cure' end
-    return n
+    if n:find('^Utsusemi') then return 'Utsusemi' end
+    local plain = n:gsub(' [IVX]+$', '')
+    if ({{ Poisona = 1, Paralyna = 1, Silena = 1, Blindna = 1, Stona = 1, Viruna = 1, Erase = 1, Cursna = 1 }})[plain] then return 'StatusRemoval' end
+    for _, e in ipairs({{ 'fir', 'bliz', 'aer', 'ston', 'thun', 'wat' }}) do if n:find('^Bar' .. e) then return 'BarElement' end end
+    if n:find('^Absorb') then return 'Absorb' end
+    if n:find('helix') then return 'Helix' end
+    if n:find('Lullaby') then return 'Lullaby' end
+    if ({{ Katon = 1, Suiton = 1, Raiton = 1, Doton = 1, Huton = 1, Hyoton = 1 }})[n:match('^(%a+):') or ''] then return 'ElementalNinjutsu' end
+    return plain
 end
 
 function precast(spell)
@@ -936,6 +974,8 @@ function precast(spell)
         if sets.precast[t] then equip(sets.precast[t]) end
     elseif t == 'BloodPactRage' or t == 'BloodPactWard' then
         if sets.precast.BloodPactRage then equip(sets.precast.BloodPactRage) end
+    elseif t ~= 'JobAbility' and type(sets.precast[t]) == 'table' then       -- (Step, Samba, Jig ...)
+        equip(pick(sets.precast[t], spell.english) or sets.precast[t])
     elseif sets.precast.JA then
         local s = pick(sets.precast.JA, spell.english)
         if s then equip(s) elseif sets.precast.JA.Enmity and enmity_ja[spell.english] then equip(sets.precast.JA.Enmity) end
@@ -1021,7 +1061,7 @@ def weapon_lines(weapons, indent='    '):
     lines = [f'{indent}sets.weapons = {{}}']
     names = []
     for w in weapons:
-        key = re.sub(r'[^A-Za-z0-9_]', '', w['main']) or 'Weapon'
+        key = re.sub(r'[^A-Za-z0-9_]', '', w.get('key') or w['main']) or 'Weapon'
         parts = f'main="{w["main"]}"' + (f', sub="{w["sub"]}"' if w.get('sub') else '')
         if w.get('range'):                                       # (a COR's gun and its bullet stay together)
             parts += f', range="{w["range"]}"' + (f', ammo="{w["ammo"]}"' if w.get('ammo') else '')

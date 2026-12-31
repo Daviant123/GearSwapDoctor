@@ -840,6 +840,9 @@ function customize_idle_set(idleSet)
     if state.MagicalDefenseMode.value == 'MEVA' and state.DefenseMode.value == 'Magical' and sets.defense.MEVA then
         idleSet = set_combine(idleSet, sets.defense.MEVA)
     end
+    if player.main_job ~= 'SCH' and buffactive['Sublimation: Activated'] and sets.buff.Sublimation then   -- (/SCH: Embla Sash)
+        idleSet = set_combine(idleSet, sets.buff.Sublimation)
+    end
     if job_customize_idle then idleSet = job_customize_idle(idleSet) end
     if buffactive.doom and sets.buff.Doom then idleSet = set_combine(idleSet, sets.buff.Doom) end
     return idleSet
