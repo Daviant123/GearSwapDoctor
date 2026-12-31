@@ -1940,6 +1940,11 @@ def checkup(character, files=None, wsdist=True, progress=None, sub='WAR', tp=150
                 entry['problems'] += mode_checks.problems(path, loaded, job)
             except Exception:
                 pass
+        try:                                  # (a Rune Fencer's sets, 2026-12-31: run_checks.py, from the RUN guides)
+            import run_checks
+            entry['problems'] += run_checks.problems(loaded, job, items, bags=bags)
+        except Exception:
+            pass
         try:                                  # (his DRK file 2026-12-26: Lehko's Ring in both ring slots of 37 sets, one owned)
             import twice
             entry['problems'] += twice.problems(loaded, job, bags, items)

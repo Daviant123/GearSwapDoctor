@@ -223,7 +223,7 @@ Ctrl+` uses the rune picked with Ctrl+- / Ctrl+= (//gs c rune). Sets this uses, 
 - sets.midcast.Phalanx / .Enmity / .Temper / .Regen / .Refresh / ['Enhancing Magic'] ...
 - sets.midcast.SIRD                      casting mode SIRD: any spell but Phalanx keeps interruption down
 - sets.buff.Embolden                     enhancing magic under Embolden;  sets.buff.Battuta: fighting under Battuta (parry)
-- sets.engaged.Tank, sets.idle.Tank      damage taken mode Tank / idle mode Tank Rune countdowns (Windower's Timers plugin; gsd_settings.timers = false: none): each rune gets 5 minutes; a fourth rune pushes the oldest off (gsd_settings.rune_slots changes the 3), Lunge clears them all and Swipe the oldest.
+- sets.engaged.Tank, sets.idle.Tank      damage taken mode Tank / idle mode Tank Rune countdowns (Windower's Timers plugin; gsd_settings.timers = false: none): each rune gets 5 minutes; a fourth rune pushes the oldest off (gsd_settings.rune_slots changes the 3); Lunge, Gambit and Rayke spend them all, Swipe the newest one (BG Wiki). A ward (Vallation / Valiance) or Rayke / Gambit with fewer runes than you can hold gets a chat line: each rune adds to them.
 
 ## Samurai (SAM)
 

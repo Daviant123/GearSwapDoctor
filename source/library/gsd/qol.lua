@@ -175,7 +175,7 @@ function gsd.burst_element(msg, target_id)
     end
     pick = pick or els[1]
     state.Element:set(pick)
-    gsd.say('skillchain: element ' .. pick)
+    -- (no chat line: the HUD box shows the new element)
     gsd.call(gsd.hud_update)
 end
 

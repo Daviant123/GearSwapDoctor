@@ -63,6 +63,7 @@ import progression  # noqa: E402
 import idle     # noqa: E402
 import job_rules  # noqa: E402
 import twice      # noqa: E402
+import run_checks  # noqa: E402,F401  (a Rune Fencer's sets; doctor.py uses it - imported here so the exe build takes it)
 import set_name  # noqa: E402
 import set_paste  # noqa: E402
 import weapons_add  # noqa: E402
@@ -77,17 +78,17 @@ MEVA_TIP = ('Magic Evasion from your gear (your job\'s own base comes on top in 
             'charm, sleep, amnesia - and lowers magic damage landing; damage taken does neither. No agreed cap. Pick the content below for a suggestion.')
 TARGET_TOP = {'dt': 50, 'pdt': 50, 'mdt': 50, 'sird': 102, 'meva': 1500, 'subtle': 75, 'acc': 2500, 'th': 8, 'macc': 2000}
 NO_PCT = ('meva', 'acc', 'th', 'macc')
-VERSION = '2.77.0'
+VERSION = '2.78.0'
 SETTINGS = paths.SETTINGS
 ICONS = os.path.join(paths.WSDIST, 'icons32')
 HOME = 'https://github.com/Daviant123/GearSwapDoctor'
 KIND_TEXT = {'broken': 'Broken', 'unknown': 'Misspelled', 'slot': 'Wrong slot', 'job': 'Wrong job',
              'missing': 'Not owned', 'stored': 'In storage', 'ammo': 'Takes your gun / instrument off', 'setname': 'Set never used', 'noset': 'Set missing',
-             'filename': 'File never loads', 'bellammo': 'Ammo takes the handbell off', 'nomodeset': 'Mode has no set', 'twice': 'Worn twice',
+             'filename': 'File never loads', 'bellammo': 'Ammo takes the handbell off', 'nomodeset': 'Mode has no set', 'twice': 'Worn twice', 'runset': 'Rune Fencer set',
              'augment': 'Augments differ', 'feature': 'Feature set wrong'}
 KIND_COLOR = {'broken': '#f4b4b4', 'unknown': '#f4b4b4', 'slot': '#f7d79a', 'job': '#f7d79a', 'missing': '#d9d9f7',
               'stored': '#d9e9f7', 'ammo': '#f4b4b4', 'setname': '#f4b4b4', 'noset': '#f7d79a', 'filename': '#f7d79a',
-              'bellammo': '#f4b4b4', 'nomodeset': '#f7d79a', 'twice': '#f7d79a', 'augment': '#f7d79a', 'feature': '#f4b4b4'}
+              'bellammo': '#f4b4b4', 'nomodeset': '#f7d79a', 'twice': '#f7d79a', 'runset': '#f7d79a', 'augment': '#f7d79a', 'feature': '#f4b4b4'}
 GRID = [['main', 'sub', 'range', 'ammo'], ['head', 'neck', 'ear1', 'ear2'], ['body', 'hands', 'ring1', 'ring2'],
         ['back', 'waist', 'legs', 'feet']]
 SLOT_TEXT = {'main': 'Main', 'sub': 'Sub', 'range': 'Range', 'ammo': 'Ammo', 'head': 'Head', 'neck': 'Neck', 'ear1': 'Ear 1',
@@ -151,11 +152,15 @@ WPN_AUTO = '(as in the file)'
 # How much each kind matters, and what it means / what to do, in plain words (his request 2026-10-30: "gearswap doctor
 # gui is not very user friendly and hard to understand. add in more things to help the user make decisions")
 KIND_LEVEL = {'broken': 'must', 'unknown': 'must', 'slot': 'should', 'job': 'should', 'stored': 'should', 'missing': 'info', 'ammo': 'must', 'setname': 'must', 'noset': 'should', 'filename': 'should',
-              'bellammo': 'must', 'nomodeset': 'should', 'twice': 'should', 'augment': 'should', 'feature': 'must'}
+              'bellammo': 'must', 'nomodeset': 'should', 'twice': 'should', 'augment': 'should', 'feature': 'must', 'runset': 'should'}
 LEVEL_TEXT = {'must': 'Must fix', 'should': 'Should fix', 'info': 'Just so you know'}
 LEVEL_COLOR = {'must': '#d9534f', 'should': '#e0a030', 'info': '#9a9a9a', 'good': '#4caf50'}
 LEVEL_RANK = {'must': 0, 'should': 1, 'info': 2}
 KIND_HELP = {
+    # (2026-12-31, from run_checks.py: a Rune Fencer's sets, from the guides in reports\Rune Fencer play for Vanguard.md)
+    'runset': ("A Rune Fencer set that falls short of what the guides ask: the ward set's damage taken, interruption, Fast Cast, enmity, "
+               "HP that drops when a set goes on, the piece that boosts an ability, or a piece that does nothing where it is.",
+               'Build a set can fill the set from your gear; nothing is changed until you click.'),
     'twice': ("The set names the same ring, earring or weapon in both slots, but you have one to wear. The game puts it in one slot, and the "
               "other keeps whatever was there before, so the set is a piece short.",
               "The fix puts in what your closest set wears there (a backup is made first). No fix shown: pick another piece with Build a set."),
@@ -209,6 +214,8 @@ def prob_level(p):
     already empties the ammo in game there, so the file only needs to say it too - just so you know, not a must fix."""
     if p.get('kind') == 'bellammo' and p.get('covered'):
         return 'info'
+    if p.get('kind') == 'runset':            # (run_checks.py: a Rune Fencer problem says its own level)
+        return p.get('level') or 'should'
     return KIND_LEVEL.get(p.get('kind'), 'info')
 
 
